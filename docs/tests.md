@@ -109,6 +109,24 @@ The scene's textures fit a 2 MB TMU: world textures at 16 bits with mip
 chains, lightmaps as 8-bit intensity (1.25 MB for e0m1 with nothing scaled
 down; `tools/bsp.py` halves the largest textures when a map does not fit).
 
+## GLBENCH (groups `smoke`, `feature`)
+
+GLBENCH.EXE's tests (docs/glosbench.md): DOS-GL on the dgk kit, each written
+for the least feature tier it needs (`tier` in the registry and the T line),
+skipped with `why=needs_<tier>:...` on a card below it. Records `prog=GLBENCH`,
+`tag=B`; saved frames `B<ID>.PPM`.
+
+| ID | Tier | Draws | Reported |
+|---|---|---|---|
+| GB0SMK | base | a torus (48 x 24 segments, 2304 triangles, in 6 spans of at most 256 vertices) spinning, 300 frames: GL lighting from one directional light over vertex colours, a 256x256 checker (mipmapped) on unit 0 and, where the card has two units, a 64x64 detail noise (DXT1 where offered) on unit 1 with its own UV set; vertex buffers where offered; depth-tested, back faces culled. Frame 150 is saved | fps, Ktris/s; notes `units`, `vbo`, `dxt1`, `draws` |
+| GB0SM9 | dx9 | the same torus through an ARB vertex program (transform, the same light) and an ARB fragment program (both textures times the colour) into a 256x256 render target (a colour texture, a depth renderbuffer), then the target on a square quad in the middle of the screen; 300 frames, frame 150 saved | fps, Ktris/s; notes `vbo`, `dxt1`, `rt` |
+| GF1FIL | base | textured fill, rebuilt from S1TEXB: 8 layers covering the screen (and 2 pixels past each edge), each a 256x256 texture at a texel a pixel, bilinear, no mipmaps, offset per layer; laid out in pixels through the full perspective transform; no depth, blend or cull; timed (3 s) | Mpixels/s (8 screens a frame); note `layers`, `vbo` |
+
+The smoke tests prove the pipeline (registry, tiers, renderer, timing,
+records) end to end rather than measure a feature; GB0SM9 is there so that
+the program loader and the render targets run, and so that the tier skip has
+a test to skip. Neither is scored.
+
 ## Games (group `game`)
 
 Timedemos of the Quake ports and Half-Life built on DOS-GL (DOS-GL's

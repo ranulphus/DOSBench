@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """DOSBench's test registry: src/core/tests.json, read by everything.
 
-  registry.py gen OUT.h       the C header both programs and DBMENU include
-  registry.py check           validate the registry (also against tools/games.json)
-  registry.py list [SEL]      the tests a selection runs, in run order
-  registry.py selftest        the selection fixture tests/fixtures/select.txt
+  registry.py gen OUT.h [--prog P]   the C header a program includes: dosbench (BENCHG, BENCHGL and DBMENU,
+                                     the default) or glbench (GLBENCH), each with its own rows only
+  registry.py check                  validate the registry (also against tools/games.json)
+  registry.py list [SEL] [--prog P]  the tests a selection runs, in run order
+  registry.py selftest               the selection fixture tests/fixtures/select.txt
 
 tools/report.py and tools/run.py import it. Standard library only.
 """
@@ -16,7 +17,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTRY = os.path.join(ROOT, "src", "core", "tests.json")
 GAMES = os.path.join(ROOT, "tools", "games.json")
-IMPLS = ("basic", "fill", "tri", "tex", "sub", "state", "model", "level", "scene")
+# The code that draws each program's tests (a test_impl in src/core, or GLBENCH's src/glbench/t_*.c).
+IMPLS = {"dosbench": ("basic", "fill", "tri", "tex", "sub", "state", "model", "level", "scene"),
+         "glbench": ("gbsmoke", "gbprog", "gbfill")}
+PROGS = tuple(IMPLS)
+# GLBENCH's feature tiers, lowest first (src/glbench/caps.c, docs/glosbench.md).
+TIERS = ("base", "dx6", "dx7", "dx9")
 
 _reg = None
 
@@ -28,6 +34,8 @@ def load():
         reg = json.load(open(REGISTRY))
         by = {}
         gsecs = {g["id"]: g.get("secs", 0) for g in reg["groups"]}
+        for g in reg["groups"] + reg["presets"]:
+            g.setdefault("prog", "dosbench")
         for t in reg["tests"]:
             if t.get("parent"):
                 t["group"] = by[t["parent"]]["group"]
@@ -43,15 +51,17 @@ def load():
             t.setdefault("headline", "")
             t.setdefault("derive", "")
             t.setdefault("budget", {})
+            t.setdefault("prog", by[t["parent"]]["prog"] if t["parent"] else "dosbench")
+            t.setdefault("tier", "")
             by[t["id"]] = t
         reg["by_id"] = by
         _reg = reg
     return _reg
 
 
-def tests_in_order():
-    """Every row, suites included, in run order."""
-    return load()["tests"]
+def tests_in_order(prog=None):
+    """Every row, suites included, in run order: every program's, or one program's."""
+    return [t for t in load()["tests"] if prog is None or t["prog"] == prog]
 
 
 def entry(tid):
@@ -83,9 +93,10 @@ def _tokens(sel):
 
 
 def selected(t, sel):
-    """Whether a leaf test runs for a --tests list (bench.c and select.c follow the same rules)."""
+    """Whether a leaf test runs for a --tests list (bench.c and select.c follow the same rules). A program's
+    header holds its own rows only, so callers ask within one program (select's prog)."""
     reg = load()
-    presets = {p["id"]: p["tests"] for p in reg["presets"]}
+    presets = {p["id"]: p["tests"] for p in reg["presets"] if p["prog"] == t["prog"]}
     for tok in _tokens(sel):
         if tok in presets:
             if selected(t, presets[tok]):
@@ -96,9 +107,9 @@ def selected(t, sel):
     return False
 
 
-def select(sel):
-    """The leaf tests a --tests list runs, in run order."""
-    return [t["id"] for t in tests_in_order() if not t["suite"] and selected(t, sel)]
+def select(sel, prog="dosbench"):
+    """The leaf tests a --tests list runs in a program (dosbench: BENCHG and BENCHGL; glbench), in run order."""
+    return [t["id"] for t in tests_in_order(prog) if not t["suite"] and selected(t, sel)]
 
 
 def derived_pairs():
@@ -127,7 +138,11 @@ def check():
     errs = []
     ids = set()
     groups = {g["id"] for g in reg["groups"]}
+    gprog = {g["id"]: g["prog"] for g in reg["groups"]}
     presets = {p["id"] for p in reg["presets"]}
+    for g in reg["groups"] + reg["presets"]:
+        if g["prog"] not in PROGS:
+            errs.append("group or preset %s: unknown prog %s" % (g["id"], g["prog"]))
     for t in reg["tests"]:
         tid = t["id"]
         if tid in ids:
@@ -139,6 +154,14 @@ def check():
             errs.append("%s: clashes with a group or preset name" % tid)
         if t["group"] not in groups:
             errs.append("%s: unknown group %s" % (tid, t["group"]))
+        elif gprog[t["group"]] != t["prog"]:
+            errs.append("%s: in %s, a group of %s" % (tid, t["prog"], gprog[t["group"]]))
+        if t["prog"] not in PROGS:
+            errs.append("%s: unknown prog %s" % (tid, t["prog"]))
+        if t["prog"] == "glbench" and not t["suite"] and t["tier"] not in TIERS:
+            errs.append("%s: GLBENCH's tests name a tier (%s)" % (tid, ", ".join(TIERS)))
+        if t["prog"] != "glbench" and t["tier"]:
+            errs.append("%s: only GLBENCH's tests have a tier" % tid)
         if t["suite"]:
             if t.get("impl"):
                 errs.append("%s: a suite has no impl" % tid)
@@ -147,19 +170,21 @@ def check():
             continue
         if t["parent"] and (t["parent"] not in reg["by_id"] or not reg["by_id"][t["parent"]]["suite"]):
             errs.append("%s: parent %s is not a suite listed before it" % (tid, t["parent"]))
-        if t.get("impl") not in IMPLS:
+        if t.get("impl") not in IMPLS.get(t["prog"], ()):
             errs.append("%s: unknown impl %s" % (tid, t.get("impl")))
         if t["derive"] and t["derive"] not in reg["by_id"]:
             errs.append("%s: derive baseline %s unknown" % (tid, t["derive"]))
         if t["weight"] and (t["gl_only"] or t["group"] != "scene"):
             errs.append("%s: only scene tests that run on both APIs are scored" % tid)
-    leaves = [t for t in reg["tests"] if not t["suite"]]
+    leaves = [t for t in reg["tests"] if not t["suite"] and t["prog"] == "dosbench"]
     if len(leaves) > 96:
         errs.append("%d tests: the menu holds at most 96" % len(leaves))
     for p in reg["presets"]:
         for tok in _tokens(p["tests"]):
             if tok not in groups and tok not in ids:
                 errs.append("preset %s: unknown %s" % (p["id"], tok))
+            elif tok in groups and gprog[tok] != p["prog"]:
+                errs.append("preset %s: group %s is another program's" % (p["id"], tok))
     if os.path.exists(GAMES):
         for gid in json.load(open(GAMES)):
             if gid in ids:
@@ -171,9 +196,10 @@ def c_str(s):
     return '"' + s.replace("\\", "\\\\").replace('"', "\\\"") + '"'
 
 
-def gen(out):
+def gen(out, prog="dosbench"):
+    """The C header of one program's rows (its groups, presets and tests; DB_TIER for GLBENCH's tiers)."""
     reg = load()
-    lines = ["/* GENERATED by tools/registry.py from src/core/tests.json - do not edit.",
+    lines = ["/* GENERATED by tools/registry.py from src/core/tests.json (prog %s) - do not edit." % prog,
              " * X-macros: define the ones you need before including (no include guard). */",
              "#ifndef DB_IMPL", "#define DB_IMPL(name)", "#endif",
              "#ifndef DB_GROUP", "#define DB_GROUP(id, title)", "#endif",
@@ -181,15 +207,18 @@ def gen(out):
              "#ifndef DB_SUITE", "#define DB_SUITE(id, group, title, what, headline)", "#endif",
              "#ifndef DB_TEST",
              "#define DB_TEST(id, group, parent, impl, param, file, flags, metric, unit, weight, secs, derive, title, what)",
-             "#endif"]
+             "#endif",
+             "#ifndef DB_TIER", "#define DB_TIER(id, tier)", "#endif"]
+    tests = tests_in_order(prog)
     used = []
-    for t in reg["tests"]:
+    for t in tests:
         if not t["suite"] and t["impl"] not in used:
             used.append(t["impl"])
     lines += ["DB_IMPL(%s)" % i for i in used]
-    lines += ["DB_GROUP(%s, %s)" % (c_str(g["id"]), c_str(g["title"])) for g in reg["groups"]]
-    lines += ["DB_PRESET(%s, %s, %s)" % (c_str(p["id"]), c_str(p["title"]), c_str(p["tests"])) for p in reg["presets"]]
-    for t in reg["tests"]:
+    lines += ["DB_GROUP(%s, %s)" % (c_str(g["id"]), c_str(g["title"])) for g in reg["groups"] if g["prog"] == prog]
+    lines += ["DB_PRESET(%s, %s, %s)" % (c_str(p["id"]), c_str(p["title"]), c_str(p["tests"]))
+              for p in reg["presets"] if p["prog"] == prog]
+    for t in tests:
         if t["suite"]:
             lines.append("DB_SUITE(%s, %s, %s, %s, %s)" % (c_str(t["id"]), c_str(t["group"]), c_str(t["title"]),
                                                           c_str(t["what"]), c_str(t["headline"])))
@@ -199,8 +228,9 @@ def gen(out):
                 c_str(t["id"]), c_str(t["group"]), c_str(t["parent"]), t["impl"], t["param"],
                 c_str(t["file"]) if t["file"] else "NULL", flags, c_str(t["metric"]), c_str(t["unit"]),
                 t["weight"], t["secs"], c_str(t["derive"]), c_str(t["title"]), c_str(t["what"])))
+    lines += ["DB_TIER(%s, %s)" % (c_str(t["id"]), c_str(t["tier"])) for t in tests if t["tier"]]
     sc = reg["score"]
-    lines += ["#undef DB_IMPL", "#undef DB_GROUP", "#undef DB_PRESET", "#undef DB_SUITE", "#undef DB_TEST",
+    lines += ["#undef DB_IMPL", "#undef DB_GROUP", "#undef DB_PRESET", "#undef DB_SUITE", "#undef DB_TEST", "#undef DB_TIER",
               "#ifndef DB_SCORE_SCALE", "#define DB_SCORE_SCALE %.1f" % sc["scale"],
               "#define DB_SCORE_VER %d" % sc["scorever"], "#endif"]
     text = "\n".join(lines) + "\n"
@@ -250,24 +280,41 @@ def selftest():
         if got != " ".join(want.split()):
             print("registry selftest: %s -> %s, want %s" % (sel.strip(), got, want.strip()))
             bad += 1
+    # GLBENCH's rows never reach the other programs' selection, nor theirs GLBENCH's.
+    for sel, prog, want in (("all", "glbench", "GB0SMK GB0SM9 GF1FIL"), ("smoke", "glbench", "GB0SMK GB0SM9"),
+                            ("GB0", "glbench", "GB0SMK GB0SM9"), ("GB0SMK", "dosbench", ""),
+                            ("S1TEXP", "glbench", ""), ("feature", "glbench", "GF1FIL")):
+        got = " ".join(select(sel, prog))
+        n += 1
+        if got != want:
+            print("registry selftest: %s (%s) -> %s, want %s" % (sel, prog, got, want))
+            bad += 1
     print("registry selftest: %d cases, %d failures" % (n, bad))
     return bad
 
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd == "gen" and len(sys.argv) == 3:
+    args = sys.argv[2:]
+    prog = "dosbench"
+    if "--prog" in args:
+        i = args.index("--prog")
+        prog = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+        if prog not in PROGS:
+            sys.exit("registry: --prog is one of %s" % ", ".join(PROGS))
+    if cmd == "gen" and len(args) == 1:
         errs = check()
         if errs:
             sys.exit("registry: " + "\nregistry: ".join(errs))
-        gen(sys.argv[2])
+        gen(args[0], prog)
     elif cmd == "check":
         errs = check()
         for e in errs:
             print("registry: " + e)
         sys.exit(1 if errs else 0)
     elif cmd == "list":
-        print(" ".join(select(sys.argv[2] if len(sys.argv) > 2 else "all")))
+        print(" ".join(select(args[0] if args else "all", prog)))
     elif cmd == "selftest":
         sys.exit(1 if selftest() + selftest_score() else 0)
     else:

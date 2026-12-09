@@ -2,7 +2,7 @@
  * tests' average frame rates (weights from the registry). */
 #ifndef SCORE_H
 #define SCORE_H
-#include "bench.h"
+#include "reg.h"
 
 #define SCORE_MAX 16
 

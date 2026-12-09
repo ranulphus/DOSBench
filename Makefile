@@ -1,7 +1,10 @@
 # DOSBench: a Glide 2.x and OpenGL 1.1 benchmark for DOS (docs/).
 #
 #   make                  BENCHG.EXE (Glide), BENCHGL.EXE (OpenGL), DBMENU.EXE
-#   make tests-host       host unit tests
+#   make glbench          GLBENCH.EXE: DOS-GL's feature tiers on dgk (docs/glosbench.md)
+#   make glbench-host     build/host/glbench: the same on OSMesa, headless (RetroGPU's dev container)
+#   make glbench-loopa CARD=g400   GLBENCH.EXE's smoke and fill tests in 86Box: out/loopa-glbench-CARD/
+#   make tests-host       host unit tests, and glbench-test (glbench-host's records, determinism, tiers)
 #   make scene-stats      replay the scenes on the host: determinism, triangles, fill
 #   make data             fetch and convert the scenes (tools/assets.py)
 #   make loopa CARD=g450  run both programs in 86Box (tools/run.py)
@@ -18,7 +21,8 @@ DOSGL  := $(RETROGPU)/gl
 $(foreach d,$(shell grep -rlE '/(MGA-Glide|DOSGL)/' build --include='*.d' 2>/dev/null),$(shell rm -f $(d) $(d:.d=.o) $(d:.d=.obj)))
 
 CORE_SRCS := $(wildcard src/core/*.c)
-.PHONY: all deps check-deps tests-host data loopa clean help scene-stats
+.PHONY: all deps check-deps tests-host data loopa clean help scene-stats glbench glbench-host glbench-test \
+        glbench-loopa check-deps-glbench
 all: build/dos/BENCHG.EXE build/dos/BENCHGL.EXE build/dos/DBMENU.EXE
 
 # ---- RetroGPU's checkout -------------------------------------------------
@@ -101,8 +105,8 @@ build/dos/DBMENU.EXE: src/menu/menu.c build/gen/registry.h src/core/version.h
 
 # ---- Host unit tests ------------------------------------------------------
 HOST_CFLAGS := -std=gnu99 -O1 -g -Wall -Wextra -Werror -Isrc/core -Isrc/backend -Itests/host -Ibuild/gen \
-               -I$(RETROGPU)/glide/include
-UNIT_TESTS := stats vmath clip tex timer scene select score gs
+               -I$(RETROGPU)/glide/include -Isrc/glbench
+UNIT_TESTS := stats vmath clip tex timer scene select score gs glb
 UNIT_stats := src/core/stats.c
 UNIT_vmath := src/core/vmath.c
 UNIT_clip  := src/core/clip.c
@@ -112,6 +116,7 @@ UNIT_scene := src/core/scene.c src/core/vmath.c
 UNIT_select := src/core/select.c src/core/registry.c
 build/host/test_select: build/gen/registry.h
 UNIT_score := src/core/score.c
+UNIT_glb   := src/glbench/rimg.c src/glbench/rmesh.c src/core/texutil.c
 UNIT_gs    := src/core/gs.c src/core/gsfx.c src/core/scene.c src/core/vmath.c src/core/cull.c src/core/dbutil.c src/core/lvworld.c src/core/bspvis.c \
               tests/host/rb_stub.c
 build/host/test_gs: build/host/selftest2.dbs
@@ -145,6 +150,80 @@ tests-host: $(UNIT_TESTS:%=build/host/test_%) build/host/selftest.dbs build/host
 	$(Q)$(PYTHON) tools/registry.py selftest
 	$(Q)$(PYTHON) tools/report.py selftest
 	$(Q)$(PYTHON) tools/session.py selftest
+	$(Q)$(MAKE) -s glbench-test
+
+# ---- GLBENCH.EXE: DOS-GL's feature tiers on dgk (docs/glosbench.md) --------
+# DJGPP with dgk (DGK), DOS-GL's SDL3 and libGL.a: RetroGPU's builds as they are (nothing is built there).
+# glbench-host is the same program on dgk's headless platform (OSMesa), built and run in RetroGPU's dev
+# container (tools/dev), which mounts dgk's checkout (MGA_EXTRA_DIR). The shared core: the timer, the
+# statistics, the records, the score and the registry (build/gen/glbench/registry.h: GLBENCH's rows).
+-include $(DGK)/dgk.mk
+DEV := $(RETROGPU)/tools/dev
+GB_SRCS := $(wildcard src/glbench/*.c)
+GB_CORE := $(addprefix src/core/,timer.c stats.c results.c score.c registry.c select.c vmath.c texutil.c)
+GB_CFLAGS := -std=gnu99 -Wall -Wextra -Werror -ffp-contract=off $(DGK_CFLAGS) -Isrc/glbench -Isrc/core \
+             -Ibuild/gen/glbench -I$(DOSGL)/include -I$(MGAHAL)/hal/include -DDB_PROG='"GLBENCH"' \
+             -DDB_BUILD_ID='"$(BUILD_ID)"'
+GB_DJ_CFLAGS := $(GB_CFLAGS) -O2 -march=i586 -fexcess-precision=standard -I$(DOSGL)/build/sdl/dos/include \
+                -I$(MGAHAL)/tests/shim -DMGA_DJGPP=1 -DHX_BUILD_ID='"$(BUILD_ID)"'
+GB_HOST_CFLAGS := $(GB_CFLAGS) -O2 -g
+GB_DJ_OBJS := $(patsubst %.c,build/gb/dj/%.o,$(GB_SRCS) $(GB_CORE)) \
+              $(patsubst $(DGK)/src/%.c,build/gb/dj/dgk/%.o,$(DGK_SRCS) $(DGK_SDL)) build/gb/dj/shim/hx.o
+GB_HOST_OBJS := $(patsubst %.c,build/gb/host/%.o,$(GB_SRCS) $(GB_CORE) src/glbench/host/serial.c) \
+                $(patsubst $(DGK)/src/%.c,build/gb/host/dgk/%.o,$(DGK_SRCS) $(DGK_HEADLESS))
+
+check-deps-glbench: check-deps
+	@for f in "$(DGK)/dgk.mk" "$(DOSGL)/build/lib/libGL.a" "$(DOSGL)/build/sdl/dos/lib/libSDL3.a"; do \
+	  [ -f "$$f" ] || { echo "check-deps: $$f is missing (dgk's checkout; DOS-GL's lib and SDL builds)"; exit 1; }; \
+	done
+build/gen/glbench/registry.h: tools/registry.py src/core/tests.json tools/games.json
+	$(Q)$(PYTHON) tools/registry.py gen $@ --prog glbench
+$(GB_DJ_OBJS) $(GB_HOST_OBJS): | build/gen/glbench/registry.h
+
+build/gb/dj/dgk/%.o: $(DGK)/src/%.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    dgk/$*.c"
+	$(Q)$(DJCC) $(GB_DJ_CFLAGS) -MMD -c -o $@ $<
+build/gb/dj/shim/hx.o: $(MGAHAL)/tests/shim/hx.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    hx.c"
+	$(Q)$(DJCC) $(GB_DJ_CFLAGS) -MMD -c -o $@ $<
+build/gb/dj/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) $(GB_DJ_CFLAGS) -MMD -c -o $@ $<
+build/dos/GLBENCH.EXE: $(GB_DJ_OBJS) $(DOSGL)/build/sdl/dos/lib/libSDL3.a $(DOSGL)/build/lib/libGL.a
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJLD    $@"
+	$(Q)$(DJCC) -o $@ $(GB_DJ_OBJS) $(DOSGL)/build/sdl/dos/lib/libSDL3.a $(DOSGL)/build/lib/libGL.a -lm
+	@if [ -e "$(@:.EXE=.exe)" ] && ! [ "$(@:.EXE=.exe)" -ef "$@" ]; then rm -f "$(@:.EXE=.exe)"; fi
+glbench: check-deps-glbench
+	$(Q)$(MAKE) -s build/dos/GLBENCH.EXE
+
+build/gb/host/dgk/%.o: $(DGK)/src/%.c
+	@mkdir -p $(dir $@)
+	$(Q)$(HOST_CC) $(GB_HOST_CFLAGS) -MMD -c -o $@ $<
+build/gb/host/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(Q)$(HOST_CC) $(GB_HOST_CFLAGS) -MMD -c -o $@ $<
+build/host/glbench: $(GB_HOST_OBJS)
+	@mkdir -p $(dir $@)
+	$(Q)echo "  CC      $@"
+	$(Q)$(HOST_CC) -o $@ $(GB_HOST_OBJS) -lOSMesa -lm
+glbench-host: check-deps-glbench build/gen/glbench/registry.h
+	$(Q)MGA_EXTRA_DIR=$(DGK) $(DEV) $(MAKE) -s IN_DEV=1 build/host/glbench
+# The host test (tools/glbench_test.py): every GLBENCH test headless with -fixed and a few frames, twice, and
+# once held to DX6: well-formed records, the same frame CRCs both times, the DX9 test skipped with why=.
+glbench-test: glbench-host
+	$(Q)MGA_EXTRA_DIR=$(DGK) $(DEV) $(PYTHON) tools/glbench_test.py
+-include $(shell find build/gb -name '*.d' 2>/dev/null)
+
+# One Loop A run of GLBENCH.EXE (RetroGPU's harness, in its dev container): the smoke and fill tests.
+GLBENCH_ARGS ?= --tests GB0SMK,GF1FIL --secs 2 -fixed -test
+glbench-loopa: glbench
+	$(Q)$(DEV) python3 $(RETROGPU)/tools/loopa/run.py --name glbench-$(CARD) --card $(CARD) \
+	  --exe build/dos/GLBENCH.EXE --args="$(GLBENCH_ARGS)" --out $(CURDIR)/out/loopa-glbench-$(CARD) \
+	  --idle 300 --timeout 600; cat out/loopa-glbench-$(CARD)/status
 
 # ---- Content and runs -----------------------------------------------------
 data:
@@ -157,4 +236,4 @@ clean:
 	rm -rf build out
 
 help:
-	@sed -n '3,7p' Makefile
+	@sed -n '3,11p' Makefile

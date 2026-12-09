@@ -1,5 +1,5 @@
 {
- "_about": "DOSBench's test registry: the one list both programs, the menu, tools/report.py and tools/run.py are built from (tools/registry.py generates build/gen/registry.h). File order is run order. A suite is a heading over the tests that name it as parent (its phases); a phase keeps its own test id and T line. impl names the code that draws it (a test_impl in src/core); param and file go to that code unchanged. metric is the T-line key a test is judged by, unit how it is shown; weight > 0 puts a test in the score; budget (scenes) is what make scene-stats holds the host replay to (average triangles per frame, within -25%/+30%); secs (a group's or a test's) is how long a timed test runs unless --secs says otherwise (default 5).",
+ "_about": "DOSBench's test registry: the one list both programs, the menu, tools/report.py and tools/run.py are built from (tools/registry.py generates build/gen/registry.h). File order is run order. A suite is a heading over the tests that name it as parent (its phases); a phase keeps its own test id and T line. impl names the code that draws it (a test_impl in src/core); param and file go to that code unchanged. metric is the T-line key a test is judged by, unit how it is shown; weight > 0 puts a test in the score; budget (scenes) is what make scene-stats holds the host replay to (average triangles per frame, within -25%/+30%); secs (a group's or a test's) is how long a timed test runs unless --secs says otherwise (default 5). prog names the program a group or test belongs to: dosbench (the default: BENCHG, BENCHGL and DBMENU) or glbench (GLBENCH.EXE, docs/glosbench.md); each program's header holds its own rows only. tier (GLBENCH's tests) is the least feature tier a test needs: base, dx6, dx7 or dx9 (src/glbench/caps.c).",
  "version": 2,
  "score": {"title": "DOSBench score", "scale": 100, "mean": "geometric", "metric": "fps", "scorever": 1,
            "_why": "100 x the geometric mean of the scored tests' average frame rates: no reference machine, and one slow scene cannot dominate it"},
@@ -8,7 +8,9 @@
   {"id": "scene", "title": "Game scenes"},
   {"id": "model", "title": "Models", "secs": 5},
   {"id": "synth", "title": "Feature tests", "secs": 3},
-  {"id": "level", "title": "Quake level"}
+  {"id": "level", "title": "Quake level"},
+  {"id": "smoke", "title": "GLBENCH smoke tests", "prog": "glbench"},
+  {"id": "feature", "title": "GLBENCH feature tests", "prog": "glbench", "secs": 3}
  ],
  "presets": [
   {"id": "full", "title": "Full", "tests": "scene,model,synth"},
@@ -71,6 +73,10 @@
 
   {"id": "LQLEVEL", "group": "level", "suite": true, "title": "Quake level", "what": "LibreQuake e0m1 fly-through: BSP visibility, lightmaps, fences, water"},
   {"id": "L1LQ2P", "parent": "LQLEVEL", "impl": "level", "param": 0, "file": "LQE0M1.DBS", "title": "Two-pass lightmaps", "what": "LibreQuake e0m1 fly-through, two-pass lightmaps"},
-  {"id": "L1LQBK", "parent": "LQLEVEL", "impl": "level", "param": 1, "file": "LQE0M1.DBS", "title": "Baked vertex lighting", "what": "LibreQuake e0m1 fly-through, baked vertex lighting"}
+  {"id": "L1LQBK", "parent": "LQLEVEL", "impl": "level", "param": 1, "file": "LQE0M1.DBS", "title": "Baked vertex lighting", "what": "LibreQuake e0m1 fly-through, baked vertex lighting"},
+
+  {"id": "GB0SMK", "prog": "glbench", "group": "smoke", "tier": "base", "impl": "gbsmoke", "title": "Smoke test", "what": "a lit, textured, spinning torus, 300 frames: vertex buffers and two texture units where the card has them"},
+  {"id": "GB0SM9", "prog": "glbench", "group": "smoke", "tier": "dx9", "impl": "gbprog", "title": "Smoke test, DX9 path", "what": "the same torus through ARB vertex and fragment programs into a render target, shown on a quad, 300 frames"},
+  {"id": "GF1FIL", "prog": "glbench", "group": "feature", "tier": "base", "impl": "gbfill", "metric": "mpix_s", "unit": "Mpix/s", "title": "Textured fill", "what": "fill: 8 screen-covering layers, textured 256x256, bilinear"}
  ]
 }

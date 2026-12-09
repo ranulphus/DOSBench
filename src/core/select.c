@@ -5,7 +5,7 @@
  * scenes, features), a group, a suite (its phases), a test id, or an id
  * prefix of up to 3 characters. The order of the list does not matter:
  * tests run in registry order. */
-#include "bench.h"
+#include "reg.h"
 #include <string.h>
 
 static int preset_selects(const test_def *d, const char *name, size_t n, int depth);
