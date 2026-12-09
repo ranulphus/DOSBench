@@ -1,0 +1,2 @@
+H run=1c2d3e4f prog=QDOSDGL ver=1.09 build=1.09 tag=L api=opengl impl=DOS-GL_0.3_(abc1234) card=MGA-G400/G450_rev5_16MB mode=640x480 vsync=0 submit=immediate timer=uclock cpu_mhz=398.0 tex_kb=16384 quick=0 session=-
+T run=1c2d3e4f prog=QDOSDGL tag=L api=opengl mode=640x480 test=Q1D1 group=game status=ok frames=969 secs=17.52 fps=55.30 avg_ms=18.08 demo=demo1

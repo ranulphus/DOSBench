@@ -70,6 +70,30 @@ lines and pixels at no cost. A scaled mode's frame times include that copy
 same measurement as a native mode of the same size: the H line's `display=`
 and `fit=` say which it was, and the report prints them beside the mode.
 
+## CPU-bound or GPU-bound
+
+A profiling session (docs/running.md) runs each game at several
+resolutions on one card with `DGL_STATS=1`: DOS-GL then logs a DGL-STAT line
+a second, whose `drain_ms` is the milliseconds of that second the CPU spent
+waiting for the card to take more work. A record keeps the mean of its
+run's lines, the first two seconds (start-up, loading) left out.
+`tools/report.py bound` judges each card and game from the lowest and
+highest resolution run:
+
+- ratio = fps(highest) / fps(lowest);
+- drain = `drain_ms` / 1000 at the highest resolution, the share of the time
+  the CPU waited;
+- **CPU-bound**: ratio >= 0.85 and drain < 10%: more pixels cost little and
+  the card is seldom the wait;
+- **GPU-bound**: ratio <= 1 - 0.7 x (1 - lowest pixels / highest pixels),
+  the frame rate falling with the pixels by at least 70% of a fall in
+  proportion (from 640x480 to 1024x768, 0.39 of the pixels: ratio <= 0.57),
+  or drain > 30%;
+- **MIXED** otherwise. CPU is tested first.
+
+Without DGL-STAT lines (no drain) the ratio alone decides; with one
+resolution only the drain can say GPU, and the class is otherwise `?`.
+
 ## What 86Box numbers mean
 
 Nothing about real hardware: 86Box runs the Matrox 3D engine and the Voodoo

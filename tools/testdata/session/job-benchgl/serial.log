@@ -1,0 +1,17 @@
+HX-START BENCHGL
+DGL-WC on e0000000 16384 KB (set at ring 0, given back at exit)
+HX-STAT bench H run=0a0b0c0d prog=BENCHGL ver=0.3 build=abc1234 tag=L api=opengl impl=DOS-GL_0.3_(abc1234) card=GeForce_7600_GT_rev161_256MB mode=640x480 vsync=0 submit=arrays timer=tsc cpu_mhz=3066.0 tex_kb=262144 quick=0 display=640x480 fit=native session=S1
+DGL-STAT fps=5.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=900 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=50.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=800 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=90.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=250 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=110.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=350 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+HX-STAT bench T run=0a0b0c0d prog=BENCHGL tag=L api=opengl mode=640x480 test=S1TEXP group=synth parent=FILL status=ok frames=400 secs=2.01 fps=199.0 avg_ms=5.0 mpix_s=2900.5
+HX-STAT bench T run=0a0b0c0d prog=BENCHGL tag=L api=opengl mode=640x480 test=S2M16 group=synth parent=TRIS status=ok frames=400 secs=2.01 fps=151.0 avg_ms=5.0 ktris_s=98000
+DGL-WC on e0000000 16384 KB (set at ring 0, given back at exit)
+HX-STAT bench H run=0a0b0c0d prog=BENCHGL ver=0.3 build=abc1234 tag=L api=opengl impl=DOS-GL_0.3_(abc1234) card=GeForce_7600_GT_rev161_256MB mode=1024x768 vsync=0 submit=arrays timer=tsc cpu_mhz=3066.0 tex_kb=262144 quick=0 display=1024x768 fit=native session=S1
+DGL-STAT fps=1.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=0 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=1.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=0 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=40.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=500 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+HX-STAT bench T run=0a0b0c0d prog=BENCHGL tag=L api=opengl mode=1024x768 test=S1TEXP group=synth parent=FILL status=ok frames=400 secs=2.01 fps=80.0 avg_ms=5.0 mpix_s=2890.1
+HX-STAT bench T run=0a0b0c0d prog=BENCHGL tag=L api=opengl mode=1024x768 test=S2M16 group=synth parent=TRIS status=ok frames=400 secs=2.01 fps=149.0 avg_ms=5.0 ktris_s=97000
+HX-DONE 0

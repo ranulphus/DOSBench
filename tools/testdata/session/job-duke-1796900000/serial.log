@@ -1,0 +1,7 @@
+DGL-WC on d0000000 262144 KB (already: WCSET.COM's or the BIOS's)
+DGL-STAT fps=100.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=100 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=110.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=120 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=116.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=130 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DUKE-HASH tic=4471 h=1a2b3c4d demo-end
+DUKE-TIMED frames=4471 tics=4471 ms=38408 fps=116.41
+HX-DONE 0

@@ -37,6 +37,18 @@
   run.py compare DIR [DIR...]
       Re-run the image checks on existing Loop A output directories.
 
+  run.py session MATRIX.json [--dry-run] [--only TEST,...] [--from N] [--session ID] [--results DIR]
+      A profiling session (tools/session.py, docs/running.md): a matrix of
+      jobs for one bench PC (CPURATE, BENCHGL, GLQuake, Quake 2, Fifth Wheel,
+      PrBoom-plus, Duke Nukem 3D at each resolution and colour depth) run one
+      at a time through RetroGPU's bench job tool, stopping at the first that
+      crashes, hangs or faults; records keyed by card to results/<pc>.jsonl.
+
+  run.py provision --pc NAME [--check] [--dry-run]
+      Check the PC's games folder for the game tests' data (commercial: never
+      copied; what is missing is printed for the owner) and, without --check,
+      install DOSBench's scenes where a session's BENCHGL reads them.
+
 Outputs go to out/loopa/<card>/ (serial.log, files/RESULTS.TXT, *.png,
 checks.json, status).
 """
@@ -906,9 +918,11 @@ def main():
     p.add_argument("--card", default="g450", choices=["g100", "g200", "g400", "g450"])
     p.add_argument("--games", action="store_true",
                    help="also install GTA, Screamer Rally and the Quakes from the local fixtures (private zip)")
+    import session                              # (tools/session.py: profiling sessions, provisioning)
+    session.add_parsers(sub)
     a = ap.parse_args()
     return {"loopa": cmd_loopa, "games": cmd_games, "compare": cmd_compare, "bench": cmd_bench,
-            "winvm": cmd_winvm}[a.what](a)
+            "winvm": cmd_winvm, "session": session.cmd_session, "provision": session.cmd_provision}[a.what](a)
 
 
 if __name__ == "__main__":

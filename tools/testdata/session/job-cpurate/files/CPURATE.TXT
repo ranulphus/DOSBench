@@ -1,0 +1,1 @@
+CPURATE 49 front=28179260 pixel=292160422 mem=15363707 ms=361 ref=provisional

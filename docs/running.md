@@ -206,13 +206,127 @@ python3 tools/run.py bench --pc vbench-g450 --tests basic,S1 --secs 1
 cd ~/RetroGPU && python3 tools/bench/vpc.py stop g450
 ```
 
+## Profiling sessions: many cards, one PC at a time
+
+A session runs a matrix of jobs on one bench PC, one job at a time,
+through RetroGPU's `tools/bench/run.py` (Duke Nukem 3D through DOS-GL's
+`tools/duke3d/bench.sh`), and stores each job's figures as records keyed by
+card. It is how the cards are profiled: which games are CPU-bound or
+GPU-bound on which card, and the figures the ratings come from.
+
+```
+python3 tools/run.py provision --pc p4cuda --check      # the PC's game data: what is there, what is missing
+python3 tools/run.py provision --pc p4cuda              # ... and DOSBench's scenes copied over when missing
+python3 tools/run.py session p4cuda-7600gt.json --dry-run
+python3 tools/run.py session p4cuda-7600gt.json
+python3 tools/run.py session p4cuda-7600gt.json --from 7 --session 20261210-091500   # go on after a stop
+python3 tools/run.py session p4cuda-7600gt.json --only glquake,duke
+```
+
+The matrix, one per PC and card:
+
+```
+{"pc": "p4cuda", "card": "GeForce 7600 GT", "note": "first pass",
+ "env": {"DGL_TNL": "1"},
+ "jobs": [{"test": "cpurate"},
+          {"test": "benchgl", "modes": ["640x480", "1024x768"], "bpp": [16, 32]},
+          {"test": "glquake", "res": ["640x480", "800x600", "1024x768"]},
+          {"test": "quake2", "res": ["640x480", "1024x768"]},
+          {"test": "fw1", "res": ["640x480", "1024x768"]},
+          {"test": "fw1h", "res": ["640x480", "1024x768"], "bpp": [16, 32]},
+          {"test": "prboom", "res": ["640x480", "1024x768"]},
+          {"test": "duke", "res": ["640x480", "1024x768"], "demos": [1]}]}
+```
+
+- `pc`: a PC in RetroGPU's `tools/bench/bench.toml` or `bench.local.toml`.
+  The game tests need its `games` folder; its `drive` and `base` place
+  `TEST` and `OUT`, and the commands follow them.
+- `card` (optional): the card's name for every record. Without it, the
+  batch's first BENCHGL H line names it (so put a `benchgl` job early);
+  without one, any program's H line, else `bench.toml`'s `card`.
+- `note` (optional): kept on every record.
+- `env`: the DOS environment of every job, over the defaults `DGL_STATS=1`
+  (a DGL-STAT line a second) and `DGL_VSYNC=0`. A job's own `env` goes over
+  both.
+- `data` (optional): BENCHGL's scenes on the PC. The default is
+  `C:\DOSBENCH\DATA` where `TEST` and `OUT` are C:'s own, else
+  `<TEST>\DBDATA`; give it where `C:\DOSBENCH` isn't ours (the P3).
+- `jobs`, each a `test` and its settings:
+
+| test | runs | settings (defaults) |
+|---|---|---|
+| `cpurate` | `CPURATE.EXE > C:\OUT\CPURATE.TXT`: the CPU measure | none |
+| `benchgl` | `BENCHGL.EXE`, every mode in one run | `modes` (640x480), `bpp`, `tests` (all), `secs` (5), `submit` |
+| `glquake` | GLQuake `+timedemo demo1` from `<games>\QUAKE` (`-tdresult`, `-dosbench Q1D1`) | `res`, `bpp` |
+| `quake2` | Quake 2 demo1 from `<games>\QUAKE2` after DOSLFN, GAMEX86.DXE copied into BASEQ2 (`td_dbtest Q2D1`) | `res`: a size of its `gl_mode` table, `bpp` |
+| `fw1`, `fw1h` | Fifth Wheel's FW1 (FW1H: `-detail high -zoom 2`) from `TEST` | `res`, `bpp` (`-colour`) |
+| `prboom` | PrBoom-plus `-timedemo demo1` on DOOM2.WAD from `<games>\DOOM2` (`-dosbench PBD1`) | `res`, `bpp` |
+| `duke` | `bench.sh PC DEMO` with `VIDMODE=gl` (records DK1, DK2, DK3) | `res`, `bpp` (`BPP`), `demos` ([1]), `label` |
+
+`res` (or `modes`) and `bpp` take one value or a list, and each game runs
+once per resolution and colour depth (16 by default); BENCHGL runs once per
+colour depth with all its modes. `bpp` 32 sets `DGL_COLOR_BITS=32`, or the
+game's own switch where it has one (Fifth Wheel's `-colour`, Duke's `BPP`).
+Any job also takes `extra` (more arguments for the program), `env`,
+`timeout` and `idle` (seconds: run.py's own). Commands too long for DOS's
+126 characters go in response files (`@FILE`) sent with the job. The
+programs come from DOSBench's `build/dos`, DOS-GL's `gl/build` (`quake/`,
+`doom/`, `duke3d/` or `DUKE_BUILD`), Fifth Wheel's `build/` and, for
+CPURATE, `--cpurate`, `$CPURATE` or DOS-GL's `gl/build/exe`. `--dry-run`
+prints the numbered jobs with each command and response file and runs
+nothing.
+
+A session stops at the first job whose status is CRASH, NOT-PICKED-UP (or
+NO-JOB), HANG or TIMEOUT, or whose log says `DGL-FAULT`, `why=fault` or
+`GLOS-NDOS fault`, and says how to go on (`--from N --session ID`). A game's
+commands end with `SERSAY HX-DONE 0`, so a game is judged by its result
+having arrived; BENCHGL by its own HX-DONE.
+
+Each job's figures become records: BENCHGL's and the games' own T lines,
+and as records of their own GLQuake's `TD.TXT` (where `-dosbench` wrote
+none; else its fps goes on that record as `td_fps`), Duke's `DUKE-TIMED`
+(DK1-DK3) and CPURATE's line (test `CPURATE`, `rating`). Each gets `pc`,
+`card` (the program's own H-line card, where it differs, as `card_h`),
+`mode`, `bpp`, `wc` (`on` or `none`, from DGL-WC; `?` without the line),
+`drain_ms` and `stat_fps` (the means of the run's DGL-STAT lines, its first
+two seconds left out; for BENCHGL each mode's own), `env`, `build` (the
+binary's sha256, 12 digits; the program's own build id stays as
+`prog_build`), `session` and `job` (the job's directory under RetroGPU's
+`out/bench`, which is not copied). They are appended to
+`results/<pc>.jsonl` (`--results DIR` elsewhere), with `report.py ingest`'s
+duplicate check. An emulated PC's (`vbench-*`) go to
+`results/loopa-<pc>.jsonl`, never beside real cards'. Each job's log and
+the session's `session.json` (the matrix, each job's status and directory)
+are in `out/sessions/<pc>-<session>/`.
+
+`provision` lists, with a DIR job, the files the game tests read from the
+PC's games folder: `QUAKE\ID1\PAK0.PAK`, `QUAKE2\BASEQ2\PAK0.PAK`,
+`DOOM2\DOOM2.WAD`, `DUKE3D\DUKE3D.GRP`. They are commercial data: no job
+copies them; what is missing is printed for the owner to put there. Without
+`--check` it also copies DOSBench's scenes (free) to where BENCHGL reads
+them.
+
 ## Reports
 
 ```
 python3 tools/report.py table                       # text tables of results/*.jsonl
 python3 tools/report.py html                        # out/report.html
 python3 tools/report.py table --include-loopa       # with Loop A records (emulator timings)
+python3 tools/report.py cards [--pc p4cuda]         # tests and modes against cards
+python3 tools/report.py bound [--pc p4cuda]         # CPU- or GPU-bound, per card and game
+python3 tools/report.py specs                       # measured fill against the cards' published peaks
 ```
+
+A column is a PC, the card in it, the API (and 32-bit colour where a
+session ran it) and the runtime. `cards` shows one row per test and mode
+and one column per card (`card @ pc` when several PCs are shown): each
+test's figure, fps for the games and CPURATE's rating. `bound` gives, per
+card and game, the fps at each resolution, fps(highest)/fps(lowest), the
+share of the time the CPU waited for the card at the highest resolution,
+and CPU, GPU or MIXED (docs/methodology.md). `specs` compares each card's
+best S1TEXP (textured fill) with its peak in `tools/specs.json` (published
+clocks and units, a source for each, `uncertain` where not sure) and flags
+cards more than 25% below the median ratio.
 
 `results/<pc>.jsonl` holds the bench records (committed); Loop A records
 (`results/loopa-*.jsonl`) are not committed, and are marked `(emulator)`

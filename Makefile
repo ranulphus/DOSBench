@@ -144,6 +144,7 @@ tests-host: $(UNIT_TESTS:%=build/host/test_%) build/host/selftest.dbs build/host
 	$(Q)$(PYTHON) tools/registry.py check
 	$(Q)$(PYTHON) tools/registry.py selftest
 	$(Q)$(PYTHON) tools/report.py selftest
+	$(Q)$(PYTHON) tools/session.py selftest
 
 # ---- Content and runs -----------------------------------------------------
 data:

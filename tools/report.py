@@ -9,9 +9,21 @@
       difference is reported.
   report.py table [FILES...] [--latest] [--mode 640x480] [--include-loopa]
       Text tables: the score card (the DOSBench score per mode and target),
-      then one row per test, one column per target (pc, api, impl).
+      then one row per test, one column per target (pc, card, api, impl).
+  report.py cards [FILES...] [--pc NAME] [--include-loopa]
+      One row per test and mode, one column per card (card @ pc when several
+      PCs are shown): each test's figure (fps for the games; CPURATE's rating).
+  report.py bound [FILES...] [--pc NAME] [--include-loopa]
+      Per card and game: fps at each resolution, fps(highest)/fps(lowest), the
+      share of the time the CPU waited for the card (DGL-STAT drain_ms) at the
+      highest, and whether the game is CPU-bound, GPU-bound or MIXED there
+      (docs/methodology.md).
+  report.py specs [FILES...] [--include-loopa]
+      Each measured card's textured fill (S1TEXP Mpix/s) against its peak in
+      tools/specs.json; cards more than 25% below the median ratio flagged.
   report.py selftest
-      Score lines against tests/fixtures/results.txt (part of make tests-host).
+      Score lines against tests/fixtures/results.txt, the cards, bound and
+      specs views on synthetic records (part of make tests-host).
   report.py html [FILES...] [--out out/report.html] [--include-loopa]
       A self-contained page: the score card, per-group tables, bar charts comparing targets,
       runs over time, and derived figures (state-change cost). Publish it as
@@ -131,12 +143,20 @@ def default_files():
     return sorted(glob.glob(os.path.join(RESULTS, "*.jsonl")))
 
 
+def card_label(r):
+    """The card as its H line names it ("MGA-G400/G450 rev5 16MB"), or as a session's matrix gave it."""
+    return str(r.get("card") or "?").replace("_", " ")
+
+
 def target(r):
-    """A column: where and how the numbers were taken."""
+    """A column: where and how the numbers were taken (the PC, the card in it, the API, the runtime); a 32-bit
+    colour run (a session's bpp=32) apart from the 16-bit ones."""
     where = r.get("pc") or "?"
     if r.get("source") == "loopa":
         where += " (emulator)"
-    api = "Glide" if r.get("api") == "glide" else "OpenGL"
+    api = {"glide": "Glide", "cpu": "CPU"}.get(r.get("api"), "OpenGL")
+    if r.get("bpp") == 32:
+        api += " 32-bit"
     impl = r.get("impl", "")
     if r.get("tag") == "V":
         impl = "3dfx " + impl
@@ -145,10 +165,35 @@ def target(r):
     sub = r.get("submit", "arrays")
     if r.get("api") == "opengl" and sub != "arrays":
         api += "/" + sub
-    return "%s | %s | %s" % (where, api, impl.replace("_", " "))
+    return "%s | %s | %s | %s" % (where, card_label(r), api, impl.replace("_", " "))
 
 
 # ---- ingest -------------------------------------------------------------
+def results_file(pc, source, results=RESULTS):
+    """results/<pc>.jsonl; emulator records (source loopa) in results/loopa-<pc>.jsonl, kept apart and not
+    committed."""
+    base = re.sub(r"[^A-Za-z0-9_.-]", "_", pc)
+    if source == "loopa" and not base.startswith("loopa-"):
+        base = "loopa-" + base
+    return os.path.join(results, "%s.jsonl" % base)
+
+
+def append_records(recs, out):
+    """Append records to a results file, skipping those whose rkey (run, mode, test) it holds already; how
+    many were written."""
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    seen = {rkey(r) for r in load([out])} if os.path.exists(out) else set()
+    n = 0
+    with open(out, "a") as f:
+        for r in recs:
+            if rkey(r) in seen:
+                continue
+            f.write(json.dumps(r, sort_keys=True) + "\n")
+            seen.add(rkey(r))
+            n += 1
+    return n
+
+
 def cmd_ingest(a):
     os.makedirs(RESULTS, exist_ok=True)
     total = 0
@@ -166,24 +211,10 @@ def cmd_ingest(a):
             pc = os.path.basename(os.path.dirname(os.path.normpath(os.path.dirname(path))))
         recs = read_results(path)
         stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(path)))
-        base = re.sub(r"[^A-Za-z0-9_.-]", "_", pc)
-        if a.source == "loopa" and not base.startswith("loopa-"):
-            base = "loopa-" + base          # emulator records: kept apart, not committed
-        out = os.path.join(RESULTS, "%s.jsonl" % base)
-        seen = set()
-        if os.path.exists(out):
-            for r in load([out]):
-                seen.add(rkey(r))
-        n = 0
-        with open(out, "a") as f:
-            for r in recs:
-                key = rkey(r)
-                if key in seen:
-                    continue
-                r.update(source=a.source, pc=pc, when=stamp)
-                f.write(json.dumps(r, sort_keys=True) + "\n")
-                seen.add(key)
-                n += 1
+        out = results_file(pc, a.source)            # (emulator records: kept apart, not committed)
+        for r in recs:
+            r.update(source=a.source, pc=pc, when=stamp)
+        n = append_records(recs, out)
         print("report: %s -> %s (%d new records)" % (path, os.path.relpath(out, ROOT), n))
         total += n
     return 0
@@ -324,6 +355,191 @@ def cmd_table(a):
             if d:
                 print("  state-change cost [%d]: " % (ti + 1) + ", ".join("%s %.2f us" % (k, v) for k, v in sorted(d.items())))
     return 0
+
+
+# ---- cards, bound, specs (profiling sessions: tools/session.py) -------------
+def metric(test):
+    """(record key, unit) a test is shown by: the registry's figure, fps for the games, CPURATE's rating."""
+    return ("rating", "rating") if test == "CPURATE" else primary(test)
+
+
+def mode_label(r):
+    """The mode, and the colour depth where a session ran it at 32 bits."""
+    return (r.get("mode") or "-") + (" 32-bit" if r.get("bpp") == 32 else "")
+
+
+def newest(recs, key):
+    """The newest record per key(r)."""
+    best = {}
+    for r in recs:
+        k = key(r)
+        if k not in best or r.get("when", "") >= best[k].get("when", ""):
+            best[k] = r
+    return best
+
+
+def row_order(row):
+    """CPURATE first, then the registry's run order, then the games by id; each test's modes by size."""
+    test, mode = row
+    return (test != "CPURATE", registry.order_index(test), test, area(mode.split()[0]), mode)
+
+
+def cards_text(recs, pc=None):
+    """The cards table as lines: a row per test and mode, a column per card (card @ pc when the records come
+    from several PCs; Glide runs apart), the newest figure in each cell."""
+    recs = [r for r in recs if r.get("test") and (pc is None or r.get("pc") == pc)]
+    multi = len({r.get("pc") for r in recs}) > 1
+
+    def col(r):
+        return card_label(r) + (" Glide" if r.get("api") == "glide" else "") + (" @ %s" % r.get("pc") if multi else "")
+    best = newest(recs, lambda r: ((r["test"], mode_label(r)), col(r)))
+    cols = sorted({k[1] for k in best})
+    rows = sorted({k[0] for k in best}, key=row_order)
+    out = ["  [%d] %s" % (i + 1, c) for i, c in enumerate(cols)]
+    out.append("  %-8s %-16s %-8s " % ("test", "mode", "metric") + " ".join("%10s" % ("[%d]" % (i + 1))
+                                                                       for i in range(len(cols))))
+    for test, mode in rows:
+        key, unit = metric(test)
+        vals = [best.get(((test, mode), c), {}).get(key) for c in cols]
+        if all(v is None for v in vals):
+            continue
+        out.append("  %-8s %-16s %-8s " % (test, mode, unit) + " ".join("%10s" % fmt(v) for v in vals))
+    return out
+
+
+def classify(ratio, drain, lo_px, hi_px):
+    """CPU, GPU or MIXED (docs/methodology.md). CPU: the frame rate holds as the pixels grow (fps(highest)/
+    fps(lowest) >= 0.85) and the CPU seldom waits for the card (drain < 10%). GPU: the frame rate falls with the
+    pixels (ratio <= 1 - 0.7 (1 - lowest pixels / highest pixels), 70% of a fall in proportion) or the CPU waits for
+    the card more than 30% of the time. Without DGL-STAT lines (drain None) the ratio alone decides; with one
+    resolution only the drain can say GPU, else "?"."""
+    if ratio is not None and ratio >= 0.85 and (drain is None or drain < 0.10):
+        return "CPU"
+    if (ratio is not None and hi_px > lo_px and ratio <= 1 - 0.7 * (1 - lo_px / hi_px)) or \
+            (drain is not None and drain > 0.30):
+        return "GPU"
+    return "?" if ratio is None else "MIXED"
+
+
+def bound_rows(recs, pc=None):
+    """Per (pc, card, game, bpp): [(mode, fps, drain_ms)] by size, the ratio, the drain share at the highest
+    resolution and the class (classify)."""
+    games = [r for r in recs if r.get("group") == "game" and r.get("fps") and (pc is None or r.get("pc") == pc)]
+    best = newest(games, lambda r: (r.get("pc"), r.get("card"), r["test"], r.get("bpp", 16), r.get("mode")))
+    groups = {}
+    for (p, c, t, b, m), r in best.items():
+        groups.setdefault((p, c, t, b), []).append((m, r["fps"], r.get("drain_ms")))
+    out = []
+    for k in sorted(groups, key=lambda k: (str(k[0]), str(k[1]), registry.order_index(k[2]), k[2], k[3])):
+        pts = sorted(groups[k], key=lambda x: area(x[0]))
+        lo, hi = pts[0], pts[-1]
+        ratio = hi[1] / lo[1] if len(pts) > 1 and lo[1] else None
+        drain = hi[2] / 1000.0 if hi[2] is not None else None
+        out.append({"pc": k[0], "card": k[1], "test": k[2], "bpp": k[3], "points": pts, "ratio": ratio,
+                    "drain": drain, "class": classify(ratio, drain, area(lo[0])[0], area(hi[0])[0])})
+    return out
+
+
+def bound_text(rows):
+    out = ["  %-12s %-28s %-6s %-4s %-6s %-7s %-6s %s" % ("pc", "card", "game", "bpp", "class", "ratio", "drain",
+                                                         "fps by mode (ratio: highest/lowest; drain: at the highest)")]
+    for b in rows:
+        out.append("  %-12s %-28s %-6s %-4s %-6s %-7s %-6s %s" % (
+            b["pc"], str(b["card"] or "?").replace("_", " ")[:28], b["test"], b["bpp"], b["class"],
+            "-" if b["ratio"] is None else "%.2f" % b["ratio"], "-" if b["drain"] is None else "%.0f%%" % (100 * b["drain"]),
+            "  ".join("%s %s" % (m, fmt(f)) for m, f, _ in b["points"])))
+    return out
+
+
+SPECS = os.path.join(ROOT, "tools", "specs.json")
+
+
+def load_specs(path=SPECS):
+    return {k: v for k, v in json.load(open(path))["cards"].items()}
+
+
+def spec_of(card, specs):
+    """The specs.json entry for a card as a record names it ("GeForce_7600_GT_rev161_256MB": the name
+    without the revision and memory size against each entry's `match`, its revision against rev_min and
+    rev_max: the G400 and G450 share a device id), or a session matrix's card given as an entry's own name."""
+    name = str(card or "").replace("_", " ").strip()
+    m = re.match(r"^(.*?)(?: rev(\d+))?(?: \d+MB)?$", name)
+    base, rev = m.group(1), int(m.group(2)) if m.group(2) else None
+    for key, s in specs.items():
+        if key.lower() == name.lower():
+            return key
+    for key, s in specs.items():
+        if s.get("match") and re.fullmatch(s["match"], base, re.I) and \
+                (rev is None or s.get("rev_min", 0) <= rev <= s.get("rev_max", 1 << 16)):
+            return key
+    return None
+
+
+def specs_rows(recs, specs):
+    """Per measured card: its best S1TEXP (textured fill, OpenGL) in Mpix/s against the entry's peak; flagged
+    when its ratio is more than 25% below the median of every card's (a card the driver leaves slow, a wrong
+    clock, or a wrong entry)."""
+    fill = [r for r in recs if r.get("test") == "S1TEXP" and r.get("mpix_s") and r.get("api") != "glide"]
+    best = {}
+    for r in fill:
+        if r["mpix_s"] > best.get(r.get("card"), {}).get("mpix_s", 0):
+            best[r.get("card")] = r
+    rows = []
+    for card, r in sorted(best.items(), key=lambda x: str(x[0])):
+        key = spec_of(card, specs)
+        peak = specs[key].get("peak_mpix") if key else None
+        rows.append({"card": card, "spec": key, "peak": peak, "mpix": r["mpix_s"], "mode": r.get("mode"),
+                     "ratio": r["mpix_s"] / peak if peak else None, "flag": ""})
+    ratios = sorted(x["ratio"] for x in rows if x["ratio"] is not None)
+    med = (ratios[len(ratios) // 2] if len(ratios) % 2 else (ratios[len(ratios) // 2 - 1] + ratios[len(ratios) // 2]) / 2
+           ) if ratios else None
+    for x in rows:
+        if x["spec"] is None:
+            x["flag"] = "no entry in tools/specs.json"
+        elif x["ratio"] is not None and med and x["ratio"] < 0.75 * med:
+            x["flag"] = "LOW: %.0f%% below the median ratio %.2f" % (100 * (1 - x["ratio"] / med), med)
+        if x["spec"] and specs[x["spec"]].get("uncertain"):
+            x["flag"] = (x["flag"] + "; " if x["flag"] else "") + "spec uncertain"
+    return rows, med
+
+
+def specs_text(rows, med):
+    out = ["  %-34s %-22s %8s %8s %6s  %s" % ("card", "spec", "peak", "S1TEXP", "ratio", "")]
+    for x in rows:
+        out.append("  %-34s %-22s %8s %8s %6s  %s" % (str(x["card"]).replace("_", " ")[:34], x["spec"] or "-",
+                                                     fmt(x["peak"]), fmt(x["mpix"]),
+                                                     "-" if x["ratio"] is None else "%.2f" % x["ratio"], x["flag"]))
+    out.append("  median ratio: %s (Mpix/s measured / peak)" % ("-" if med is None else "%.2f" % med))
+    return out
+
+
+def picked(a):
+    """Test records with status ok from the files given (or results/*.jsonl), Loop A's only when asked."""
+    recs = select(load(a.files or default_files()), argparse.Namespace(include_loopa=a.include_loopa, mode=None))
+    if not recs:
+        print("report: no records (use --include-loopa for Loop A and emulated bench PCs)")
+    return recs
+
+
+def cmd_cards(a):
+    recs = picked(a)
+    for line in cards_text(recs, a.pc) if recs else []:
+        print(line)
+    return 0 if recs else 1
+
+
+def cmd_bound(a):
+    recs = picked(a)
+    for line in bound_text(bound_rows(recs, a.pc)) if recs else []:
+        print(line)
+    return 0 if recs else 1
+
+
+def cmd_specs(a):
+    recs = picked(a)
+    for line in specs_text(*specs_rows(recs, load_specs())) if recs else []:
+        print(line)
+    return 0 if recs else 1
 
 
 # ---- html -----------------------------------------------------------------
@@ -511,7 +727,76 @@ def cmd_selftest(a):
         print("report selftest: score cells %s" % cells)
         bad += 1
     print("report selftest: %d score lines, %d failures" % (len(expect), bad))
-    return 1 if bad else 0
+    views = selftest_views()
+    return 1 if bad or views else 0
+
+
+def selftest_views():
+    """The cards, bound and specs views on synthetic records, and tools/specs.json's own arithmetic; failures."""
+    bad = []
+
+    def rec(card, test, mode, fps, drain=None, pc="pc1", **kw):
+        r = {"pc": pc, "card": card, "test": test, "mode": mode, "fps": fps, "group": "game", "status": "ok",
+             "api": "opengl", "bpp": 16, "when": "2026-12-09 12:00"}
+        if drain is not None:
+            r["drain_ms"] = drain
+        r.update(kw)
+        return r
+    # bound: a CPU-bound game (the frame rate holds, the CPU seldom waits), a GPU-bound one (it falls with the
+    # pixels), a mixed one; 640x480 -> 1024x768 is 0.39 of the pixels: GPU at a ratio <= 0.573
+    recs = [rec("CardA", "Q1D1", "640x480", 100.0, 40), rec("CardA", "Q1D1", "1024x768", 95.0, 50),
+            rec("CardA", "Q2D1", "640x480", 100.0, 300), rec("CardA", "Q2D1", "1024x768", 45.0, 450),
+            rec("CardA", "FW1", "640x480", 100.0, 150), rec("CardA", "FW1", "1024x768", 75.0, 200),
+            rec("CardA", "FW1H", "640x480", 80.0, 500)]          # one mode, drain 50%: GPU on the drain alone
+    got = {b["test"]: b["class"] for b in bound_rows(recs)}
+    want = {"Q1D1": "CPU", "Q2D1": "GPU", "FW1": "MIXED", "FW1H": "GPU"}
+    if got != want:
+        bad.append("bound classes %s, want %s" % (got, want))
+    if classify(0.9, None, 1, 2) != "CPU" or classify(None, 0.2, 1, 1) != "?" or classify(0.95, 0.35, 1, 2) != "GPU":
+        bad.append("classify without a drain or a second mode")
+    # cards: two cards, a game at two modes, CPURATE's rating, BENCHGL's fill in Mpix/s
+    recs = [rec("MGA-G400/G450_rev5_16MB", "Q1D1", "640x480", 55.3), rec("GeForce_7600_GT_rev161_256MB", "Q1D1",
+            "640x480", 210.0), rec("GeForce_7600_GT_rev161_256MB", "Q1D1", "1024x768", 180.4, bpp=32),
+            rec("MGA-G400/G450_rev5_16MB", "CPURATE", "-", None, group="cpu", api="cpu", rating=49.0),
+            rec("MGA-G400/G450_rev5_16MB", "S1TEXP", "640x480", 300.0, group="synth", mpix_s=245.1)]
+    lines = cards_text(recs)
+    want = ["  [1] GeForce 7600 GT rev161 256MB", "  [2] MGA-G400/G450 rev5 16MB",
+            "  CPURATE  -                rating            -       49.0",
+            "  S1TEXP   640x480          Mpix/s            -        245",
+            "  Q1D1     640x480          fps             210       55.3",
+            "  Q1D1     1024x768 32-bit  fps             180          -"]
+    if [l for l in lines if not l.startswith("  test")] != want:
+        bad.append("cards table:\n" + "\n".join(lines))
+    # specs: every entry's arithmetic, the card names the HAL gives, and the flag on a slow card
+    specs = load_specs()
+    need = ("vendor", "core_mhz", "pixel_pipes", "tmus", "bus_bits", "mem_mhz_eff", "peak_mpix", "gbs", "source")
+    for k, s in specs.items():
+        miss = [f for f in need if f not in s]
+        units = s.get("rops", s.get("pixel_pipes", 0))
+        if miss:
+            bad.append("specs %s: no %s" % (k, ",".join(miss)))
+        elif abs(units * s["core_mhz"] - s["peak_mpix"]) > 1 or abs(s["bus_bits"] / 8 * s["mem_mhz_eff"] / 1000 - s["gbs"]) > 0.06:
+            bad.append("specs %s: peak_mpix or gbs does not follow from the clocks and units" % k)
+    names = {"MGA-G400/G450_rev5_16MB": "Matrox G400", "MGA-G450_rev130_16MB": "Matrox G450",
+             "MGA-G400/G450_rev133_32MB": "Matrox G450", "MGA-G200_(AGP)_rev0_8MB": "Matrox G200",
+             "GeForce_7600_GT_rev161_256MB": "GeForce 7600 GT", "GeForce_FX_5200_rev161_128MB": "GeForce FX 5200",
+             "Radeon_X1650_Pro_(RV530)_rev0_127MB": "Radeon X1650 Pro", "ATI_Rage_128_rev0_16MB": "Rage 128 Pro",
+             "Riva_TNT2_rev21_32MB": "Riva TNT2 Pro", "Riva_TNT2_M64_rev21_32MB": None, "S3_Savage4": "Savage4",
+             "Radeon_X300_/_X550_/_X1050_(RV370)_rev0_128MB": "Radeon X550", "GeForce 7900 GTX": "GeForce 7900 GTX"}
+    for card, key in names.items():
+        if spec_of(card, specs) != key:
+            bad.append("spec_of(%s) = %s, want %s" % (card, spec_of(card, specs), key))
+    fills = [rec(c, "S1TEXP", "640x480", 100.0, group="synth", mpix_s=m) for c, m in
+             (("MGA-G400/G450_rev5_16MB", 160.0), ("GeForce_7600_GT_rev161_256MB", 2900.0),
+              ("Radeon_9200_(RV280)_rev1_128MB", 640.0), ("GeForce_FX_5200_rev161_128MB", 300.0))]
+    rows, med = specs_rows(fills, specs)
+    flagged = sorted(str(x["card"]) for x in rows if x["flag"].startswith("LOW"))
+    if flagged != ["GeForce_FX_5200_rev161_128MB"]:
+        bad.append("specs flags %s (median %s):\n%s" % (flagged, med, "\n".join(specs_text(rows, med))))
+    for b in bad:
+        print("report selftest: %s" % b)
+    print("report selftest: cards, bound and specs views, %d failures" % len(bad))
+    return len(bad)
 
 
 def main():
@@ -528,9 +813,16 @@ def main():
         p.add_argument("--include-loopa", action="store_true")
         if name == "html":
             p.add_argument("--out", default=os.path.join(ROOT, "out", "report.html"))
+    for name in ("cards", "bound", "specs"):
+        p = sub.add_parser(name)
+        p.add_argument("files", nargs="*")
+        p.add_argument("--include-loopa", action="store_true")
+        if name != "specs":
+            p.add_argument("--pc", help="only this PC's records")
     sub.add_parser("selftest")
     a = ap.parse_args()
-    return {"ingest": cmd_ingest, "table": cmd_table, "html": cmd_html, "selftest": cmd_selftest}[a.what](a)
+    return {"ingest": cmd_ingest, "table": cmd_table, "html": cmd_html, "selftest": cmd_selftest, "cards": cmd_cards,
+            "bound": cmd_bound, "specs": cmd_specs}[a.what](a)
 
 
 if __name__ == "__main__":

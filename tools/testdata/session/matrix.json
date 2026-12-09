@@ -1,0 +1,62 @@
+{
+ "pc": "testpc",
+ "note": "selftest matrix: every kind of job",
+ "env": {
+  "MY_VAR": 2
+ },
+ "jobs": [
+  {
+   "test": "cpurate"
+  },
+  {
+   "test": "benchgl",
+   "modes": [
+    "640x480",
+    "1024x768"
+   ],
+   "bpp": [
+    16,
+    32
+   ],
+   "tests": [
+    "S1TEXP",
+    "S2M16"
+   ],
+   "secs": 2
+  },
+  {
+   "test": "glquake",
+   "res": [
+    "640x480",
+    "1024x768"
+   ]
+  },
+  {
+   "test": "quake2",
+   "res": [
+    "320x240",
+    "1024x768"
+   ]
+  },
+  {
+   "test": "fw1",
+   "res": "800x600"
+  },
+  {
+   "test": "fw1h",
+   "res": "800x600",
+   "bpp": 32
+  },
+  {
+   "test": "prboom"
+  },
+  {
+   "test": "duke",
+   "demos": [
+    1,
+    2
+   ],
+   "extra": "-dkfixed"
+  }
+ ]
+}

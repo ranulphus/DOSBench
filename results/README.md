@@ -8,7 +8,12 @@ program run's header (`prog`, `api`, `impl`, `card`, `cpu_mhz`, `mode`,
 `source` and `when`. Only numbers are kept here, never content or frames.
 
 Loop A records (`loopa-*.jsonl`) describe 86Box, not hardware, and are not
-committed.
+committed; nor are an emulated bench PC's (`loopa-vbench-*.jsonl`).
+
+A profiling session's records (`tools/run.py session`, docs/running.md) add
+`card` (the session's), `bpp`, `wc`, `drain_ms`, `stat_fps`, `env`, `build`
+(the binary's sha256, 12 digits; the program's own as `prog_build`),
+`session` and `job` (the bench job's directory under RetroGPU's `out/bench`).
 
 `bench-g400.jsonl` (2026-10-26): the first real card, bench-g400. That's an IBM PC 300PL (Pentium II at 398 MHz,
 440BX) with an AGP G400 16 MB, under GLOS (agent mode) on MS-DOS 7.1, at 640x480. DOSBench d0572f4 with DOS-GL

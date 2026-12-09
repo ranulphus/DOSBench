@@ -1,0 +1,8 @@
+HX-START Q1D1
+DGL-WC none: no MTRR (a 486)
+DGL-STAT fps=10.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=500 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=20.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=400 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=50.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=10 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=55.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=20 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+DGL-STAT fps=60.0 tris/s=0 tnl/s=0 swaps=9 tex_kb=192 stubs=0 drain_ms=30 retrace_ms=0 present_ms=0 hooks=1 lag_us=0/0
+HX-DONE 0
