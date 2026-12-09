@@ -58,6 +58,10 @@ void r_init(int w, int h)
           PROC(renderbuffer_storage, "glRenderbufferStorageEXT") &&
           PROC(check_framebuffer_status, "glCheckFramebufferStatusEXT")))
         caps.fbo = 0;
+    if (caps.occ && !(PROC(gen_queries, "glGenQueriesARB") && PROC(delete_queries, "glDeleteQueriesARB") &&
+                      PROC(begin_query, "glBeginQueryARB") && PROC(end_query, "glEndQueryARB") &&
+                      PROC(get_query_objectuiv, "glGetQueryObjectuivARB")))
+        caps.occ = 0;
     c.units = caps.units < R_UNITS ? caps.units : R_UNITS;
     r_changes = r_tex_bytes = 0;
     aniso = 1.0f;
@@ -96,6 +100,7 @@ static void bind_buffer(GLenum target, GLuint id)
 
 void r_reset(void)
 {
+    static const GLfloat model_ambient[4] = { 0.2f, 0.2f, 0.2f, 1.0f };     /* (GL's default) */
     int u;
     for (u = c.units - 1; u >= 0; u--) {
         c.unit = -1;
@@ -105,9 +110,20 @@ void r_reset(void)
         glBindTexture(GL_TEXTURE_2D, 0);
         glDisable(GL_TEXTURE_2D);
         glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+        glDisable(GL_TEXTURE_GEN_S);
+        glDisable(GL_TEXTURE_GEN_T);
+        glDisable(GL_TEXTURE_GEN_R);
+        glDisable(GL_TEXTURE_GEN_Q);
+        if (caps.cube) {
+            glBindTexture(GL_TEXTURE_CUBE_MAP_ARB, 0);
+            glDisable(GL_TEXTURE_CUBE_MAP_ARB);
+        }
+        glMatrixMode(GL_TEXTURE);
+        glLoadIdentity();
         c.tex[u] = 0;
         c.env[u] = GL_MODULATE;
     }
+    glMatrixMode(GL_MODELVIEW);
     c.unit = 0;
     for (u = c.units - 1; u >= 0; u--) {
         c.cunit = -1;
@@ -137,10 +153,23 @@ void r_reset(void)
     c.cull = 1;
     glShadeModel(GL_SMOOTH);
     glDisable(GL_LIGHTING);
+    glDisable(GL_LIGHT0);
+    glDisable(GL_COLOR_MATERIAL);
+    glDisable(GL_NORMALIZE);
+    glLightModelfv(GL_LIGHT_MODEL_AMBIENT, model_ambient);
     glDisable(GL_FOG);
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    if (caps.vp)
+        glDisable(GL_VERTEX_PROGRAM_ARB);
+    if (caps.fp)
+        glDisable(GL_FRAGMENT_PROGRAM_ARB);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
     if (rgl.bind_framebuffer)
         rgl.bind_framebuffer(GL_FRAMEBUFFER_EXT, 0);
     glViewport(0, 0, screen_w, screen_h);
+    while (glGetError() != GL_NO_ERROR)         /* (a test's leftovers: none reach the next one's checks) */
+        continue;
 }
 
 /* ---- State ------------------------------------------------------------------------------------------------ */
@@ -157,6 +186,12 @@ void r_tex(int u, GLuint tex)
         glDisable(GL_TEXTURE_2D);
     c.tex[u] = tex;
     r_changes++;
+}
+
+void r_unit(int u)
+{
+    if (u >= 0 && u < c.units)
+        unit(u);
 }
 
 void r_texenv(int u, GLenum mode)
@@ -285,19 +320,20 @@ int r_mesh_draws(const r_mesh *m)
     return caps.hw_tnl ? 1 : m->nspan;
 }
 
-void r_mesh_draw(const r_mesh *m, int uvs, int nrm)
+/* The mesh's buffers bound and its arrays pointed at (uvs coordinate sets, normals, colours): the indices' base. */
+static const char *arrays_for(const r_mesh *m, int uvs, int nrm, int col)
 {
     const char *base = m->vbo ? NULL : (const char *)m->v;
-    const char *ibase = m->ibo ? NULL : (const char *)m->idx;
     const GLsizei stride = (GLsizei)sizeof(r_vtx);
-    int s;
     if (uvs > c.units)
         uvs = c.units;
     bind_buffer(GL_ARRAY_BUFFER_ARB, m->vbo);
     bind_buffer(GL_ELEMENT_ARRAY_BUFFER_ARB, m->ibo);
-    r_arrays(R_ARR_POS | R_ARR_COL | (nrm ? R_ARR_NRM : 0) | (uvs > 0 ? R_ARR_UV0 : 0) | (uvs > 1 ? R_ARR_UV1 : 0));
+    r_arrays(R_ARR_POS | (col ? R_ARR_COL : 0) | (nrm ? R_ARR_NRM : 0) | (uvs > 0 ? R_ARR_UV0 : 0) |
+             (uvs > 1 ? R_ARR_UV1 : 0));
     glVertexPointer(3, GL_FLOAT, stride, base + offsetof(r_vtx, pos));
-    glColorPointer(4, GL_UNSIGNED_BYTE, stride, base + offsetof(r_vtx, rgba));
+    if (col)
+        glColorPointer(4, GL_UNSIGNED_BYTE, stride, base + offsetof(r_vtx, rgba));
     if (nrm)
         glNormalPointer(GL_FLOAT, stride, base + offsetof(r_vtx, nrm));
     if (uvs > 0) {
@@ -308,26 +344,69 @@ void r_mesh_draw(const r_mesh *m, int uvs, int nrm)
         client_unit(1);
         glTexCoordPointer(2, GL_FLOAT, stride, base + offsetof(r_vtx, uv1));
     }
+    return m->ibo ? NULL : (const char *)m->idx;
+}
+
+static void draw_range(int vmin, int vmax, int first, int count, const char *ibase)
+{
+    const char *ix = ibase + (size_t)first * 2;
+    if (rgl.draw_range_elements)
+        rgl.draw_range_elements(GL_TRIANGLES, (GLuint)vmin, (GLuint)vmax, count, GL_UNSIGNED_SHORT, ix);
+    else
+        glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, ix);
+    dgk_gfx_tris += (uint32_t)(count / 3);
+    dgk_gfx_draws++;
+}
+
+void r_mesh_draw_col(const r_mesh *m, int uvs, int nrm, int col)
+{
+    const char *ibase = arrays_for(m, uvs, nrm, col);
+    int s;
     if (caps.hw_tnl || m->nspan <= 1) {             /* one draw: the card transforms, or one span anyway */
-        if (rgl.draw_range_elements)
-            rgl.draw_range_elements(GL_TRIANGLES, 0, (GLuint)(m->nv ? m->nv - 1 : 0), m->ni, GL_UNSIGNED_SHORT,
-                                    ibase);
-        else
-            glDrawElements(GL_TRIANGLES, m->ni, GL_UNSIGNED_SHORT, ibase);
-        dgk_gfx_tris += (uint32_t)(m->ni / 3);
-        dgk_gfx_draws++;
+        draw_range(0, m->nv ? m->nv - 1 : 0, 0, m->ni, ibase);
         return;
     }
-    for (s = 0; s < m->nspan; s++) {
-        const r_span *p = &m->span[s];
-        const char *ix = ibase + (size_t)p->first * 2;
-        if (rgl.draw_range_elements)
-            rgl.draw_range_elements(GL_TRIANGLES, (GLuint)p->vmin, (GLuint)p->vmax, p->count, GL_UNSIGNED_SHORT, ix);
-        else
-            glDrawElements(GL_TRIANGLES, p->count, GL_UNSIGNED_SHORT, ix);
-        dgk_gfx_tris += (uint32_t)(p->count / 3);
-        dgk_gfx_draws++;
+    for (s = 0; s < m->nspan; s++)
+        draw_range(m->span[s].vmin, m->span[s].vmax, m->span[s].first, m->span[s].count, ibase);
+}
+
+void r_mesh_draw(const r_mesh *m, int uvs, int nrm)
+{
+    r_mesh_draw_col(m, uvs, nrm, 1);
+}
+
+void r_mesh_draw_part(const r_mesh *m, int first, int count, int uvs, int nrm)
+{
+    const char *ibase = arrays_for(m, uvs, nrm, 1);
+    int k, vmin = 65535, vmax = 0;
+    for (k = first; k < first + count; k++) {
+        if (m->idx[k] < vmin)
+            vmin = m->idx[k];
+        if (m->idx[k] > vmax)
+            vmax = m->idx[k];
     }
+    if (count > 0)
+        draw_range(vmin, vmax, first, count, ibase);
+}
+
+void r_mesh_immediate(const r_mesh *m, int uvs, int nrm)
+{
+    int k;
+    r_arrays(0);
+    glBegin(GL_TRIANGLES);
+    for (k = 0; k < m->ni; k++) {
+        const r_vtx *v = &m->v[m->idx[k]];
+        glColor4ubv(v->rgba);
+        if (nrm)
+            glNormal3fv(v->nrm);
+        if (uvs > 0)
+            glTexCoord2fv(v->uv0);
+        glVertex3fv(v->pos);
+    }
+    glEnd();
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    dgk_gfx_tris += (uint32_t)(m->ni / 3);
+    dgk_gfx_draws++;
 }
 
 void r_mesh_release(r_mesh *m)
@@ -397,7 +476,9 @@ GLuint r_tex_make(const uint8_t *rgba, int w, int h, int flags)
     }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, flags & R_TEX_POINT ? GL_NEAREST : GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                    flags & R_TEX_MIPMAP ? (flags & R_TEX_POINT ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST)
+                    flags & R_TEX_MIPMAP ? (flags & R_TEX_POINT ? GL_NEAREST_MIPMAP_NEAREST
+                                            : flags & R_TEX_TRILINEAR ? GL_LINEAR_MIPMAP_LINEAR
+                                                                      : GL_LINEAR_MIPMAP_NEAREST)
                                          : (flags & R_TEX_POINT ? GL_NEAREST : GL_LINEAR));
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, flags & R_TEX_CLAMP ? GL_CLAMP_TO_EDGE : GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, flags & R_TEX_CLAMP ? GL_CLAMP_TO_EDGE : GL_REPEAT);
@@ -420,6 +501,14 @@ void r_tex_free(GLuint *tex)
             r_tex(u, 0);
     glDeleteTextures(1, tex);
     *tex = 0;
+}
+
+void r_tex_sub(GLuint tex, int x, int y, int w, int h, const uint8_t *rgba)
+{
+    r_tex(0, tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    r_tex_bytes += (unsigned long)w * (unsigned long)h * 4;
 }
 
 /* ---- Programs --------------------------------------------------------------------------------------------- */
@@ -494,6 +583,45 @@ int r_rt_make(r_rt *rt, int w, int h)
     rgl.bind_framebuffer(GL_FRAMEBUFFER_EXT, 0);
     if (status != GL_FRAMEBUFFER_COMPLETE_EXT) {
         dgk_log("GB-RT %dx%d incomplete (status %04x)", w, h, (unsigned)status);
+        r_rt_free(rt);
+        return -1;
+    }
+    return 0;
+}
+
+int r_rt_make_depth(r_rt *rt, int w, int h)
+{
+    static const GLenum depths[2] = { GL_DEPTH_COMPONENT24_ARB, GL_DEPTH_COMPONENT16_ARB };
+    GLenum status = 0;
+    int k;
+    memset(rt, 0, sizeof *rt);
+    if (!caps.fbo || !caps.depth_tex)
+        return -1;
+    rt->w = w;
+    rt->h = h;
+    glGenTextures(1, &rt->tex);
+    rgl.gen_framebuffers(1, &rt->fb);
+    for (k = 0; k < 2; k++) {                   /* 24 bits, else 16 */
+        r_tex(0, rt->tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, (GLint)depths[k], w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        r_tex(0, 0);
+        rgl.bind_framebuffer(GL_FRAMEBUFFER_EXT, rt->fb);
+        rgl.framebuffer_texture_2d(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_TEXTURE_2D, rt->tex, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+        status = rgl.check_framebuffer_status(GL_FRAMEBUFFER_EXT);
+        if (status == GL_FRAMEBUFFER_COMPLETE_EXT)
+            break;
+    }
+    rgl.bind_framebuffer(GL_FRAMEBUFFER_EXT, 0);
+    while (glGetError() != GL_NO_ERROR)
+        continue;
+    if (status != GL_FRAMEBUFFER_COMPLETE_EXT) {
+        dgk_log("GB-RT depth %dx%d incomplete (status %04x)", w, h, (unsigned)status);
         r_rt_free(rt);
         return -1;
     }

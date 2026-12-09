@@ -11,6 +11,9 @@
 void ri_checker(uint8_t *rgba, int w, int h, int cells, uint32_t a, uint32_t b, int seed);
 /* Grey value noise from lo to hi, tiling (lattice of cells x cells, interpolated): a detail texture. */
 void ri_noise(uint8_t *rgba, int w, int h, int cells, int lo, int hi, int seed);
+/* A tangent-space normal map of round bumps, cells x cells of them (each a hemisphere's normals inside a circle
+ * of 7/16 of its cell, flat (0, 0, 1) between), packed as colour: 128 + 127 x the component. Tiles. */
+void ri_bumps(uint8_t *rgba, int w, int h, int cells);
 /* DXT1 (GL_COMPRESSED_RGB_S3TC_DXT1_EXT): bytes for a w x h level, and the blocks of an opaque image (each 4x4
  * block's colour bounding box as its two end points, every texel the nearest of the four colours; blocks past
  * a side smaller than 4 repeat its last texel). */

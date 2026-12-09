@@ -113,19 +113,81 @@ down; `tools/bsp.py` halves the largest textures when a map does not fit).
 
 GLBENCH.EXE's tests (docs/glosbench.md): DOS-GL on the dgk kit, each written
 for the least feature tier it needs (`tier` in the registry and the T line),
-skipped with `why=needs_<tier>:...` on a card below it. Records `prog=GLBENCH`,
-`tag=B`; saved frames `B<ID>.PPM`.
+skipped with `why=needs_<tier>:...` on a card below it, and with
+`why=needs_<extension>` where the card's tier allows the test but not the
+extension it uses. Records `prog=GLBENCH`, `tag=B`; saved frames `B<ID>.PPM`.
+
+### Smoke tests
 
 | ID | Tier | Draws | Reported |
 |---|---|---|---|
 | GB0SMK | base | a torus (48 x 24 segments, 2304 triangles, in 6 spans of at most 256 vertices) spinning, 300 frames: GL lighting from one directional light over vertex colours, a 256x256 checker (mipmapped) on unit 0 and, where the card has two units, a 64x64 detail noise (DXT1 where offered) on unit 1 with its own UV set; vertex buffers where offered; depth-tested, back faces culled. Frame 150 is saved | fps, Ktris/s; notes `units`, `vbo`, `dxt1`, `draws` |
 | GB0SM9 | dx9 | the same torus through an ARB vertex program (transform, the same light) and an ARB fragment program (both textures times the colour) into a 256x256 render target (a colour texture, a depth renderbuffer), then the target on a square quad in the middle of the screen; 300 frames, frame 150 saved | fps, Ktris/s; notes `vbo`, `dxt1`, `rt` |
-| GF1FIL | base | textured fill, rebuilt from S1TEXB: 8 layers covering the screen (and 2 pixels past each edge), each a 256x256 texture at a texel a pixel, bilinear, no mipmaps, offset per layer; laid out in pixels through the full perspective transform; no depth, blend or cull; timed (3 s) | Mpixels/s (8 screens a frame); note `layers`, `vbo` |
 
 The smoke tests prove the pipeline (registry, tiers, renderer, timing,
 records) end to end rather than measure a feature; GB0SM9 is there so that
 the program loader and the render targets run, and so that the tier skip has
 a test to skip. Neither is scored.
+
+### Feature tests
+
+Timed micro-tests of what each card does at DOS-GL's level, reported and not
+scored: the GPU rating's measures. Each runs for `--secs` (the group's 3 s)
+and at least 20 frames; every frame is a pure function of its number, and
+frame 0 is saved (`--shots`). GF1 to GF4 rebuild DOSBench's S1 to S4 (above)
+with their meaning kept: the same layouts in pixels through the full
+perspective transform, the same counts and the same submission (client arrays
+unless the test is about another path), so their numbers compare with BENCHGL's.
+GF5 is a test an extension.
+
+| ID | Tier, extension | Measures | Reported |
+|---|---|---|---|
+| GF1FLT | base | fill (S1FLAT): 8 layers covering the screen (and 2 pixels past each edge), flat colour, a colour a layer; no depth, blend or cull | Mpix/s (8 screens a frame) |
+| GF1GOU | base | fill (S1GOUR): the same, Gouraud | Mpix/s |
+| GF1PNT | base | fill (S1TEXP): the same, white modulated by a 256x256 checker at a texel a pixel, point sampled | Mpix/s |
+| GF1FIL | base | fill (S1TEXB): the same, bilinear (no mipmaps: none would be chosen) | Mpix/s |
+| GF1BLD | base | fill (S1BLND): the same, the layers after the first alpha blended at half | Mpix/s |
+| GF1FOG | base | fill (S1FOG): the same under linear fog at 50% (every pixel 10 units away, fog 0 to 20) | Mpix/s |
+| GF1MTX | dx6 | multitexture fill: GF1FIL with a 256x256 noise modulated over the checker on unit 1, its own shift | Mpix/s |
+| GF2L4, GF2L16, GF2L64 | base | triangles (S2L*): about 16384 Gouraud right isosceles triangles a frame of 4, 16 and 64 pixels (a grid of cells, copies of it shifted), independent vertices, client arrays, a draw a copy | Ktris/s; notes `copies`, `grid`, `submit` |
+| GF2M4, GF2M16, GF2M64 | base | the same as a shared-vertex mesh (S2M*) | Ktris/s |
+| GF2T16 | base | the 16-pixel mesh textured, a 64x64 checker, bilinear (S2T16) | Ktris/s |
+| GF2I16 | base | the 16-pixel mesh in immediate mode, glBegin/glEnd (S2SI16) | Ktris/s |
+| GF2V16 | base, `GL_ARB_vertex_buffer_object` | the 16-pixel mesh from vertex buffer objects | Ktris/s |
+| GF2H16 | dx7, `GL_DGL_hw_tnl` | GF2V16 on a card that transforms in hardware: the same draws, the card's transform (DOS-GL's own choice, `DGL_TNL`); skipped elsewhere | Ktris/s; note `tnl` |
+| GF2HLT | dx7, `GL_DGL_hw_tnl` | the same lit by one GL light (directional; the vertex colours as ambient and diffuse material; normals waving across the grid): the transform engine's lighting | Ktris/s; notes `tnl`, `lit` |
+| GF3UPL | base | texture upload (S3UPL): a 256x256 texture replaced whole 4 times a frame (glTexSubImage2D of level 0), each time drawn on a 64x64 quad | Mtexels/s uploaded |
+| GF3SUB | base | sub-images (S3SUB, GLQuake's lightmaps): a 128x128 page's 16 32x32 blocks replaced, then the page drawn on 16 quads | Mtexels/s uploaded |
+| GF3SBI | base | the same, each block replaced just before its quad (S3SUBI, Quake 2's dynamic lightmap) | Mtexels/s uploaded |
+| GF3W8, GF3W24 | base | working sets (S3WS8, S3WS24): 8 or 24 mipmapped 256x256 textures, one 64x64 quad each | Mtexels/s: the set's texels drawn (a card that holds 24 keeps GF3W8's rate a texture); `tex_kb_frame` what was sent |
+| GF4D1, GF4D16 | base | state (S4D*): 8192 textured 16-pixel triangles, a draw call a 1 or 16 triangles, client arrays | Ktris/s; notes `changes`, `draws`, `k` |
+| GF4T1, GF4T16 | base | the same, a texture change before each draw (S4T*) | Ktris/s; `us_change`: microseconds a change against GF4D1/GF4D16 |
+| GF4B1, GF4B16 | base | the same, a blend change before each draw (S4B*) | Ktris/s; `us_change` |
+| GF5RGB | base | GF5S3T's uncompressed twin: 8 layers of a 512x512 mipmapped checker at a texel a pixel, bilinear, RGBA8 | Mpix/s; notes `tex`, `dxt1=0` |
+| GF5S3T | base, `GL_EXT_texture_compression_s3tc` | the same texture in DXT1 (compressed by GLBENCH): S3TC's fill against GF5RGB's | Mpix/s; `dxt1=1` |
+| GF5BIL | base | filtering: a floor receding from under the camera to 2 degrees below the horizon (conformance t37's), 4 layers covering the screen, a mipmapped 256x256 checker, bilinear (GL_LINEAR_MIPMAP_NEAREST); the preset's anisotropy not applied | Mpix/s; notes `filter`, `af` |
+| GF5TRI | base | the same floor, trilinear (GL_LINEAR_MIPMAP_LINEAR) | Mpix/s |
+| GF5ANI | base, `GL_EXT_texture_filter_anisotropic` | the same floor, trilinear at 16x anisotropy (the card's most, if less: `af`) | Mpix/s |
+| GF5DOT | dx7, `GL_ARB_texture_env_dot3` | dot3 bump fill: GF1MTX's layers, unit 0 a 256x256 normal map DOT3_RGB with the primary colour (each layer's light direction), unit 1 the checker modulated (conformance t38's set-up) | Mpix/s |
+| GF5CUB | dx7, `GL_ARB_texture_cube_map` | cube-map reflection fill: 8 layers covering the screen, each a wall of 16x12 cells with normals bulging like a lens, GL_REFLECTION_MAP_ARB into a cube map of six 128x128 faces (linear, no mipmaps; conformance t42's) | Mpix/s |
+| GF5VP | dx9, `GL_ARB_vertex_program` | vertex program transform rate: GF2HLT's mesh in vertex buffers, transformed and lit (the same light) by an ARB vertex program of 15 instructions | Ktris/s |
+| GF5FP | dx9, `GL_ARB_fragment_program` | fragment program fill: GF1MTX's layers through a program of four instructions (two TEX, MUL, MAD) | Mpix/s |
+| GF5RTT | dx9, `GL_EXT_framebuffer_object` | render to texture: 4 passes a frame into two 256x256 targets in turn (cleared, then the last one's texture drawn turned over it), then the last target over the screen | Mpix/s (the targets' and the screen's); notes `passes`, `rt` |
+| GF5SHD | dx9, `GL_ARB_depth_texture`, `GL_ARB_shadow` | a shadow-map pass as conformance t54 makes one: a 512x512 depth-only framebuffer drawn from the sun (orthographic, polygon offset), the scene from the camera, then the compare pass (eye-linear coordinates through the texture matrix, GL_EQUAL, multiplied onto the frame); a 40x40 ground and three spinning tori | Mpix/s (the map once, the screen twice); note `map` |
+| GF5MSA | base | MSAA's cost: 4 layers covering the screen, each a 32x24 grid of triangles with its inner corners jittered, Gouraud and textured, depth-tested and written, at the samples the screen has; skipped if samples were asked for and none given. Run it with `-samples 0` and `-samples 4` (`-colour 32` where the card needs it): the cost is one rate over the other | Mpix/s; note `samples` |
+| GF5OCC | base, `GL_ARB_occlusion_query` | occlusion queries: a wall sliding across, then 256 16x16 quads behind its plane, each in a query of its own, from a pool of 64 query objects (DOS-GL holds 64 at most): 4 rounds a frame, each round's results read before the pool is used again | Kqueries/s (`kquery_s`); notes `pool`, `visible`, `samples` (the saved frame's) |
+
+Notes:
+- Fill tests at a texel a pixel sample texel centres, so on OSMesa GF1PNT's
+  frame is GF1FIL's; the filtering costs still differ.
+- GF2I16's frame may differ from GF2M16's by a level of rounding in a few
+  pixels: GL converts immediate-mode colours its own way.
+- On cards with `GL_DGL_hw_tnl` DOS-GL transforms every draw it can on the
+  card, GF2V16 too; GF2H16 and GF2HLT name the card's transform in their
+  records and add its lighting. `DGL_TNL=0` keeps the CPU's transform (and
+  strikes the extension, so they skip): GF2V16 and GF5VP then show the CPU.
+- The host test draws GF2H16 and GF2HLT on OSMesa with `GLBENCH_FAKE_TNL=1`
+  (their notes say `tnl=0`).
 
 ## Games (group `game`)
 

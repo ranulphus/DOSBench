@@ -48,6 +48,35 @@ void ri_noise(uint8_t *p, int w, int h, int cells, int lo, int hi, int seed)
         }
 }
 
+static int isqrt(int v)
+{
+    int r = 0;
+    while ((r + 1) * (r + 1) <= v)
+        r++;
+    return r;
+}
+
+void ri_bumps(uint8_t *p, int w, int h, int cells)
+{
+    int cw = w / cells > 0 ? w / cells : 1, ch = h / cells > 0 ? h / cells : 1;
+    int r2 = (cw < ch ? cw : ch) * 7 / 8;          /* twice the radius, in texels */
+    int x, y;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++, p += 4) {
+            /* twice the offset from the cell's centre (texel centres: odd numbers) */
+            int u = 2 * (x % cw) + 1 - cw, v = 2 * (y % ch) + 1 - ch, nx = 0, ny = 0, nz = 127;
+            if (r2 > 0 && u * u + v * v < r2 * r2) {
+                nx = u * 127 / r2;
+                ny = v * 127 / r2;                  /* (row y is the texture's t: tangent space's y) */
+                nz = isqrt(127 * 127 - nx * nx - ny * ny);
+            }
+            p[0] = (uint8_t)(128 + nx);
+            p[1] = (uint8_t)(128 + ny);
+            p[2] = (uint8_t)(128 + nz);
+            p[3] = 255;
+        }
+}
+
 size_t ri_dxt1_size(int w, int h)
 {
     return (size_t)((w + 3) / 4) * (size_t)((h + 3) / 4) * 8;

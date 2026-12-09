@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """GLBENCH's host test (make glbench-test, part of make tests-host): build/host/glbench, the headless OSMesa
-build, run in RetroGPU's dev container on every GLBENCH test with -fixed and a few frames:
+build, run in RetroGPU's dev container on every GLBENCH test (the smoke and feature tests) with -fixed and a few
+frames. OSMesa lists no GL_DGL_hw_tnl, so GLBENCH_FAKE_TNL=1 lets the tests that need it draw (plain GL, tnl=0):
 
-  a, b   twice the same way: well-formed H and T records, every test ok, the same frame CRCs and saved frames
-  c      held to DX6 (GLBENCH_TIER=dx6): the DX9 test skipped with why= naming the extensions it lacks, the
-         others as in a
-  d      held to the base tier (--tier base): the smoke test on one texture unit
+  a, b   twice the same way: well-formed H and T records, every test ok with its registry metric, the same frame
+         CRCs, saved frames and notes (the occlusion counts) both times; the state-change tests' us_change
+  c      held to DX6 (GLBENCH_TIER=dx6): every DX7 and DX9 test skipped with why=needs_<tier>: naming the
+         extensions it lacks and forced=dx6, the others drawn as in a
+  d      held to the base tier (--tier base): the DX6 tests skipped likewise, the smoke test on one texture unit,
+         every other base test drawn as in a
   e      two modes in one run (--modes): an H line and a T line each
+  f      without GLBENCH_FAKE_TNL: the hardware-transform tests skipped with why=needs_GL_DGL_hw_tnl
+  g      -samples 4 (OSMesa has none): the MSAA test skipped with why=needs_samples:asked_4_got_0
 
 Standard library only; reads the records as tools/report.py does.
 """
@@ -43,11 +48,12 @@ def check(ok, what):
 
 
 def run(name, args, env=None):
-    """One run into OUT/name: (its records by kind, its stdout)."""
+    """One run into OUT/name: (its records by kind, its stdout). GLBENCH_FAKE_TNL=1 unless env says otherwise."""
     out = os.path.join(OUT, name)
     os.makedirs(out)
     e = dict(os.environ)
     e.pop("GLBENCH_TIER", None)
+    e["GLBENCH_FAKE_TNL"] = "1"
     e.update(env or {})
     p = subprocess.run([EXE] + args + ["--out", out], cwd=ROOT, env=e, capture_output=True, text=True, timeout=600)
     with open(os.path.join(out, "log.txt"), "w") as f:
@@ -93,6 +99,37 @@ def well_formed(name, recs, want_tests, frames=FRAMES):
     return by
 
 
+# What a test held below its tier must name (caps.c's caps_meets): the extensions of the tier's rule.
+NEEDS = {"dx9": ("GL_ARB_vertex_program", "GL_ARB_fragment_program"),
+         "dx7": ("GL_ARB_texture_env_dot3",),
+         "dx6": ("GL_ARB_multitexture",)}
+TIERS = ("base", "dx6", "dx7", "dx9")
+
+
+def held(name, recs, ta, tier, tier_card):
+    """A run held to tier: the tests above it skipped with why=needs_<their tier>:... and forced=tier, the rest
+    drawn as in a (but GB0SMK at the base tier: one unit). The records by test."""
+    tt = well_formed(name, recs, registry.select("all", "glbench"))
+    check(recs["H"] and recs["H"][0].get("tier") == tier and recs["H"][0].get("tier_card") == tier_card,
+          "%s: the H line says %s, forced from the card's tier" % (name, tier))
+    for (tid, mode), t in tt.items():
+        need = registry.entry(tid)["tier"]
+        if TIERS.index(need) > TIERS.index(tier):
+            why = str(t.get("why", ""))
+            check(t["status"] == "skip" and why.startswith("needs_%s:" % need) and all(x in why for x in NEEDS[need])
+                  and t.get("forced") == tier,
+                  "%s %s: skipped with why=needs_%s:..., forced=%s (got %s why=%s forced=%s)" %
+                  (name, tid, need, tier, t["status"], why, t.get("forced")))
+        elif tid == "GB0SMK" and tier == "base":
+            check(t["status"] == "ok" and t.get("units") == 1.0 and t.get("crc") != ta[(tid, mode)]["crc"],
+                  "%s: the smoke test on one texture unit, a different frame" % name)
+        else:
+            check(t["status"] == "ok" and t.get("crc") == ta[(tid, mode)].get("crc"),
+                  "%s %s: ok and drawn as before (%s, crc %s against %s)" % (name, tid, t["status"], t.get("crc"),
+                                                                           ta[(tid, mode)].get("crc")))
+    return tt
+
+
 def main():
     if not os.path.exists(EXE):
         sys.exit("glbench test: no %s (make glbench-host)" % EXE)
@@ -104,40 +141,48 @@ def main():
     b, _ = run("b", common + ["--shots"])
     ta, tb = well_formed("a", a, every), well_formed("b", b, every)
     check("HX-DONE 0" in a_out, "a: -test ends with HX-DONE 0")
-    check(all(t["status"] == "ok" for t in ta.values()), "a: every test ok on Mesa (tier %s)" %
-          (a["H"][0].get("tier") if a["H"] else "?"))
+    check(all(t["status"] == "ok" for t in ta.values()), "a: every test ok on Mesa (tier %s): %s" %
+          (a["H"][0].get("tier") if a["H"] else "?", [k[0] for k, t in ta.items() if t["status"] != "ok"]))
     for k, t in ta.items():
-        check(tb.get(k, {}).get("crc") == t.get("crc"), "%s: CRC %s, then %s" % (k[0], t.get("crc"),
-                                                                                 tb.get(k, {}).get("crc")))
+        tb_k = tb.get(k, {})
+        check(tb_k.get("crc") == t.get("crc"), "%s: CRC %s, then %s" % (k[0], t.get("crc"), tb_k.get("crc")))
         name = "B%s.PPM" % k[0]
         pa, pb = os.path.join(OUT, "a", name), os.path.join(OUT, "b", name)
         check(os.path.exists(pa) and os.path.exists(pb) and open(pa, "rb").read() == open(pb, "rb").read(),
               "%s: the same frame saved both times" % name)
+        for key in ("visible", "samples", "queries", "copies", "changes"):     # (the notes a frame can change)
+            check(t.get(key) == tb_k.get(key), "%s: %s=%s, then %s" % (k[0], key, t.get(key), tb_k.get(key)))
+    mode = "640x480"
+    for tid in ("GF4T1", "GF4T16", "GF4B1", "GF4B16"):
+        check(isinstance(ta.get((tid, mode), {}).get("us_change"), float),
+              "a %s: us_change against %s" % (tid, registry.entry(tid)["derive"]))
+    check(not any("us_change" in t for k, t in ta.items() if not registry.entry(k[0])["derive"]),
+          "a: us_change on the state-change tests only")
+    check(ta.get(("GF5MSA", mode), {}).get("samples") == 0.0, "a GF5MSA: samples=0 (OSMesa's screen)")
+    check(ta.get(("GF5OCC", mode), {}).get("queries") == 256.0 and ta[("GF5OCC", mode)].get("visible", 0) > 0,
+          "a GF5OCC: 256 queries, some quads seen")
+    check(ta.get(("GF2HLT", mode), {}).get("tnl") == 0.0, "a GF2HLT: tnl=0 (drawn by GLBENCH_FAKE_TNL)")
 
+    card = a["H"][0].get("tier") if a["H"] else "?"
     c, _ = run("c", common, {"GLBENCH_TIER": "dx6"})
-    tc = well_formed("c", c, every)
-    check(c["H"] and c["H"][0].get("tier") == "dx6" and c["H"][0].get("tier_card") == a["H"][0].get("tier"),
-          "c: the H line says dx6, forced from the card's tier")
-    for (tid, mode), t in tc.items():
-        if registry.entry(tid)["tier"] == "dx9":
-            why = str(t.get("why", ""))
-            check(t["status"] == "skip" and why.startswith("needs_dx9:") and "GL_ARB_vertex_program" in why
-                  and "GL_ARB_fragment_program" in why and t.get("forced") == "dx6",
-                  "c %s: skipped with why=needs_dx9:..., forced=dx6 (got %s why=%s)" % (tid, t["status"], why))
-        else:
-            check(t["status"] == "ok" and t.get("crc") == ta[(tid, mode)].get("crc"),
-                  "c %s: ok and drawn as before (%s)" % (tid, t["status"]))
-
-    d, _ = run("d", ["--tests", "GB0SMK", "--frames", "3", "-fixed", "--tier", "base"])
-    td = well_formed("d", d, ["GB0SMK"], 3)
-    t = td.get(("GB0SMK", "640x480"), {})
-    check(t.get("status") == "ok" and t.get("units") == 1.0 and t.get("crc") != ta[("GB0SMK", "640x480")]["crc"],
-          "d: the smoke test on one texture unit, a different frame")
+    held("c", c, ta, "dx6", card)
+    d, _ = run("d", common + ["--tier", "base"])
+    held("d", d, ta, "base", card)
 
     e, _ = run("e", ["--tests", "GF1FIL", "--modes", "320x240,400x300", "--frames", "3", "-fixed"])
     te = well_formed("e", e, ["GF1FIL"], 3)
     check(sorted(h.get("mode") for h in e["H"]) == ["320x240", "400x300"] and len(te) == 2,
           "e: an H and a T line in each of two modes")
+
+    f, _ = run("f", ["--tests", "GF2H16,GF2HLT", "--frames", "3", "-fixed"], {"GLBENCH_FAKE_TNL": "0"})
+    tf = well_formed("f", f, ["GF2H16", "GF2HLT"], 3)
+    check(all(t["status"] == "skip" and t.get("why") == "needs_GL_DGL_hw_tnl" for t in tf.values()),
+          "f: the hardware-transform tests skipped with why=needs_GL_DGL_hw_tnl on OSMesa")
+
+    g, _ = run("g", ["--tests", "GF5MSA", "--frames", "3", "-fixed", "-samples", "4"])
+    tg = well_formed("g", g, ["GF5MSA"], 3)
+    check(all(t["status"] == "skip" and t.get("why") == "needs_samples:asked_4_got_0" for t in tg.values()),
+          "g: the MSAA test skipped when samples were asked for and none given")
 
     print("glbench test: %d checks, %d failures (records in %s)" % (checks, failures, os.path.relpath(OUT, ROOT)))
     return 1 if failures else 0

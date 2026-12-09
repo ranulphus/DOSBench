@@ -111,6 +111,10 @@ void caps_detect(const char *force)
     caps.s3tc = caps_ext("GL_EXT_texture_compression_s3tc") && caps_ext("GL_ARB_texture_compression");
     caps.npot = caps_ext("GL_ARB_texture_non_power_of_two");
     caps.ms = caps_ext("GL_ARB_multisample");
+    caps.combine = caps_ext("GL_ARB_texture_env_combine");
+    caps.shadow = caps_ext("GL_ARB_shadow");
+    caps.occ = caps_ext("GL_ARB_occlusion_query");
+    caps.fake_tnl = getenv("GLBENCH_FAKE_TNL") && !strcmp(getenv("GLBENCH_FAKE_TNL"), "1");
     caps.max_aniso = 1.0f;
     if (caps_ext("GL_EXT_texture_filter_anisotropic")) {
         GLfloat a = 1.0f;
@@ -128,11 +132,11 @@ void caps_detect(const char *force)
         caps.forced = 1;
         caps.tier = f;
         if (f < GB_DX9)
-            caps.vp = caps.fp = caps.fbo = caps.depth_tex = 0;
+            caps.vp = caps.fp = caps.fbo = caps.depth_tex = caps.shadow = 0;
         if (f < GB_DX7)
-            caps.dot3 = caps.cube = caps.hw_tnl = 0;
+            caps.dot3 = caps.cube = caps.hw_tnl = caps.fake_tnl = 0;
         if (f < GB_DX6)
-            caps.units = 1;
+            caps.units = 1, caps.combine = 0;
     }
     while (glGetError() != GL_NO_ERROR)          /* (a query a GL lacks: nothing left behind) */
         continue;
@@ -204,9 +208,11 @@ void caps_list(char *buf, int n)
     ADD(caps.fp, "fp");
     ADD(caps.fbo, "fbo");
     ADD(caps.depth_tex, "dtex");
+    ADD(caps.shadow, "shad");
     ADD(caps.s3tc, "s3tc");
     ADD(caps.npot, "npot");
     ADD(caps.ms, "ms");
+    ADD(caps.occ, "occ");
 #undef ADD
     if (caps.max_aniso > 1.0f && k < n)
         snprintf(buf + k, (size_t)(n - k), ",af%d", (int)caps.max_aniso);

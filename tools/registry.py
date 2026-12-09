@@ -19,7 +19,8 @@ REGISTRY = os.path.join(ROOT, "src", "core", "tests.json")
 GAMES = os.path.join(ROOT, "tools", "games.json")
 # The code that draws each program's tests (a test_impl in src/core, or GLBENCH's src/glbench/t_*.c).
 IMPLS = {"dosbench": ("basic", "fill", "tri", "tex", "sub", "state", "model", "level", "scene"),
-         "glbench": ("gbsmoke", "gbprog", "gbfill")}
+         "glbench": ("gbsmoke", "gbprog", "gbfill", "gbtri", "gbtex", "gbsub", "gbstate", "gbplane", "gbcube",
+                     "gbrtt", "gbshadow", "gbmsaa", "gbocc")}
 PROGS = tuple(IMPLS)
 # GLBENCH's feature tiers, lowest first (src/glbench/caps.c, docs/glosbench.md).
 TIERS = ("base", "dx6", "dx7", "dx9")
@@ -281,14 +282,22 @@ def selftest():
             print("registry selftest: %s -> %s, want %s" % (sel.strip(), got, want.strip()))
             bad += 1
     # GLBENCH's rows never reach the other programs' selection, nor theirs GLBENCH's.
-    for sel, prog, want in (("all", "glbench", "GB0SMK GB0SM9 GF1FIL"), ("smoke", "glbench", "GB0SMK GB0SM9"),
-                            ("GB0", "glbench", "GB0SMK GB0SM9"), ("GB0SMK", "dosbench", ""),
-                            ("S1TEXP", "glbench", ""), ("feature", "glbench", "GF1FIL")):
+    gf1 = "GF1FLT GF1GOU GF1PNT GF1FIL GF1BLD GF1FOG GF1MTX"
+    for sel, prog, want in (("smoke", "glbench", "GB0SMK GB0SM9"), ("GB0", "glbench", "GB0SMK GB0SM9"),
+                            ("GB0SMK", "dosbench", ""), ("S1TEXP", "glbench", ""), ("GF1", "glbench", gf1),
+                            ("GB0SM9,GF1", "glbench", "GB0SM9 " + gf1), ("GF4T1,GF4D1", "glbench", "GF4D1 GF4T1"),
+                            ("GF1FIL", "dosbench", "")):
         got = " ".join(select(sel, prog))
         n += 1
         if got != want:
             print("registry selftest: %s (%s) -> %s, want %s" % (sel, prog, got, want))
             bad += 1
+    # every GLBENCH test is a smoke or a feature test, and "all" is the two groups in run order
+    every, groups = select("all", "glbench"), select("smoke,feature", "glbench")
+    n += 1
+    if not every or every != groups or not every[0].startswith("GB0"):
+        print("registry selftest: glbench all -> %s, want smoke then feature (%s)" % (every, groups))
+        bad += 1
     print("registry selftest: %d cases, %d failures" % (n, bad))
     return bad
 

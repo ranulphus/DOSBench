@@ -3,7 +3,7 @@
 #   make                  BENCHG.EXE (Glide), BENCHGL.EXE (OpenGL), DBMENU.EXE
 #   make glbench          GLBENCH.EXE: DOS-GL's feature tiers on dgk (docs/glosbench.md)
 #   make glbench-host     build/host/glbench: the same on OSMesa, headless (RetroGPU's dev container)
-#   make glbench-loopa CARD=g400   GLBENCH.EXE's smoke and fill tests in 86Box: out/loopa-glbench-CARD/
+#   make glbench-loopa CARD=g400   GLBENCH.EXE's tests in 86Box, a few frames each: out/loopa-glbench-CARD/
 #   make tests-host       host unit tests, and glbench-test (glbench-host's records, determinism, tiers)
 #   make scene-stats      replay the scenes on the host: determinism, triangles, fill
 #   make data             fetch and convert the scenes (tools/assets.py)
@@ -218,12 +218,18 @@ glbench-test: glbench-host
 	$(Q)MGA_EXTRA_DIR=$(DGK) $(DEV) $(PYTHON) tools/glbench_test.py
 -include $(shell find build/gb -name '*.d' 2>/dev/null)
 
-# One Loop A run of GLBENCH.EXE (RetroGPU's harness, in its dev container): the smoke and fill tests.
-GLBENCH_ARGS ?= --tests GB0SMK,GF1FIL --secs 2 -fixed -test
+# One Loop A run of GLBENCH.EXE (RetroGPU's harness, in its dev container): every test, a few frames each (the
+# tiers' runs and skips, not speed: 86Box's is no card's). GLBENCH_LOOPA names the run (out/loopa-NAME/);
+# LOOPA_FLAGS adds run.py's own, last (so --idle and --timeout override these): DOS-GL's software renderer with
+# --pre "SET DGL_DEVICE=mem" (best at --modes 320x240: a frame of 8 layers takes seconds there), 86Box's
+# interpreter with --dynarec 0.
+GLBENCH_ARGS ?= --tests all --frames 5 -fixed -test
+GLBENCH_LOOPA ?= glbench-$(CARD)
+LOOPA_FLAGS ?=
 glbench-loopa: glbench
-	$(Q)$(DEV) python3 $(RETROGPU)/tools/loopa/run.py --name glbench-$(CARD) --card $(CARD) \
-	  --exe build/dos/GLBENCH.EXE --args="$(GLBENCH_ARGS)" --out $(CURDIR)/out/loopa-glbench-$(CARD) \
-	  --idle 300 --timeout 600; cat out/loopa-glbench-$(CARD)/status
+	$(Q)$(DEV) python3 $(RETROGPU)/tools/loopa/run.py --name $(GLBENCH_LOOPA) --card $(CARD) \
+	  --exe build/dos/GLBENCH.EXE --args="$(GLBENCH_ARGS)" --out $(CURDIR)/out/loopa-$(GLBENCH_LOOPA) \
+	  --idle 300 --timeout 1500 $(LOOPA_FLAGS); cat out/loopa-$(GLBENCH_LOOPA)/status
 
 # ---- Content and runs -----------------------------------------------------
 data:

@@ -1,5 +1,5 @@
 /* test_glb.c - GLBENCH's CPU-side helpers: the split of meshes into 256-vertex spans (DOS-GL's fast-path slots,
- * rmesh.h), DXT1 blocks and the procedural images (rimg.h). */
+ * rmesh.h), DXT1 blocks and the procedural images (rimg.h), the normal map among them. */
 #include "unit.h"
 #include "rimg.h"
 #include "rmesh.h"
@@ -111,4 +111,19 @@ void unit_run(void)
     ri_checker(b, 64, 64, 8, 0xE8D8B0u, 0x8090A8u, 1);
     same = !memcmp(a, b, sizeof a);
     CHECK(same && a[3] == 255 && a[64 * 64 * 4 - 1] == 255);
+
+    /* The normal map: unit normals (127 a unit, within rounding), facing out of the surface, flat between the
+     * bumps, tilted away from each bump's centre inside it, the same every time. 64x64 in 4x4 bumps: cells of 16. */
+    ri_bumps(a, 64, 64, 4);
+    for (i = same = 0; i < 64 * 64; i++) {
+        int nx = a[i * 4] - 128, ny = a[i * 4 + 1] - 128, nz = a[i * 4 + 2] - 128, l2 = nx * nx + ny * ny + nz * nz;
+        same += l2 < 125 * 125 || l2 > 129 * 129 || nz < 0 || a[i * 4 + 3] != 255;
+    }
+    CHECK(same == 0);
+    CHECK(a[0] == 128 && a[1] == 128 && a[2] == 255);                       /* a cell's corner: flat */
+    CHECK(a[(8 * 64 + 2) * 4] < 128 && a[(8 * 64 + 13) * 4] > 128);         /* left and right of a centre */
+    CHECK(a[(2 * 64 + 8) * 4 + 1] < 128 && a[(13 * 64 + 8) * 4 + 1] > 128); /* rows before and after it */
+    CHECK(!memcmp(a, a + 16 * 4, 16 * 4));                                  /* the next cell along the same */
+    ri_bumps(b, 64, 64, 4);
+    CHECK(!memcmp(a, b, sizeof a));
 }

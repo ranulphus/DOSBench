@@ -11,7 +11,7 @@ goals on the Pentium II bench.
 | `BENCHG.EXE` | Open Watcom, DOS/4GW | Glide 2.x: MGA-Glide's `GLIDE2X.OVL` on a G100-G450, or 3dfx's on a Voodoo |
 | `BENCHGL.EXE` | DJGPP, CWSDPMI | OpenGL 1.1: DOS-GL's `libGL.a` on a G200/G400/G450 |
 | `DBMENU.EXE` + `DOSBENCH.BAT` | DJGPP | a text-mode menu that runs the two and shows their results |
-| `GLBENCH.EXE` | DJGPP, the dgk kit, CWSDPMI | DOS-GL's feature tiers (DX6 to DX9-class cards): the frame of GLOS Bench (docs/glosbench.md) |
+| `GLBENCH.EXE` | DJGPP, the dgk kit, CWSDPMI | DOS-GL's feature tiers (DX6 to DX9-class cards): the frame of GLOS Bench and its feature tests (docs/glosbench.md) |
 
 A run (the Full preset, per API and screen mode) is built like 3DMark99 or
 Final Reality (docs/tests.md):

@@ -4,9 +4,11 @@
 (RetroGPU's OpenGL 1.x with extensions on retro cards): one program on the
 dgk kit (`~/dgk`) that runs a list of tests in sequence, each written for the
 **feature tier** a card reaches, from single-texture cards to DX9-class ones.
-This first step (G1) holds the runner, the tier detection, the first pieces of
-the tiered renderer and three tests that prove the pipeline end to end; the
-game tests per tier and the GLOS front end come later.
+G1 built the runner, the tier detection, the first pieces of the tiered
+renderer and the smoke tests that prove the pipeline end to end; G2 added the
+feature tests (below and docs/tests.md): DOSBench's S1 to S4 rebuilt, and a
+test for each DOS-GL extension a card may have, timed and reported for the
+GPU rating. The game tests per tier and the GLOS front end come later.
 
 It shares DOSBench's core (`src/core/`): the timer (`timer.c`), the frame-time
 statistics (`stats.c`), the records (`results.c`), the score (`score.c`) and
@@ -23,7 +25,7 @@ DOSBench's and `tools/report.py` reads them as it reads BENCHGL's
 
 | Option | Meaning |
 |---|---|
-| `--tests` | as BENCHGL's: IDs, prefixes of up to 3 characters (`GB0`), groups (`smoke`, `feature`) or `all` (default) |
+| `--tests` | as BENCHGL's: IDs, prefixes of up to 3 characters (`GB0`, `GF2`), groups (`smoke`, `feature`) or `all` (default) |
 | `--preset` | `default`: 640x480, 16-bit colour, no multisampling, no anisotropy; `high`: 1024x768, 32-bit colour, 4 samples a pixel, 16x anisotropic filtering where the card offers it |
 | `--modes`, `-mode` | the screen sizes, run one after the other (the screen is reopened for each); default the preset's |
 | `-colour`, `-samples`, `-stencil` | dgk's, overriding the preset; the H line says what the screen got |
@@ -69,6 +71,15 @@ and `tag=B`, plus:
   the card's tier is `status=skip` with `why=needs_<tier>:` and the
   extensions the card lacks, and `forced=<tier>` when the tier was forced:
   `why=needs_dx9:GL_ARB_vertex_program,GL_ARB_fragment_program,GL_EXT_framebuffer_object,GL_ARB_depth_texture forced=dx6`.
+  A test the tier allows but whose extension the card lacks skips with
+  `why=needs_<extension>` (`why=needs_GL_EXT_texture_filter_anisotropic`;
+  `forced=` too when a tier was forced). The rates are the per-frame work
+  over the measured time: `ktris_s`, `mpix_s`, `mtexel_s`, and a test's own
+  (GF5OCC's `kquery_s`); the registry's `metric` names the one a test is
+  judged by. A state-change test (one with a `derive` baseline in the
+  registry) whose baseline ran earlier in the same mode gets `us_change`:
+  its average frame time less the baseline's, over its `changes`, in
+  microseconds (what `tools/report.py` derives from any two records).
 - **S** only when a scored test ran: none are scored yet.
 
 The same lines go to COM1 as `HX-STAT bench ...` under `-test` (stdout off DOS).
@@ -97,9 +108,16 @@ highest that holds:
   texture unit, vertex buffers).
 - **Forcing**: `GLBENCH_TIER=dx6` (or `--tier dx6`) holds a card to a lower
   tier: every feature above it is struck off (`dx6`: programs, framebuffer
-  objects, depth textures, dot3, cube maps, hardware transform; `base`: the
-  second texture unit too), so the tests take the paths a card of that tier
-  would and skip the rest. A tier above the card's is ignored.
+  objects, depth textures and shadow compares, dot3, cube maps, hardware
+  transform; `base`: the second texture unit and the combiners too), so the
+  tests take the paths a card of that tier would and skip the rest. A tier
+  above the card's is ignored. Extensions no tier rests on (S3TC,
+  anisotropy, multisampling, occlusion queries) are left as the card has
+  them.
+- **GLBENCH_FAKE_TNL=1** (the host test's): the tests that need
+  `GL_DGL_hw_tnl` (GF2H16, GF2HLT) run without it. Their draws are plain GL
+  either way, so OSMesa draws them for the reference frames; their notes say
+  `tnl=0`. Never on a card: the records would name a transform it lacks.
 - **GL_DGL_rating** (planned in DOS-GL): where the extension is listed and
   DOS-GL's `<GL/glext.h>` defines `GL_DGL_FEATURE_LEVEL`, `glGetIntegerv` of
   it gives the tier instead (the level in tenths: 91 and up dx9, 70 and up dx7,
@@ -107,7 +125,8 @@ highest that holds:
   features a test may use. Until then the code compiles to the extension rules.
 
 Each card's own GL_EXTENSIONS decide; the H line's `tier` and `caps` record
-what a run found (Mesa's llvmpipe on the host: `dx9`).
+what a run found (Mesa's llvmpipe on the host: `dx9`; `caps` adds `shad` for
+`GL_ARB_shadow` and `occ` for `GL_ARB_occlusion_query`).
 
 ## The renderer (`src/glbench/r.c`)
 
@@ -116,7 +135,12 @@ The first pieces of the tiered renderer, which the tests draw through:
 - **State cache**: texture binds and environment per unit (4 followed),
   blend (off, alpha, add, multiply), depth test and writes, culling, the
   client arrays; only changes reach GL. `r_clear` turns depth writes on
-  before clearing depth (a clear honours `glDepthMask`).
+  before clearing depth (a clear honours `glDepthMask`). `r_unit` selects a
+  unit for state a test sets itself (the combiners). Before each test
+  `r_reset` puts back what tests set by hand: fog, lighting and the light
+  model's ambient, texture-coordinate generation, cube maps, texture
+  matrices, programs, polygon offset, the alpha test, a white current
+  colour; and clears any GL error left.
 - **Meshes** (`rmesh.c`): position, normal, RGBA colour and two UV sets a
   vertex (44 bytes), 16-bit indices; in vertex buffers where
   `GL_ARB_vertex_buffer_object` is listed, else client arrays; drawn with
@@ -127,18 +151,26 @@ The first pieces of the tiered renderer, which the tests draw through:
   consecutive vertices, copying the vertices on a span's edge, so no two of a
   draw's vertices share a slot and each is transformed once a draw; a span is
   a draw call. On cards with `GL_DGL_hw_tnl` (no fast path of that kind) the
-  whole mesh is one draw. The torus (1225 vertices) becomes 6 spans.
+  whole mesh is one draw. The torus (1225 vertices) becomes 6 spans. Grids
+  whose rows are under 128 vertices (the feature tests') keep the slot rule as
+  one span, and are drawn so. A mesh draws whole (`r_mesh_draw`; without its
+  colour array, `r_mesh_draw_col`), a range of its indices as one draw call
+  (`r_mesh_draw_part`: a quad, a chunk of triangles), or in immediate mode
+  (`r_mesh_immediate`, unit 0's coordinates only).
 - **Textures**: RGBA8 uploads with every mipmap level box-filtered on the CPU
   (`texutil.c`'s), bilinear (`GL_LINEAR_MIPMAP_NEAREST`) or point sampled;
   DXT1 (`GL_COMPRESSED_RGB_S3TC_DXT1_EXT`, compressed here by `rimg.c`) where
   asked and `GL_EXT_texture_compression_s3tc` is listed; anisotropic
   filtering on mipmapped textures at the preset's level, clamped to the
-  card's.
+  card's; trilinear where asked (`R_TEX_TRILINEAR`). `r_tex_sub` replaces a
+  rectangle of level 0 (glTexSubImage2D), counted with the uploads.
 - **Programs**: ARB vertex and fragment programs from text; a failure names
   the position and `GL_PROGRAM_ERROR_STRING_ARB`'s message (a `GB-PROG` line).
 - **Render targets**: a colour texture (RGBA8) and a depth renderbuffer (24
-  bits, else 16), after Fifth Wheel's `rt.c`; incomplete ones are refused and
-  logged (`GB-RT`).
+  bits, else 16), after Fifth Wheel's `rt.c`; or a depth texture as the only
+  attachment, no colour drawn or read (`r_rt_make_depth`: shadow maps, as
+  conformance t54's). Incomplete ones are refused and logged (`GB-RT`).
+- **Queries**: `GL_ARB_occlusion_query`'s functions where it is listed.
 - **Camera**: perspective, look-at (`vmath.c`) and DOSBench's pixel view (the
   synthetic tests' pixel layout through the full perspective transform).
 
@@ -154,15 +186,61 @@ tree) and dgk's checkout (`DGK`, default `~/dgk`, in `config.mk`).
     make glbench          build/dos/GLBENCH.EXE (DJGPP, dgk on SDL3, DOS-GL's libGL.a)
     make glbench-host     build/host/glbench: dgk's headless platform on OSMesa, in RetroGPU's dev container
     make glbench-test     the host test (also the last step of make tests-host)
-    make glbench-loopa CARD=g400   one Loop A run: out/loopa-glbench-g400/
+    make glbench-loopa CARD=g400   one Loop A run, every test: out/loopa-glbench-g400/
 
 The host test (`tools/glbench_test.py`, in the dev container) runs every
-GLBENCH test headless with `-fixed` and 6 frames: twice (well-formed H and T
-records, every test ok, the same frame CRCs and saved frames both times),
-held to DX6 (the DX9 test skipped with `why=needs_dx9:...`, the others drawn
-as before), held to the base tier (the smoke test on one texture unit) and in
-two modes in one run. `tests/unit/test_glb.c` checks the 256-vertex spans,
-the DXT1 encoder and the procedural images.
+GLBENCH test headless with `-fixed` and 6 frames (`GLBENCH_FAKE_TNL=1`):
+twice (well-formed H and T records, every test ok with its registry metric,
+the same frame CRCs, saved frames and occlusion counts both times,
+`us_change` on the state-change tests), held to DX6 and to the base tier
+(every test above the tier skipped with `why=needs_<tier>:...` and
+`forced=`, the rest drawn exactly as before, the smoke test on one unit at
+the base tier), in two modes in one run, without the fake transform (GF2H16
+and GF2HLT skipped with `why=needs_GL_DGL_hw_tnl`) and with `-samples 4`
+(OSMesa has none: GF5MSA skipped). Its frames in `out/glbench-test/a/` are the
+feature tests' OSMesa references. `tests/unit/test_glb.c` checks the
+256-vertex spans, the DXT1 encoder and the procedural images (the normal map
+among them).
+
+`make glbench-loopa CARD=g400` runs every test in 86Box with 5 frames each
+(`GLBENCH_ARGS`): which run and which skip, not speed (86Box's is no card's).
+`GLBENCH_LOOPA` names the run and `LOOPA_FLAGS` passes run.py's own, after
+the target's (`--idle`, `--timeout` override them): DOS-GL's software
+renderer is `GLBENCH_LOOPA=glbench-soft LOOPA_FLAGS='--pre "SET
+DGL_DEVICE=mem"'` with `GLBENCH_ARGS="--tests all --modes 320x240 --frames 3
+-fixed -test"` (tier `sw`: every test but the hardware-transform ones; at
+640x480 a two-unit fill frame takes about 9 s in 86Box, near run.py's idle
+limit), 86Box's interpreter `--dynarec 0`.
+
+## The feature tests
+
+docs/tests.md lists them (GF1 fill, GF2 triangles, GF3 textures, GF4 state
+changes: DOSBench's S1 to S4 rebuilt, their meaning kept; GF5 a test an
+extension). They measure what a card does at DOS-GL's level, a rate each
+(`metric`): fill in Mpix/s, triangles in Ktris/s, uploads in Mtexels/s,
+queries in Kqueries/s, a state change in microseconds (`us_change`). Each
+pair or family is built to be compared: GF5S3T against GF5RGB (the same
+texture, DXT1 or RGBA8), GF5BIL, GF5TRI and GF5ANI (one floor, three
+filters), GF5FP against GF1MTX (the same two textures by a program or the
+combiners), GF5DOT against GF1MTX (dot3 on unit 0), GF2HLT and GF5VP (one
+light by the fixed function or a program), GF3W24 against GF3W8.
+
+**MSAA**: a test can't change its own screen, so GF5MSA measures at the
+samples the screen has and says so (`samples=`). Run it once per setting:
+
+    GLBENCH --tests GF5MSA -colour 32              (no samples)
+    GLBENCH --tests GF5MSA -colour 32 -samples 4
+
+32-bit colour because the X1650 Pro draws samples only there (the 7600 GT at
+16 too). A run that asks for samples and gets none skips it
+(`why=needs_samples:asked_4_got_0`); the cost is the first rate over the
+second.
+
+**The card's transform**: on cards with `GL_DGL_hw_tnl` DOS-GL transforms
+on the card whatever it can (`DGL_TNL=0` keeps the CPU's and strikes the
+extension). GF2H16 and GF2HLT run only there, so their records name the
+card's transform and lighting; GF2V16 and GF5VP run either way, so the same
+card with `DGL_TNL=0` gives the CPU's figures beside them.
 
 ## The registry
 

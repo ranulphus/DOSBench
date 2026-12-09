@@ -66,6 +66,35 @@ static const char *tier_of(const test_def *d)
     return "base";
 }
 
+/* Each test's derive baseline (the state-change tests': the draw-only test with the same chunk), from the registry
+ * (DB_TEST rows: test_def has no field for it). */
+static const struct { const char *id, *base; } derives[] = {
+#define DB_TEST(id, group, parent, impl, param, file, flags, metric, unit, weight, secs, derive, title, what) \
+    { id, derive },
+#include "registry.h"
+    { NULL, NULL }
+};
+
+static const char *derive_of(const test_def *d)
+{
+    int i;
+    for (i = 0; derives[i].id; i++)
+        if (!strcmp(derives[i].id, d->id))
+            return derives[i].base;
+    return "";
+}
+
+int gb_skip(tctx *t, const char *what)
+{
+    snprintf(t->note, sizeof t->note, "why=needs_%s", what);
+    return 1;
+}
+
+int gb_tnl(void)
+{
+    return caps.hw_tnl || caps.fake_tnl;
+}
+
 /* --preset: the screen and filtering a run asks for (-mode, -colour, -samples override them). */
 static const struct preset {
     const char *id, *modes;
@@ -98,6 +127,8 @@ static struct {
     tmr_t t0, prev;
     unsigned long tex0;
     score_acc acc;
+    struct { const char *id; double avg_ms; } done[MAX_TESTS];    /* this mode's tests so far (us_change) */
+    int ndone;
 } R;
 enum { P_NEXT, P_WARM, P_TIMED, P_END };
 
@@ -119,6 +150,8 @@ static void record(const tctx *t, const char *status, int n, double total_ms, co
             k += snprintf(rates + k, sizeof rates - k, " mpix_s=%.2f", t->pixels * n / secs / 1e6);
         if (t->texels > 0)
             k += snprintf(rates + k, sizeof rates - k, " mtexel_s=%.2f", t->texels * n / secs / 1e6);
+        if (gb.rate_key && gb.rate_n > 0 && gb.rate_div > 0)
+            k += snprintf(rates + k, sizeof rates - k, " %s=%.2f", gb.rate_key, gb.rate_n * n / secs / gb.rate_div);
         snprintf(rates + k, sizeof rates - k, " tex_kb_frame=%.1f", tex_bytes / 1024.0 / n);
     }
     res_line("T run=%s prog=%s tag=%c api=opengl mode=%dx%d test=%s group=%s status=%s frames=%d secs=%.3f "
@@ -196,11 +229,25 @@ static void end_test(void)
     R.phase = P_NEXT;
 }
 
+/* A state-change test's cost a change, in microseconds: its frame time over its baseline's (run earlier in this
+ * mode), over the changes its note gives (tools/report.py's derived figure, here at once); "" without them. */
+static void us_change(const test_def *d, double avg_ms, const char *note, char *out, size_t n)
+{
+    const char *base = derive_of(d), *c = strstr(note, "changes=");
+    double changes = c ? atof(c + 8) : 0;
+    int i;
+    out[0] = 0;
+    for (i = 0; base[0] && changes > 0 && i < R.ndone; i++)
+        if (!strcmp(R.done[i].id, base))
+            snprintf(out, n, "us_change=%.3f", (avg_ms - R.done[i].avg_ms) * 1000.0 / changes);
+}
+
 static void finish_test(void)
 {
     st_summary s;
     double total;
     uint32_t crc;
+    char extra[48];
     int n = R.f;
     glFinish();
     total = tmr_ms(tmr_now() - R.t0);
@@ -208,7 +255,12 @@ static void finish_test(void)
         R.t.tris = R.t.tris_drawn / n;          /* varies per frame: the average */
     st_summarise(R.ft, n, &s);
     crc = capture();
-    record(&R.t, "ok", n, total, &s, n ? R.submit / n : 0, r_tex_bytes - R.tex0, crc, "");
+    us_change(R.d, s.avg_ms, R.t.note, extra, sizeof extra);
+    if (R.ndone < MAX_TESTS) {
+        R.done[R.ndone].id = R.d->id;
+        R.done[R.ndone++].avg_ms = s.avg_ms;
+    }
+    record(&R.t, "ok", n, total, &s, n ? R.submit / n : 0, r_tex_bytes - R.tex0, crc, extra);
     dgk_test_check(R.d->id, 1, "frames=%d fps=%.2f", n, s.fps);
     score_got(&R.acc, R.d, "ok", s.fps);
     end_test();
@@ -224,6 +276,8 @@ static int start_next(void)
         memset(&R.t, 0, sizeof R.t);
         R.t.def = d;
         R.d = d;
+        gb.rate_key = NULL;
+        gb.rate_n = gb.rate_div = 0;
         r_reset();
         if (!caps_meets(tier_of(d), why, sizeof why)) {
             char extra[200];
@@ -237,7 +291,10 @@ static int start_next(void)
         }
         rc = d->impl->setup(&R.t);
         if (rc != 0) {
-            record(&R.t, rc > 0 ? "skip" : "fail", 0, 0, NULL, 0, 0, 0, "");
+            char extra[24] = "";
+            if (rc > 0 && caps.forced)          /* (a feature struck off by the forced tier, maybe) */
+                snprintf(extra, sizeof extra, "forced=%s", caps_tier_name(caps.tier));
+            record(&R.t, rc > 0 ? "skip" : "fail", 0, 0, NULL, 0, 0, 0, extra);
             if (rc > 0)
                 dgk_log("HX-TEST %s SKIP %s", d->id, R.t.note);
             else
@@ -348,6 +405,7 @@ static int app_init(void *u)
     caps_detect(force && *force ? force : NULL);
     r_init(gb.w, gb.h);
     gb.aniso = o.preset->aniso;
+    gb.samples_asked = o.samples > 0 ? o.samples : 0;
     r_tex_aniso(gb.aniso);
     dgk_log("GB-CAPS %s: tier %s (card %s%s%s), %s", caps.renderer, caps_tier_name(caps.tier),
             caps_tier_name(caps.card_tier), caps.rated ? ", rated" : "", caps.forced ? ", forced" : "", caps.card);

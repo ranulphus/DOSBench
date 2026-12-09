@@ -19,6 +19,9 @@ typedef struct gb_caps {
                                    GL_ARB_depth_texture */
     int s3tc, npot, ms;         /* GL_EXT_texture_compression_s3tc, GL_ARB_texture_non_power_of_two,
                                    GL_ARB_multisample */
+    int combine, shadow, occ;   /* GL_ARB_texture_env_combine, GL_ARB_shadow, GL_ARB_occlusion_query */
+    int fake_tnl;               /* GLBENCH_FAKE_TNL=1 (the host test only): the tests that need GL_DGL_hw_tnl run
+                                   without it, their draws plain GL (caps.hw_tnl stays as the GL says) */
     float max_aniso;            /* GL_EXT_texture_filter_anisotropic's limit; 1 without it */
     int max_tex;                /* GL_MAX_TEXTURE_SIZE */
     char renderer[64];          /* GL_RENDERER */
@@ -38,8 +41,8 @@ int  caps_tier_parse(const char *name); /* GB_*, or -1 */
 /* Whether the card meets a registry tier ("base", "dx6", "dx7", "dx9"): 1; or 0 with why = "needs_dx9:" and
  * the extensions it lacks for it, comma-separated. The software renderer meets every tier. */
 int  caps_meets(const char *tier, char *why, int n);
-/* The features in force, comma-separated, for the H line: mtN, vbo, dot3, cube, tnl, vp, fp, fbo, dtex, s3tc,
- * npot, ms, afN. */
+/* The features in force, comma-separated, for the H line: mtN, vbo, dot3, cube, tnl, vp, fp, fbo, dtex, shad,
+ * s3tc, npot, ms, occ, afN. */
 void caps_list(char *buf, int n);
 
 #endif
