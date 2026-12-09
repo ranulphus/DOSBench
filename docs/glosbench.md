@@ -101,9 +101,9 @@ highest that holds:
   second texture unit too), so the tests take the paths a card of that tier
   would and skip the rest. A tier above the card's is ignored.
 - **GL_DGL_rating** (planned in DOS-GL): where the extension is listed and
-  DOS-GL's `<GL/glext.h>` defines `GL_FEATURE_LEVEL_DGL`, `glGetIntegerv` of
-  it gives the tier instead (its value taken as the DirectX level: 9, 7, 6,
-  else base) and the H line says `rated=1`; the extensions still decide which
+  DOS-GL's `<GL/glext.h>` defines `GL_DGL_FEATURE_LEVEL`, `glGetIntegerv` of
+  it gives the tier instead (the level in tenths: 91 and up dx9, 70 and up dx7,
+  60 and up dx6, else base) and the H line says `rated=1`; the extensions still decide which
   features a test may use. Until then the code compiles to the extension rules.
 
 Each card's own GL_EXTENSIONS decide; the H line's `tier` and `caps` record

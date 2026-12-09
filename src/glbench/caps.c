@@ -8,8 +8,9 @@
  *   base  anything else
  * DOS-GL's software renderer (GL_RENDERER "DOS-GL on Software") lists nearly everything but is no card: it is
  * its own tier, sw, that runs every test, and its records say so. GL_DGL_rating, once DOS-GL offers it and its
- * <GL/glext.h> defines GL_FEATURE_LEVEL_DGL, gives the tier directly (its value taken as the DirectX level:
- * 9, 7, 6, else base); the extensions still say which features a test may use. A forced tier (GLBENCH_TIER or
+ * <GL/glext.h> defines GL_DGL_FEATURE_LEVEL, gives the tier directly: the level in tenths (RetroGPU's rating plan:
+ * 91 and up dx9, 70 and up dx7, 60 and up dx6, else base; 0 the software renderer, which GL_RENDERER marks anyway);
+ * the extensions still say which features a test may use. A forced tier (GLBENCH_TIER or
  * --tier) strikes off every feature above it, so the tests take their lower paths and skip what needs more. */
 #include "caps.h"
 #include "r.h"
@@ -63,14 +64,14 @@ static int tier_of_features(void)
 /* GL_DGL_rating: DOS-GL's own rating of the card, preferred where offered. */
 static int rated_tier(void)
 {
-#ifdef GL_FEATURE_LEVEL_DGL
+#ifdef GL_DGL_FEATURE_LEVEL
     GLint v = -1;
     if (!caps_ext("GL_DGL_rating"))
         return -1;
-    glGetIntegerv(GL_FEATURE_LEVEL_DGL, &v);
-    if (glGetError() != GL_NO_ERROR || v < 0)
-        return -1;
-    return v >= 9 ? GB_DX9 : v >= 7 ? GB_DX7 : v >= 6 ? GB_DX6 : GB_BASE;
+    glGetIntegerv(GL_DGL_FEATURE_LEVEL, &v);
+    if (glGetError() != GL_NO_ERROR || v <= 0)
+        return -1;                              /* (0: the software renderer, its own tier by GL_RENDERER) */
+    return v >= 91 ? GB_DX9 : v >= 70 ? GB_DX7 : v >= 60 ? GB_DX6 : GB_BASE;
 #else
     return -1;
 #endif
