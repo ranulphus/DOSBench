@@ -590,6 +590,7 @@ static int sphere_visible(const float pl[6][4], const float *c, float r)
 }
 
 /* ---- Setup ------------------------------------------------------------------------------------------------ */
+static void water_tables(void);
 static int harb_setup(tctx *t)
 {
     harb *s;
@@ -617,6 +618,7 @@ static int harb_setup(tctx *t)
     s->foam.span = (r_span *)malloc((BAND_MAX * 4 / 64 + 2) * sizeof *s->foam.span);
     if (!s->water.span || !s->spark.span || !s->spr.span || !s->band.span || !s->foam.span)
         return -1;
+    water_tables();
     s->log = getenv("GHARB_LOG") && atoi(getenv("GHARB_LOG")) > 0;
     cam_fixed = getenv("GHARB_CAM") && sscanf(getenv("GHARB_CAM"), "%f,%f,%f,%f,%f,%f", &cam_put[0], &cam_put[1],
                                               &cam_put[2], &cam_put[3], &cam_put[4], &cam_put[5]) == 6;
@@ -1108,10 +1110,12 @@ static void draw_models(harb *s, const r_cam *cam, const float pl[6][4])
 static const float w_layer[2][4] = { { 0.54f, 7.3f, 0.011f, 0.017f }, { -0.82f, 4.1f, -0.019f, 0.013f } };
 static float wpos[W_ROWS + 1][W_COLS + 1][3];
 
+static float w_lcs[2][3];               /* each layer's cos, sin, 1 / tile (water_tables) */
+
 /* a layer's coordinates at (x, z) (less the eye's whole tiles: small numbers), and the map's u and v in the world */
 static void layer_uv(int l, float x, float z, float t, const float *base, float *uv, float *tu, float *tv)
 {
-    float c = cosf(w_layer[l][0]), sn = sinf(w_layer[l][0]), sc = 1.0f / w_layer[l][1];
+    float c = w_lcs[l][0], sn = w_lcs[l][1], sc = w_lcs[l][2];
     uv[0] = (x * c - z * sn) * sc + w_layer[l][2] * t - base[0];
     uv[1] = (x * sn + z * c) * sc + w_layer[l][3] * t - base[1];
     v3(tu, c, 0, -sn);
@@ -1121,7 +1125,28 @@ static void layer_uv(int l, float x, float z, float t, const float *base, float 
 /* The water's slope at (x, z): a few long, low swells crossing and a light chop from the south-south-east, each
  * fading out where the grid's vertices are too far apart to follow it (spacing, metres). The normal map has the
  * ripples. */
+static float w_wave[10][6];             /* each wave's unit direction x, z, number, frequency, slope, length
+                                           (water_tables) */
+
 static void wave_normal(float x, float z, float t, float spacing, float *n)
+{
+    float dx = 0, dz = 0, l;
+    int k;
+    for (k = 0; k < 10; k++) {
+        const float *w = w_wave[k];
+        float ph = w[2] * (w[0] * x + w[1] * z) - w[3] * t + k * 1.7f;
+        float a = w[4] * smooth01((w[5] / spacing - 2.5f) / 2.5f), c = cosf(ph) * a;
+        dx += c * w[0];
+        dz += c * w[1];
+    }
+    v3(n, -dx, 1.0f, -dz);
+    l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    n[0] /= l, n[1] /= l, n[2] /= l;
+}
+
+/* the constants of the waves and the layers, once (the same numbers wave_normal and layer_uv used to make each
+ * time) */
+static void water_tables(void)
 {
     static const float w[10][4] = {     /* direction x, z, wavelength m, slope */
         { 0.80f, 0.60f, 90.0f, 0.010f }, { -0.30f, 0.95f, 61.0f, 0.010f }, { 0.97f, -0.24f, 37.0f, 0.018f },
@@ -1129,18 +1154,14 @@ static void wave_normal(float x, float z, float t, float spacing, float *n)
         { -0.26f, -0.97f, 13.0f, 0.030f }, { 0.42f, -0.91f, 9.1f, 0.036f }, { -0.68f, -0.73f, 6.7f, 0.040f },
         { -0.05f, -1.00f, 4.9f, 0.045f }, { 0.71f, -0.70f, 3.7f, 0.045f }, { -0.90f, -0.44f, 2.9f, 0.040f },
     };
-    float dx = 0, dz = 0, l;
     int k;
     for (k = 0; k < 10; k++) {
-        float il = 1.0f / sqrtf(w[k][0] * w[k][0] + w[k][1] * w[k][1]), ux = w[k][0] * il, uz = w[k][1] * il;
-        float kk = 2 * PI_F / w[k][2], ph = kk * (ux * x + uz * z) - sqrtf(9.81f * kk) * t + k * 1.7f;
-        float a = w[k][3] * smooth01((w[k][2] / spacing - 2.5f) / 2.5f), c = cosf(ph) * a;
-        dx += c * ux;
-        dz += c * uz;
+        float il = 1.0f / sqrtf(w[k][0] * w[k][0] + w[k][1] * w[k][1]), kk = 2 * PI_F / w[k][2];
+        w_wave[k][0] = w[k][0] * il, w_wave[k][1] = w[k][1] * il, w_wave[k][2] = kk;
+        w_wave[k][3] = sqrtf(9.81f * kk), w_wave[k][4] = w[k][3], w_wave[k][5] = w[k][2];
     }
-    v3(n, -dx, 1.0f, -dz);
-    l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-    n[0] /= l, n[1] /= l, n[2] /= l;
+    for (k = 0; k < 2; k++)
+        w_lcs[k][0] = cosf(w_layer[k][0]), w_lcs[k][1] = sinf(w_layer[k][0]), w_lcs[k][2] = 1.0f / w_layer[k][1];
 }
 
 /* a vector in a layer's tangent space (u, v, the wave's normal), packed as a colour: 0.5 + 0.5 x */
