@@ -24,6 +24,8 @@ IMPLS = {"dosbench": ("basic", "fill", "tri", "tex", "sub", "state", "model", "l
 PROGS = tuple(IMPLS)
 # GLBENCH's feature tiers, lowest first (src/glbench/caps.c, docs/glosbench.md).
 TIERS = ("base", "dx6", "dx7", "dx9")
+# GLBENCH's feature tests after G3: the Z-only fill, point sprites, the high polygon count.
+IMPLS["glbench"] += ("gbzonly", "gbsprite", "gbhipoly")
 
 _reg = None
 
@@ -291,7 +293,7 @@ def selftest():
             print("registry selftest: %s -> %s, want %s" % (sel.strip(), got, want.strip()))
             bad += 1
     # GLBENCH's rows never reach the other programs' selection, nor theirs GLBENCH's.
-    gf1 = "GF1FLT GF1GOU GF1PNT GF1FIL GF1BLD GF1FOG GF1MTX"
+    gf1 = "GF1FLT GF1GOU GF1PNT GF1FIL GF1BLD GF1FOG GF1MTX GF1ZON GF1ZFB GF1BWD"
     for sel, prog, want in (("smoke", "glbench", "GB0SMK GB0SM9"), ("GB0", "glbench", "GB0SMK GB0SM9"),
                             ("GB0SMK", "dosbench", ""), ("S1TEXP", "glbench", ""), ("GF1", "glbench", gf1),
                             ("GB0SM9,GF1", "glbench", "GB0SM9 " + gf1), ("GF4T1,GF4D1", "glbench", "GF4D1 GF4T1"),

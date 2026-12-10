@@ -122,6 +122,11 @@ highest that holds:
   above the card's is ignored. Extensions no tier rests on (S3TC,
   anisotropy, multisampling, occlusion queries) are left as the card has
   them.
+- **GLBENCH_NOEXT=name,...** (the host test's): extensions taken as
+  unlisted, so a test's skip is seen on a GL that has them
+  (`GLBENCH_NOEXT=GL_ARB_point_sprite,GL_NV_point_sprite`: GF5SPR skipped
+  with `why=needs_GL_ARB_point_sprite`). Features struck so are struck from
+  the H line's `caps` too.
 - **GLBENCH_FAKE_TNL=1** (the host test's): the tests that need
   `GL_DGL_hw_tnl` (GF2H16, GF2HLT) run without it. Their draws are plain GL
   either way, so OSMesa draws them for the reference frames; their notes say
@@ -147,8 +152,9 @@ The first pieces of the tiered renderer, which the tests draw through:
   unit for state a test sets itself (the combiners). Before each test
   `r_reset` puts back what tests set by hand: fog, lighting and the light
   model's ambient, texture-coordinate generation, cube maps, texture
-  matrices, programs, polygon offset, the alpha test, a white current
-  colour; and clears any GL error left.
+  matrices, programs, polygon offset, the alpha test, lights 1 to 7, the
+  colour mask, point size and sprites, a white current colour; and clears
+  any GL error left.
 - **Meshes** (`rmesh.c`): position, normal, RGBA colour and two UV sets a
   vertex (44 bytes), 16-bit indices; in vertex buffers where
   `GL_ARB_vertex_buffer_object` is listed, else client arrays; drawn with
@@ -164,7 +170,8 @@ The first pieces of the tiered renderer, which the tests draw through:
   one span, and are drawn so. A mesh draws whole (`r_mesh_draw`; without its
   colour array, `r_mesh_draw_col`), a range of its indices as one draw call
   (`r_mesh_draw_part`: a quad, a chunk of triangles), or in immediate mode
-  (`r_mesh_immediate`, unit 0's coordinates only). `r_mesh_draw_map` puts
+  (`r_mesh_immediate`, unit 0's coordinates only), or a range of its
+  vertices as points (`r_mesh_draw_points`: GF5SPR's sprites). `r_mesh_draw_map` puts
   either UV set on either unit (a lightmap pass on one unit takes uv1 on unit
   0). A mesh filled each frame (GTOWN's vehicles, trees, people and glows) is
   drawn from client arrays with spans of its own, each within 256 vertices.
@@ -216,7 +223,11 @@ the same frame CRCs, saved frames and occlusion counts both times,
 `forced=`, the rest drawn exactly as before, the smoke test on one unit at
 the base tier), in two modes in one run, without the fake transform (GF2H16
 and GF2HLT skipped with `why=needs_GL_DGL_hw_tnl`) and with `-samples 4`
-(OSMesa has none: GF5MSA skipped). GTOWN's record is checked in the first run
+(OSMesa has none: GF5MSA skipped), and with the point sprites hidden
+(`GLBENCH_NOEXT`: GF5SPR skipped). The first run also checks the notes of the
+tests added after G3 (lights and triangles, the Z-only frames the clear's
+colour alone, the bandwidth estimate, the programs' instruction counts, the
+sprites' points). GTOWN's record is checked in the first run
 (group `game`, `tier=dx6`, one pass, its draws and triangles a frame within the
 budget, a frame neither dark nor blank, the S line its score) and its base-tier
 fallback both ways (`--tier base`, and `GLBENCH_TIER=base` drawing the same
@@ -251,6 +262,18 @@ filters), GF5FP against GF1MTX (the same two textures by a program or the
 combiners), GF5DOT against GF1MTX (dot3 on unit 0), GF2HLT and GF5VP (one
 light by the fixed function or a program), GF3W24 against GF3W8.
 
+Added after G3, after 3DMark's own feature tests: the high polygon count
+(GF2HL1 and GF2HL8, 3DMark2001's: four 10,000-triangle tori in vertex
+buffers lit by GL from one light and from eight, directional, point and
+spot, on every card: the card's lighting engine where it has
+`GL_DGL_hw_tnl`, DOS-GL's CPU lighting elsewhere, the note's `tnl` saying
+which), the Z-only fill (GF1ZON back to front, every layer written: the
+shadow pass's rate, which NV3x and NV4x double; GF1ZFB front to back, what
+early Z rejects), a blended fill for bandwidth (GF1BWD), the fragment
+programs by length (GF5FPS, GF5FPM, GF5FPL: 4, 16 and 48 ALU instructions
+with GF5FP's two fetches, within the R300's native limits, `native` from
+GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB) and point sprites (GF5SPR, Kpoints/s).
+
 **MSAA**: a test can't change its own screen, so GF5MSA measures at the
 samples the screen has and says so (`samples=`). Run it once per setting:
 
@@ -261,6 +284,17 @@ samples the screen has and says so (`samples=`). Run it once per setting:
 16 too). A run that asks for samples and gets none skips it
 (`why=needs_samples:asked_4_got_0`); the cost is the first rate over the
 second.
+
+**Bandwidth**: GF1BWD likewise measures the screen it is given (blended,
+textured, depth-tested layers: colour and depth read, colour written), its
+note says which (`colour_bits`, `depth_bits`, `bytes_px`), and its `mbyte_s`
+estimates the bytes moved from them (2 x colour + depth a pixel: 6 at 16-bit
+colour with Z16, 12 at 32-bit with Z24; textures not counted). The session
+runs it twice: the default run (16-bit) gives the 16-bit figure, and
+
+    GLBENCH --tests GF1BWD -colour 32
+
+the 32-bit one.
 
 **The card's transform**: on cards with `GL_DGL_hw_tnl` DOS-GL transforms
 on the card whatever it can (`DGL_TNL=0` keeps the CPU's and strikes the

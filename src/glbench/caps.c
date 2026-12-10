@@ -39,10 +39,25 @@ int caps_tier_parse(const char *s)
     return -1;
 }
 
+/* GLBENCH_NOEXT=name,...: extensions taken as unlisted (the host test's: a test's skip checked on a GL that has
+ * them). */
+static int hidden(const char *name, size_t n)
+{
+    const char *h = getenv("GLBENCH_NOEXT"), *p = h;
+    while (p && (p = strstr(p, name)) != NULL) {
+        if ((p == h || p[-1] == ',') && (p[n] == ',' || p[n] == 0))
+            return 1;
+        p += n;
+    }
+    return 0;
+}
+
 int caps_ext(const char *name)
 {
     const char *ext = (const char *)glGetString(GL_EXTENSIONS), *p = ext;
     size_t n = strlen(name);
+    if (hidden(name, n))
+        return 0;
     while (p && (p = strstr(p, name)) != NULL) {
         if ((p == ext || p[-1] == ' ') && (p[n] == ' ' || p[n] == 0))
             return 1;

@@ -71,7 +71,8 @@ void r_shutdown(void);
 /* Forget the cache and set GL to its defaults: no texture on any unit, no blend, depth test and writes on,
  * GL_LEQUAL, back faces culled (counter-clockwise front), no client arrays, the screen bound; and what tests set
  * by hand put back: no fog, lighting, texture-coordinate generation, cube maps, texture matrices, programs,
- * polygon offset or alpha test, GL's light model ambient, a white current colour, no GL error left. */
+ * polygon offset or alpha test, lights 1 to 7, colour masks, point size and sprites, GL's light model ambient, a
+ * white current colour, no GL error left. */
 void r_reset(void);
 
 /* ---- State ---------------------------------------------------------------------------------------------- */
@@ -100,6 +101,9 @@ void r_mesh_draw_map(const r_mesh *m, int src0, int src1, int nrm, int col);
 /* Indices [first, first + count) as one draw call, from the mesh's buffers or arrays (state-change tests, a quad
  * at a time). */
 void r_mesh_draw_part(const r_mesh *m, int first, int count, int uvs, int nrm);
+/* Vertices [first, first + count) as points (glDrawArrays), from the mesh's buffers or arrays: positions, and
+ * colours when col; no coordinates (point sprites make their own). */
+void r_mesh_draw_points(const r_mesh *m, int first, int count, int col);
 /* The whole mesh in immediate mode (glBegin/glEnd, a call a vertex attribute): unit 0's coordinates only. */
 void r_mesh_immediate(const r_mesh *m, int uvs, int nrm);
 void r_mesh_release(r_mesh *m);         /* the buffers and the CPU arrays */

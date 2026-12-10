@@ -156,6 +156,14 @@ void r_reset(void)
     glDisable(GL_LIGHT0);
     glDisable(GL_COLOR_MATERIAL);
     glDisable(GL_NORMALIZE);
+    for (u = 1; u < 8; u++)                     /* (GL has 8 lights at least: GF2HL8 uses them all) */
+        glDisable(GL_LIGHT0 + (GLenum)u);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glPointSize(1.0f);
+#ifdef GL_POINT_SPRITE_ARB
+    if (caps_ext("GL_ARB_point_sprite") || caps_ext("GL_NV_point_sprite"))
+        glDisable(GL_POINT_SPRITE_ARB);
+#endif
     glLightModelfv(GL_LIGHT_MODEL_AMBIENT, model_ambient);
     glDisable(GL_FOG);
     glDisable(GL_ALPHA_TEST);
@@ -402,6 +410,13 @@ void r_mesh_draw_part(const r_mesh *m, int first, int count, int uvs, int nrm)
     }
     if (count > 0)
         draw_range(vmin, vmax, first, count, ibase);
+}
+
+void r_mesh_draw_points(const r_mesh *m, int first, int count, int col)
+{
+    arrays_map(m, -1, -1, 0, col);
+    glDrawArrays(GL_POINTS, first, count);
+    dgk_gfx_draws++;
 }
 
 void r_mesh_immediate(const r_mesh *m, int uvs, int nrm)

@@ -17,7 +17,11 @@
  *           grid behind its plane, each drawn in a query of its own (depth tested, not written), from a pool of 64
  *           query objects (DOS-GL holds 64 at most): 4 rounds a frame, each round's results read before the pool
  *           is used again, as an engine with a pool does. Kqueries/s (kquery_s); the note's visible= and samples=
- *           are the saved frame's */
+ *           are the saved frame's
+ *   GF5SPR  (base, GL_ARB_point_sprite or GL_NV_point_sprite)  point sprites: 1024 of 32 pixels, then 4096 of 8,
+ *           from a vertex buffer (positions and colours), each a soft round particle (a 32x32 mipmapped texture,
+ *           GL_COORD_REPLACE, modulated by its colour), alpha blended over a clear, no depth; the cloud turning about
+ *           the screen's middle, always inside it. Kpoints/s (kpoint_s); Mpixels/s the sprites' squares */
 #include "gb.h"
 #include "dgk/app.h"
 #include <math.h>
@@ -477,3 +481,119 @@ static void occ_done(tctx *t)
 }
 
 const test_impl impl_gbocc = { occ_setup, occ_frame, occ_done };
+
+/* ---- GF5SPR: point sprites ---------------------------------------------------------------------------------- */
+#define SPR_BIG 1024                    /* 32-pixel sprites, drawn first */
+#define SPR_SMALL 4096                  /* 8-pixel ones over them */
+#define SPR_TEX 32
+
+typedef struct sprite {
+    r_mesh mesh;                        /* the points: positions in pixels, colours; indices unused */
+    GLuint tex;
+} sprite;
+
+/* A soft round particle, white, its alpha falling off from the middle (integer arithmetic: the same bytes
+ * everywhere). */
+static void particle(uint8_t *rgba, int n)
+{
+    int x, y, r2 = (n / 2) * (n / 2);
+    for (y = 0; y < n; y++)
+        for (x = 0; x < n; x++) {
+            int dx = 2 * x + 1 - n, dy = 2 * y + 1 - n, d2 = (dx * dx + dy * dy) / 4, a = 0;
+            uint8_t *p = rgba + 4 * (y * n + x);
+            if (d2 < r2) {
+                a = 255 * (r2 - d2) / r2;
+                a = a * a / 255;                /* (softer towards the edge) */
+            }
+            p[0] = p[1] = p[2] = 255;
+            p[3] = (uint8_t)a;
+        }
+}
+
+static int sprite_setup(tctx *t)
+{
+    static const float n[3] = { 0, 0, 1 };
+    sprite *s = (sprite *)calloc(1, sizeof *s);
+    float cx = (float)gb.w / 2.0f, cy = (float)gb.h / 2.0f, rmax = (cx < cy ? cx : cy) - 18.0f, range[2] = { 1, 1 };
+    uint8_t img[SPR_TEX * SPR_TEX * 4];
+    int i;
+    t->p = s;
+    if (!s)
+        return -1;
+    if (!caps_ext("GL_ARB_point_sprite") && !caps_ext("GL_NV_point_sprite"))
+        return gb_skip(t, "GL_ARB_point_sprite");
+    glGetFloatv(GL_POINT_SIZE_RANGE, range);
+    if (range[1] < 32.0f)
+        return gb_skip(t, "point_size_32");
+    if (rmax < 16.0f)
+        return gb_skip(t, "a_larger_screen");
+    if (rm_init(&s->mesh, SPR_BIG + SPR_SMALL, SPR_BIG + SPR_SMALL) < 0)
+        return -1;
+    for (i = 0; i < SPR_BIG + SPR_SMALL; i++) {   /* a disc of points round the middle, a quarter pixel off */
+        uint32_t h = hash32((uint32_t)i * 2654435761u + 17u), c = hash32(h);
+        float r = rmax * sqrtf((float)(h & 0xFFFF) / 65536.0f), a = (float)(h >> 16) * (float)(2.0 * VM_PI / 65536.0);
+        uint32_t rgba = 0xE0u | (uint32_t)(96 + c % 160) << 24 | (uint32_t)(96 + (c >> 8) % 160) << 16 |
+                        (uint32_t)(96 + (c >> 16) % 160) << 8;
+        put(&s->mesh, floorf(cx + r * cosf(a)) + 0.25f, floorf(cy + r * sinf(a)) + 0.25f, 0.0f, n, rgba, 0, 0);
+        s->mesh.idx[s->mesh.ni++] = (uint16_t)i;
+    }
+    if (s->mesh.overflow || rm_one_span(&s->mesh) < 0 || r_mesh_upload(&s->mesh) < 0)
+        return -1;
+    particle(img, SPR_TEX);
+    s->tex = r_tex_make(img, SPR_TEX, SPR_TEX, R_TEX_MIPMAP | R_TEX_CLAMP);
+    if (!s->tex)
+        return -1;
+    t->pixels = (double)SPR_BIG * 32 * 32 + (double)SPR_SMALL * 8 * 8;
+    gb.rate_key = "kpoint_s";
+    gb.rate_n = SPR_BIG + SPR_SMALL;
+    gb.rate_div = 1000.0;
+    snprintf(t->note, sizeof t->note, "points=%d px32=%d px8=%d vbo=%d", SPR_BIG + SPR_SMALL, SPR_BIG, SPR_SMALL,
+             s->mesh.vbo != 0);
+    return 0;
+}
+
+static void sprite_frame(tctx *t, int f)
+{
+    sprite *s = (sprite *)t->p;
+    float cx = (float)gb.w / 2.0f, cy = (float)gb.h / 2.0f;
+    r_cam cam;
+    mat4 m;
+    r_clear(0.06f, 0.07f, 0.10f, 0);
+    r_cam_pixels(&cam, gb.w, gb.h, EYE_D);
+    m4_identity(&m);                            /* the cloud turns about the middle: 1.5 degrees a frame */
+    m4_translate(&m, cx, cy, 0);
+    m4_rotate_z(&m, 1.5f * (float)(f % 240));
+    m4_translate(&m, -cx, -cy, 0);
+    r_cam_load(&cam, &m);
+    r_depth(0, 0);
+    r_cull(0);
+    r_blend(R_BLEND_ALPHA);
+    r_tex(1, 0);
+    r_tex(0, s->tex);
+    r_texenv(0, GL_MODULATE);
+    r_unit(0);
+    glEnable(GL_POINT_SPRITE_ARB);
+    glTexEnvi(GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, GL_TRUE);
+    glPointSize(32.0f);
+    r_mesh_draw_points(&s->mesh, 0, SPR_BIG, 1);
+    glPointSize(8.0f);
+    r_mesh_draw_points(&s->mesh, SPR_BIG, SPR_SMALL, 1);
+    glPointSize(1.0f);
+    glTexEnvi(GL_POINT_SPRITE_ARB, GL_COORD_REPLACE_ARB, GL_FALSE);
+    glDisable(GL_POINT_SPRITE_ARB);
+    r_blend(R_BLEND_OFF);
+    r_tex(0, 0);
+}
+
+static void sprite_done(tctx *t)
+{
+    sprite *s = (sprite *)t->p;
+    if (s) {
+        r_tex_free(&s->tex);
+        r_mesh_release(&s->mesh);
+    }
+    free(s);
+    t->p = NULL;
+}
+
+const test_impl impl_gbsprite = { sprite_setup, sprite_frame, sprite_done };

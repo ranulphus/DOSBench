@@ -35,7 +35,7 @@ extern gb_caps caps;
 
 /* After the screen opens. force: a tier name (GLBENCH_TIER, --tier) to hold the card to, or NULL. */
 void caps_detect(const char *force);
-int  caps_ext(const char *name);        /* GL_EXTENSIONS lists name, a whole word */
+int  caps_ext(const char *name);        /* GL_EXTENSIONS lists name, a whole word (and GLBENCH_NOEXT doesn't) */
 const char *caps_tier_name(int tier);   /* base, dx6, dx7, dx9, sw */
 int  caps_tier_parse(const char *name); /* GB_*, or -1 */
 /* Whether the card meets a registry tier ("base", "dx6", "dx7", "dx9"): 1; or 0 with why = "needs_dx9:" and

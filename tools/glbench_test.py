@@ -14,6 +14,11 @@ frames. OSMesa lists no GL_DGL_hw_tnl, so GLBENCH_FAKE_TNL=1 lets the tests that
   g      -samples 4 (OSMesa has none): the MSAA test skipped with why=needs_samples:asked_4_got_0
   h      GTOWN (the DX6 game test, GTOWN.PAK from build/data) held to the base tier by GLBENCH_TIER=base: its
          fallback (the lightmaps a second pass) drawn, the same frame as d's --tier base
+  i      the point sprites hidden (GLBENCH_NOEXT): GF5SPR skipped with why=needs_GL_ARB_point_sprite
+
+The feature tests after G3 in a (feature_notes): the high polygon count's lights and triangles, the Z-only
+fill's frame the clear's colour alone (the colour writes masked), the bandwidth fill's depths and its estimate,
+the fragment programs' instruction counts, the sprites' points.
 
 GTOWN in a and b: its record (group game, tier dx6, one pass, its draws and triangles a frame within budget), the
 same frame both times, a picture neither dark nor blank; the S line its score.
@@ -141,6 +146,38 @@ def held(name, recs, ta, tier, tier_card):
     return tt
 
 
+def feature_notes(by, mode):
+    """The notes of the feature tests added after G3, in run a."""
+    for tid, lights in (("GF2HL1", 1.0), ("GF2HL8", 8.0)):
+        t = by.get((tid, mode), {})
+        check(t.get("lights") == lights and t.get("objects") == 4.0 and t.get("tnl") == 0.0 and
+              t.get("tris_frame") == 40000.0, "a %s: lights=%s, 4 objects, tnl=0 on OSMesa, 40000 triangles (%s)" %
+              (tid, lights, {k: t.get(k) for k in ("lights", "objects", "tnl", "tris_frame")}))
+    for tid, order in (("GF1ZON", "b2f"), ("GF1ZFB", "f2b")):
+        t = by.get((tid, mode), {})
+        check(t.get("order") == order, "a %s: order=%s (%s)" % (tid, order, t.get("order")))
+        path = os.path.join(OUT, "a", "B%s.PPM" % tid)
+        if check(os.path.exists(path), "a %s: its frame saved" % tid):
+            data = open(path, "rb").read()
+            body = data[data.index(b"255\n") + 4:]
+            check(len(set(body[i:i + 3] for i in range(0, len(body), 3 * 997))) == 1,
+                  "a %s: the frame the clear's colour alone (colour writes masked)" % tid)
+    t = by.get(("GF1BWD", mode), {})
+    px = t.get("bytes_px", 0)
+    check(t.get("colour_bits") in (16.0, 32.0) and t.get("depth_bits", 0) > 0 and
+          px == 2 * (4 if t["colour_bits"] > 16 else 2) + (4 if t["depth_bits"] > 16 else 2) and
+          abs(t.get("mbyte_s", 0) - t.get("mpix_s", 0) * px) <= 0.02 * px + 0.01,
+          "a GF1BWD: colour_bits, depth_bits, bytes_px and mbyte_s = mpix_s x bytes_px (%s)" %
+          {k: t.get(k) for k in ("colour_bits", "depth_bits", "bytes_px", "mpix_s", "mbyte_s")})
+    for tid, alu in (("GF5FPS", 4.0), ("GF5FPM", 16.0), ("GF5FPL", 48.0)):
+        t = by.get((tid, mode), {})
+        check(t.get("alu") == alu and t.get("tex") == 2.0 and t.get("native") == 1.0,
+              "a %s: alu=%s tex=2 native=1 (%s)" % (tid, alu, {k: t.get(k) for k in ("alu", "tex", "nalu", "native")}))
+    t = by.get(("GF5SPR", mode), {})
+    check(t.get("points") == 5120.0 and t.get("kpoint_s", 0) > 0 and t.get("mpix_s", 0) > 0,
+          "a GF5SPR: 5120 points, kpoint_s and mpix_s (%s)" % {k: t.get(k) for k in ("points", "kpoint_s", "mpix_s")})
+
+
 def town(recs, by, mode):
     """GTOWN's record in a run of every test: one pass, its work a frame within the DX6 budget, a lit picture,
     the S line its score."""
@@ -193,6 +230,7 @@ def main():
     check(ta.get(("GF5OCC", mode), {}).get("queries") == 256.0 and ta[("GF5OCC", mode)].get("visible", 0) > 0,
           "a GF5OCC: 256 queries, some quads seen")
     check(ta.get(("GF2HLT", mode), {}).get("tnl") == 0.0, "a GF2HLT: tnl=0 (drawn by GLBENCH_FAKE_TNL)")
+    feature_notes(ta, mode)
     town(a, ta, mode)
 
     card = a["H"][0].get("tier") if a["H"] else "?"
@@ -223,6 +261,12 @@ def main():
         check(t["status"] == "ok" and t.get("passes") == 2.0 and t.get("crc") == tg_d.get("crc"),
               "h: GTOWN at GLBENCH_TIER=base: the fallback, as --tier base drew it (crc %s, d's %s)" %
               (t.get("crc"), tg_d.get("crc")))
+
+    i, _ = run("i", ["--tests", "GF5SPR", "--frames", "3", "-fixed"],
+               {"GLBENCH_NOEXT": "GL_ARB_point_sprite,GL_NV_point_sprite"})
+    ti = well_formed("i", i, ["GF5SPR"], 3)
+    check(all(t["status"] == "skip" and t.get("why") == "needs_GL_ARB_point_sprite" for t in ti.values()),
+          "i: the point sprites hidden, GF5SPR skipped with why=needs_GL_ARB_point_sprite")
 
     print("glbench test: %d checks, %d failures (records in %s)" % (checks, failures, os.path.relpath(OUT, ROOT)))
     return 1 if failures else 0
