@@ -488,8 +488,9 @@ GLBENCH alike.
   over the vertex colours, the same picture at every tier. No GL fog (it costs
   the Matrox cards CPU): past 650 m the vertex colours are drawn towards the
   horizon's pale blue on the CPU, the hazed batches copied into a few shared
-  windows of 256 vertices; before that, past 120 m, green plants and water are
-  drawn towards a dull olive and a slate grey-green (aerial perspective: the far
+  windows of 256 vertices; before that, past 120 m, the ground's greens and the
+  water are drawn towards a dull olive and a slate grey-green (the rock and the
+  cool shade left alone) (aerial perspective: the far
   river a quiet ribbon, no bright bands in 16-bit). Cut-outs (the plants as billboards turned to the
   camera about the vertical, the lattices, the fence, the wheel) are one bit
   of alpha, blended SRC_ALPHA, ONE_MINUS_SRC_ALPHA with no alpha test, depth

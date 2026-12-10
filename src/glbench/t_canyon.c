@@ -597,11 +597,13 @@ static void quad_idx(r_mesh *d, int base)
 }
 
 /* ---- Haze: a batch copied, its colours drawn to the horizon's by distance, its water scrolled ------------- */
-/* (aerial perspective first: past the near level's reach, green plants and water are drawn towards a dull olive
- * and a slate grey-green, so the far river is a quiet ribbon, not bands of yellow-green and teal; then water
- * towards the sky's colour at grazing angles, as it reflects it; then the haze) */
-static void haze_append(canyon *s, r_mesh *d, const r_mesh *src, float vscroll, int water)
+/* (aerial perspective first: past the near level's reach, the ground's greens and the water are drawn towards a
+ * dull olive and a slate grey-green, so the far river is a quiet ribbon, not bands of yellow-green and teal; the
+ * rock and the cool shade are left as they are; then water towards the sky's colour at grazing angles, as it
+ * reflects it; then the haze) */
+static void haze_append(canyon *s, r_mesh *d, const r_mesh *src, float vscroll, int mat)
 {
+    const int water = mat == GC_M_WATER;
     static const float OLIVE[3] = { 0.72f, 0.80f, 0.56f }, SLATE[3] = { 0.56f, 0.68f, 0.70f };
     static const float SKY[3] = { 0.66f * 255, 0.78f * 255, 0.96f * 255 };
     static const float H[3] = { GC_HAZE_R * 255, GC_HAZE_G * 255, GC_HAZE_B * 255 };
@@ -619,7 +621,7 @@ static void haze_append(canyon *s, r_mesh *d, const r_mesh *src, float vscroll, 
             float dx = v->pos[0] - s->eye[0], dy = v->pos[1] - s->eye[1], dz = v->pos[2] - s->eye[2], d2 = dx * dx + dy * dy + dz * dz;
             *o = *v;
             o->uv0[1] += vscroll;
-            if (d2 > 120.0f * 120.0f && (water || o->rgba[1] > o->rgba[0] || o->rgba[2] > o->rgba[0])) {
+            if (d2 > 120.0f * 120.0f && (water || (mat == GC_M_GROUND && o->rgba[1] > o->rgba[0] && o->rgba[1] >= o->rgba[2]))) {
                 float a = smooth01((sqrtf(d2) - 120.0f) / 380.0f) * (water ? 0.55f : 0.5f);
                 float l = 0.30f * o->rgba[0] + 0.59f * o->rgba[1] + 0.11f * o->rgba[2];
                 const float *tc = water ? SLATE : OLIVE;
@@ -816,7 +818,7 @@ static void draw_land(canyon *s, const r_cam *cam, const float pl[6][4], float t
                     s->t_kind[cell->canyon] += b->mesh.ni / 3;
             }
             if (hazed || b->mat == GC_M_WATER || b->lod == GC_LOD_FAR || b->lod == GC_LOD_VFAR)   /* (far: merged, fewer draws) */
-                haze_append(s, &s->haze[mat_slot(b->mat)], &b->mesh, b->mat == GC_M_WATER ? vscroll : 0, b->mat == GC_M_WATER);
+                haze_append(s, &s->haze[mat_slot(b->mat)], &b->mesh, b->mat == GC_M_WATER ? vscroll : 0, b->mat);
             else {
                 r_tex(0, mat_tex(s, b->mat));
                 r_mesh_draw_map(&b->mesh, 0, -1, 0, 1);
