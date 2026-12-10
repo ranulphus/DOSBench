@@ -380,6 +380,22 @@ void r_mesh_draw_map(const r_mesh *m, int src0, int src1, int nrm, int col)
     draw_spans(m, arrays_map(m, src0, src1, nrm, col));
 }
 
+void r_mesh_draw_map3(const r_mesh *m, int src0, int src1, int src2, int nrm, int col)
+{
+    const char *ibase = arrays_map(m, src0, src1, nrm, col);
+    if (src2 >= 0 && c.units > 2) {             /* unit 2's array for this draw only: the cache follows units 0-1 */
+        const char *base = m->vbo ? NULL : (const char *)m->v;
+        client_unit(2);
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        glTexCoordPointer(2, GL_FLOAT, (GLsizei)sizeof(r_vtx), base + (src2 ? offsetof(r_vtx, uv1) : offsetof(r_vtx, uv0)));
+        draw_spans(m, ibase);
+        client_unit(2);
+        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+        return;
+    }
+    draw_spans(m, ibase);
+}
+
 void r_mesh_draw_col(const r_mesh *m, int uvs, int nrm, int col)
 {
     draw_spans(m, arrays_for(m, uvs, nrm, col));

@@ -9,7 +9,8 @@ renderer and the smoke tests that prove the pipeline end to end; G2 added the
 feature tests (below and docs/tests.md): DOSBench's S1 to S4 rebuilt, and a
 test for each DOS-GL extension a card may have, timed and reported for the
 GPU rating. G3 added the first scored game test, the DX6 tier's: GTOWN, "Toy
-Town" (below). The DX7 and DX9 game tests and the GLOS front end come later.
+Town" (below). G4 added the DX7 tier's: GHARB, "Harbour" (below). The DX9
+game test and the GLOS front end come later.
 
 It shares DOSBench's core (`src/core/`): the timer (`timer.c`), the frame-time
 statistics (`stats.c`), the records (`results.c`), the score (`score.c`) and
@@ -82,7 +83,7 @@ and `tag=B`, plus:
   registry) whose baseline ran earlier in the same mode gets `us_change`:
   its average frame time less the baseline's, over its `changes`, in
   microseconds (what `tools/report.py` derives from any two records).
-- **S** only when a scored test ran: the game tests (GTOWN, weight 1 for now:
+- **S** only when a scored test ran: the game tests (GTOWN and GHARB, weight 1 for now:
   the weights are G7's, once the first cards are measured). It is DOSBench's
   S line (`score.c`) over GLBENCH's own scored tests; `tools/report.py`
   recomputes each program's from its own (`registry.score(..., prog)`).
@@ -197,6 +198,7 @@ GLBENCH needs RetroGPU's DOS-GL builds (`gl/build/lib/libGL.a`,
 tree) and dgk's checkout (`DGK`, default `~/dgk`, in `config.mk`).
 
     make glbench          build/dos/GLBENCH.EXE (DJGPP, dgk on SDL3, DOS-GL's libGL.a) and build/data/GTOWN.PAK
+                          and build/data/GHARB.PAK
     make glbench-host     build/host/glbench: dgk's headless platform on OSMesa, in RetroGPU's dev container
     make glbench-test     the host test (also the last step of make tests-host)
     make glbench-loopa CARD=g400   one Loop A run, every test: out/loopa-glbench-g400/
@@ -206,6 +208,11 @@ GTOWN's content is `build/data/GTOWN.PAK`, made by `build/tools/towngen`
 (`C:\TEST` in Loop A: the target passes `--file`); off DOS GLBENCH finds it in
 `DGK_DATA_DIR` (the host test sets `build/data`). Without it GTOWN fails with
 `why=no_GTOWN.PAK`.
+
+GHARB's is `build/data/GHARB.PAK` (10.5 MB), made by `build/tools/harbgen`
+(`tools/gen/harbgen.c` and `hb*.c`, host C, about a minute: the baking, the
+cube and sphere maps), beside GLBENCH.EXE the same way (`--file` in Loop A);
+without it GHARB fails with `why=no_GHARB.PAK`.
 
 The host test (`tools/glbench_test.py`, in the dev container) runs every
 GLBENCH test headless with `-fixed` and 6 frames (`GLBENCH_FAKE_TNL=1`):
@@ -220,7 +227,15 @@ and GF2HLT skipped with `why=needs_GL_DGL_hw_tnl`) and with `-samples 4`
 (group `game`, `tier=dx6`, one pass, its draws and triangles a frame within the
 budget, a frame neither dark nor blank, the S line its score) and its base-tier
 fallback both ways (`--tier base`, and `GLBENCH_TIER=base` drawing the same
-frame). Its frames in `out/glbench-test/a/` are the tests' OSMesa references. `tests/unit/test_glb.c` checks the
+frame). GHARB's likewise in the first two runs (group `game`, `tier=dx7`, the
+cube map's reflections, one pass on Mesa's eight units, its draws and
+triangles within the DX7 budget, a lit frame, the S line), skipped below DX7
+(`why=needs_dx7:...`, `forced=`), then on its own held to DX7
+(`GLBENCH_TIER=dx7`: the same frame as at Mesa's dx9), by its sphere map
+(`GLBENCH_NOCUBE=1`, twice: its own frame, the same both times), on two units
+(`GHARB_UNITS=2`: `passes=2`) and with the S3TC blocks decoded
+(`GLBENCH_NOS3TC=1`).
+Its frames in `out/glbench-test/a/` are the tests' OSMesa references. `tests/unit/test_glb.c` checks the
 256-vertex spans, the DXT1 encoder and the procedural images (the normal map
 among them).
 
@@ -337,6 +352,123 @@ facade bays), `gtpaint.c` paints its textures, `gtbake.c` lights it, and
 - The higher tiers draw it the same way: the test is the DX6 tier's.
 
 Its review frames: `--story-shots 75,240,330,450,560,650,760,874`.
+
+### GHARB, Harbour (DX7)
+
+A working harbour on a bright morning: the sun 35 degrees up in the
+east-south-east, a clear sky with a few fair-weather cumulus, crisp light and
+shadows, a deep blue-green sea, haze only far out. `tools/gen/harbgen.c` lays
+it out and writes the pack, `hbmesh.c` builds it (boxes, prisms, truss members,
+hulls lofted from stations), `hbpaint.c` paints its textures, `hbdxt.c`
+compresses them (a range-fit DXT1 and DXT5 encoder), `hbbake.c` lights it and
+bakes the reflections, `hbmodel.c` builds the boats and machines; and
+`src/glbench/gharb.h` is the plan and the pack's layout both sides share.
+
+- **The harbour**: a basin walled in dressed stone (ashlar, bump mapped): the
+  town's quay along its north side with bollards, ladders, tyres hung as
+  fenders, a pontoon for the sailing boats, the fish market (striped
+  awnings, fish boxes), the ferry's terminal and the harbour stores (painted
+  signs); the container terminal down its east side; the breakwater round its
+  south-west (a walk, a parapet, a revetment) with the lighthouse on its
+  head (a stone base, a white tower, a red-capped lantern).
+- **The terminal**: three ship-to-shore cranes, lattice and truss (portal
+  legs and beams, a boom of two Warren trusses with its cross members, the
+  apex's A-frames and their stays, the machinery house); 12 blocks of
+  container stacks one to four high in eight liveries (corrugated sides in
+  the texture and the normal map, bump mapped, lightmapped), a cargo office;
+  a container ship alongside with its cargo.
+- **The town**: eight rows of houses up the hill behind the quay, each row's
+  reach its own (a ragged edge): whitewashed (now and then tinted) with blue
+  or green shutters, or stone with wooden ones, two or three storeys, hip
+  roofs of terracotta barrel tiles or flat roofs behind parapets; streets of
+  setts, garden walls of rubble (bump mapped), cypresses and umbrella pines,
+  a church with a bell tower; the hillside of dry grass, scrub and rock
+  rising into ridged hills all round.
+- **Life**: the ferry crossing from the sea to its berth; a tug up the
+  basin; six fishing boats moored along the quay and three sloops at the
+  pontoon, bobbing (a pure function of the frame); two sloops under sail off
+  the breakwater, heeled; the cranes' trolleys out over the ship and back;
+  two straddle carriers along the yard's lanes; two buoys at the mouth; ten
+  gulls (sprites of three wing beats) circling the boats and the lighthouse.
+- **Textures** (512x512 at most, mipmapped, trilinear, the preset's
+  anisotropy): the base textures DXT1 (or DXT5 where they have alpha: the
+  props atlas's cut-outs and gulls, the clouds) in the pack, sent as they
+  are where `GL_EXT_texture_compression_s3tc` is listed, else decoded at load
+  to 565 (`GL_RGB5`) or 4444 (`GL_RGBA4`); the normal maps (ashlar, rubble,
+  corrugation, the water's) and the lightmaps as RGB (S3TC's blocks would
+  spoil a normal map's dot products and a lightmap's gradients).
+- **Light**, baked by the ray tracer over every shadow caster (trees'
+  crowns let some through): the sky by what a surface sees of it, a bounce
+  from the sea and the ground below the horizon, the sun by six jittered
+  rays; into 7 lightmap pages (four 512x512, three 512x256) for the ground,
+  walls, roofs and containers, into vertex colours for the props, the
+  cranes and the far land. Into the bumped surfaces' vertex colours goes
+  the sun's way in each vertex's tangent space, its part across the surface
+  scaled by how much of the sun the vertex sees, its part out of it a half.
+- **Drawing**, by material, then cell (14 cells: the town's two halves, the
+  quay's two, the terminal's two, the breakwater, each crane, the far land's
+  three, the sky), frustum-culled; the static world in vertex buffers (on
+  the card where it transforms, `GL_DGL_hw_tnl`):
+  - bumped (ashlar, rubble, containers): unit 0 the normal map `DOT3_RGB`
+    with the primary colour, unit 1 `MODULATE` the base texture at
+    `RGB_SCALE` 2 (a flat texel comes out as the base), then the cell's
+    lightmap: on a third unit where there is one, else a second pass
+    `GL_DST_COLOR, GL_ZERO` with depth writes off and the fog white
+    (`passes=2`);
+  - lightmapped: the base texture over the vertex colour (a tint) on unit 0,
+    the page on unit 1;
+  - vertex-lit: the props atlas (cut-outs alpha-tested), the far land;
+  - the boats, ship, trolleys, straddle carriers and buoys: their own
+    matrices over their meshes in vertex buffers, lit by GL's lights (the sun
+    `GL_LIGHT0` directional, the sky's fill `GL_LIGHT1`, colour material,
+    a specular glint), the paint glossy: unit 1 the reflection by
+    `GL_INTERPOLATE` with the colour's alpha (the gloss: a hull's about 28%);
+  - the water: a grid of 22 rings round the eye each frame (a sector of the
+    view, all round looking down), its normals waving with a few long swells
+    (each fading where the rings are too far apart to follow it); one pass of
+    the sea's colour and the reflection mixed by the alpha, Fresnel-like
+    (`0.08 + 0.92 (1 - n.v)^4`: more reflection at grazing angles), then the
+    sun's sparkle added (`GL_ONE, GL_ONE`): a scrolling normal map
+    `DOT3_RGB` with the half-way vector (in the colour, shortened near and
+    far), less a scrolling threshold (`GL_SUBTRACT`), times 4;
+  - the reflection: a cube map of six 128x128 faces baked from the basin's
+    middle (the sky, the clouds, the sun and the harbour's skyline, softened),
+    by `GL_REFLECTION_MAP` with the texture matrix taking eye space to the
+    world's; without cube maps (the Quadro2, or `GLBENCH_NOCUBE=1`) a 256x256
+    sphere map baked from the same scene for a camera looking north and a
+    little down (`GL_SPHERE_MAP`), the haze toward its rim (`refl=sphere`);
+  - the sky round the eye: a dome of colours, the sun's glow, the cumulus
+    (alpha blended); linear fog in the horizon's colour from 380 m to
+    3,200 m.
+  - Near and far models by the cell's distance (180 m): the cranes' truss
+    web and the trees' full crowns near only.
+- **The story** (950 frames, 38 s): in low from the sea past the
+  lighthouse, the ferry ahead (0-6 s); after the ferry through the mouth,
+  from its port quarter (6-12 s); a swoop across the basin, then low along the
+  town's quay past the fishing boats (13-20 s); across the basin into the
+  sun's glitter, over the ship's bow, up the first crane's legs and boom
+  (20-27 s); over the container yard (27-33 s); back out over the
+  harbour, the town above it (33-38 s). Catmull-Rom keys every 2 s, the
+  ferry chase blended in. Frame 420 is the fixed frame.
+- **Budget** (a Radeon 7000 or Quadro2 class card on a Pentium III): about
+  16,600 triangles and 137 draws a frame over the story (on cards without
+  `GL_DGL_hw_tnl` a mesh is drawn in its 256-vertex spans, as here on
+  OSMesa), at most about 22,500 and 194 (the wide views); the T line's
+  `tris_frame` the average, its note `passes`, `refl`, `draws`, `draws_max`,
+  `tris_max`. `GHARB_LOG=1` logs each frame's (`HB-FRAME`, by material).
+- **Tiers**: the registry's `tier` and `floor` are `dx7`: below DX7 it
+  skips (`why=needs_dx7:...`) and counts nothing in the score, as
+  3DMark2001's DX7 tests did. Its setup also needs `GL_ARB_texture_env_dot3`
+  and `GL_ARB_texture_env_combine` (every DX7 card has them). At DX7 and up:
+  cube maps where listed, else the sphere map; a third unit where offered,
+  else the lightmap pass; S3TC where listed, else decoded. The DX9 tier
+  draws it the same way. Without `GL_DGL_hw_tnl` (the Radeon 7000) the same
+  picture, DOS-GL's CPU transforming. Test switches (never on a card's
+  records): `GLBENCH_NOCUBE=1`, `GHARB_UNITS=2`, `GLBENCH_NOS3TC=1`, and
+  `GHARB_CAM=ex,ey,ez,ax,ay,az` (the camera put there: for looking at things
+  while building them).
+
+Its review frames: `--story-shots 100,250,420,500,600,650,800,949`.
 
 ## The registry
 

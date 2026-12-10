@@ -80,6 +80,7 @@
   {"id": "GB0SM9", "prog": "glbench", "group": "smoke", "tier": "dx9", "impl": "gbprog", "title": "Smoke test, DX9 path", "what": "the same torus through ARB vertex and fragment programs into a render target, shown on a quad, 300 frames"},
 
   {"id": "GTOWN", "prog": "glbench", "group": "game", "tier": "dx6", "floor": "base", "impl": "gbtown", "weight": 1, "title": "Toy Town", "what": "a toy town at golden-hour dusk, 875 frames: two-unit lightmaps, baked vertex light, linear haze, a sunset sky, 14 vehicles; following a car round the square, the church, the rise to an overview (GTOWN.PAK)"},
+  {"id": "GHARB", "prog": "glbench", "group": "game", "tier": "dx7", "floor": "dx7", "impl": "gbharb", "weight": 1, "title": "Harbour", "what": "a working harbour on a bright morning, 950 frames: the world in vertex buffers, dot3 bump-mapped stone and containers, cube-map reflections on the water and the boats' paint, GL-lit boats, cranes of lattice; in from the sea, after the ferry, along the quay, up a crane, over the yard (GHARB.PAK)"},
 
   {"id": "GF1FLT", "prog": "glbench", "group": "feature", "tier": "base", "impl": "gbfill", "metric": "mpix_s", "unit": "Mpix/s", "title": "Flat fill", "what": "fill (S1FLAT): 8 screen-covering layers, flat colour"},
   {"id": "GF1GOU", "prog": "glbench", "group": "feature", "tier": "base", "impl": "gbfill", "param": 1, "metric": "mpix_s", "unit": "Mpix/s", "title": "Gouraud fill", "what": "fill (S1GOUR): 8 screen-covering layers, Gouraud"},

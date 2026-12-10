@@ -97,6 +97,9 @@ void r_mesh_draw_col(const r_mesh *m, int uvs, int nrm, int col);
 /* Any coordinate set on either unit: unit 0's from set src0 and unit 1's from src1 (0 uv0, 1 uv1, -1 none); a
  * lightmap on one unit (a second pass) draws with src0 1. Colours when col, normals when nrm. */
 void r_mesh_draw_map(const r_mesh *m, int src0, int src1, int nrm, int col);
+/* The same with unit 2's coordinates from set src2 too (-1 none: as r_mesh_draw_map), where there is a third unit:
+ * its array is enabled for this draw only (GHARB's bump-mapped surfaces: their lightmap on the third unit). */
+void r_mesh_draw_map3(const r_mesh *m, int src0, int src1, int src2, int nrm, int col);
 /* Indices [first, first + count) as one draw call, from the mesh's buffers or arrays (state-change tests, a quad
  * at a time). */
 void r_mesh_draw_part(const r_mesh *m, int first, int count, int uvs, int nrm);

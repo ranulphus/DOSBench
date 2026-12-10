@@ -18,6 +18,16 @@ frames. OSMesa lists no GL_DGL_hw_tnl, so GLBENCH_FAKE_TNL=1 lets the tests that
 GTOWN in a and b: its record (group game, tier dx6, one pass, its draws and triangles a frame within budget), the
 same frame both times, a picture neither dark nor blank; the S line its score.
 
+GHARB (the DX7 game test, GHARB.PAK from build/data), the same in a and b (tier dx7, its budget), skipped below DX7 in
+c and d, and:
+  i      held to DX7 (GLBENCH_TIER=dx7, the paths a DX7 card takes): the cube map's reflections, one pass on Mesa's
+         eight units, the same frame as a (a higher tier draws it the same)
+  j, k   GLBENCH_NOCUBE=1 (the Quadro2's way: no cube maps): the sphere map's reflections, a frame of its own, the
+         same both times
+  l      GHARB_UNITS=2 (a two-unit card's way, the Quadro2's): the bump-mapped surfaces' lightmap a second pass
+         (passes=2)
+  m      GLBENCH_NOS3TC=1: the S3TC blocks decoded to 565 and 4444 at load, the picture as i's but for rounding
+
 Standard library only; reads the records as tools/report.py does.
 """
 import os
@@ -31,7 +41,7 @@ import registry  # noqa: E402
 import report  # noqa: E402
 
 EXE = os.path.join(ROOT, "build", "host", "glbench")
-DATA = os.path.join(ROOT, "build", "data")            # GTOWN.PAK (make build/data/GTOWN.PAK)
+DATA = os.path.join(ROOT, "build", "data")            # GTOWN.PAK and GHARB.PAK (make glbench-host makes them)
 OUT = os.path.join(ROOT, "out", "glbench-test")
 FRAMES = 6
 H_KEYS = ("run", "prog", "ver", "build", "tag", "api", "impl", "card", "mode", "vsync", "submit", "timer", "cpu_mhz",
@@ -161,6 +171,54 @@ def town(recs, by, mode):
     check(srec and srec[0].get("GTOWN") == t.get("fps"), "a: the S line scores GTOWN")
 
 
+def harb(recs, by, mode):
+    """GHARB's record in a run of every test: tier dx7, the cube map's reflections, its work a frame within the DX7
+    budget, a lit picture, the S line its score."""
+    t = by.get(("GHARB", mode), {})
+    check(t.get("status") == "ok" and t.get("group") == "game" and t.get("tier") == "dx7" and t.get("refl") == "cube"
+          and t.get("passes") == 1.0,
+          "a GHARB: ok, group game, tier dx7, cube maps, one pass (%s)" %
+          {k: t.get(k) for k in ("status", "group", "tier", "refl", "passes")})
+    check(isinstance(t.get("draws"), float) and 20 <= t["draws"] <= 300 and t.get("draws_max", 999) <= 300,
+          "a GHARB: draws a frame %s (max %s) within 300" % (t.get("draws"), t.get("draws_max")))
+    check(9000 <= t.get("tris_frame", 0) <= 23500 and t.get("tris_max", 99999) <= 23500,
+          "a GHARB: %s triangles a frame (max %s) within the budget" % (t.get("tris_frame"), t.get("tris_max")))
+    path = os.path.join(OUT, "a", "BGHARB.PPM")
+    if check(os.path.exists(path), "a GHARB: its frame saved"):
+        data = open(path, "rb").read()
+        body = data[data.index(b"255\n") + 4:]
+        lum = sum(body[::97]) / max(1, len(body[::97]))
+        check(80 <= lum <= 220, "a GHARB: its frame neither dark nor blank (mean %.0f)" % lum)
+    srec = [r for r in recs["S"] if "GHARB" in r]
+    check(srec and srec[0].get("GHARB") == t.get("fps"), "a: the S line scores GHARB")
+
+
+def harb_paths(ta, mode):
+    """GHARB held to DX7, then by its own fallbacks: the sphere map (twice), two units, S3TC decoded."""
+    one = ["--tests", "GHARB", "--frames", str(FRAMES), "-fixed"]
+    got = {}
+    for name, env, want in (("i", {"GLBENCH_TIER": "dx7"}, {"refl": "cube", "passes": 1.0}),
+                            ("j", {"GLBENCH_TIER": "dx7", "GLBENCH_NOCUBE": "1"}, {"refl": "sphere", "passes": 1.0}),
+                            ("k", {"GLBENCH_TIER": "dx7", "GLBENCH_NOCUBE": "1"}, {"refl": "sphere", "passes": 1.0}),
+                            ("l", {"GLBENCH_TIER": "dx7", "GHARB_UNITS": "2"}, {"refl": "cube", "passes": 2.0}),
+                            ("m", {"GLBENCH_TIER": "dx7", "GLBENCH_NOS3TC": "1"}, {"refl": "cube", "passes": 1.0})):
+        r, _ = run(name, one, env)
+        tt = well_formed(name, r, ["GHARB"])
+        t = tt.get(("GHARB", mode), {})
+        check(r["H"] and r["H"][0].get("tier") == "dx7", "%s: the H line says dx7" % name)
+        check(t.get("status") == "ok" and all(t.get(k) == v for k, v in want.items()),
+              "%s GHARB: ok, %s (got %s)" % (name, want, {k: t.get(k) for k in ("status", "refl", "passes", "why")}))
+        got[name] = t.get("crc")
+    check(got["i"] == ta.get(("GHARB", mode), {}).get("crc"),
+          "i: GHARB at DX7 draws a's frame (dx9 draws it the same): %s against %s" %
+          (got["i"], ta.get(("GHARB", mode), {}).get("crc")))
+    check(got["j"] == got["k"] and got["j"] != got["i"],
+          "j, k: the sphere map's frame, the same both times and not the cube map's (%s, %s, %s)" %
+          (got["j"], got["k"], got["i"]))
+    check(got["l"] not in (None, "00000000") and got["m"] not in (None, "00000000"),
+          "l, m: two units and decoded S3TC drawn (%s, %s)" % (got["l"], got["m"]))
+
+
 def main():
     if not os.path.exists(EXE):
         sys.exit("glbench test: no %s (make glbench-host)" % EXE)
@@ -194,6 +252,7 @@ def main():
           "a GF5OCC: 256 queries, some quads seen")
     check(ta.get(("GF2HLT", mode), {}).get("tnl") == 0.0, "a GF2HLT: tnl=0 (drawn by GLBENCH_FAKE_TNL)")
     town(a, ta, mode)
+    harb(a, ta, mode)
 
     card = a["H"][0].get("tier") if a["H"] else "?"
     c, _ = run("c", common, {"GLBENCH_TIER": "dx6"})
@@ -223,6 +282,8 @@ def main():
         check(t["status"] == "ok" and t.get("passes") == 2.0 and t.get("crc") == tg_d.get("crc"),
               "h: GTOWN at GLBENCH_TIER=base: the fallback, as --tier base drew it (crc %s, d's %s)" %
               (t.get("crc"), tg_d.get("crc")))
+
+    harb_paths(ta, mode)
 
     print("glbench test: %d checks, %d failures (records in %s)" % (checks, failures, os.path.relpath(OUT, ROOT)))
     return 1 if failures else 0

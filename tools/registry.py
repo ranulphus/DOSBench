@@ -20,7 +20,7 @@ GAMES = os.path.join(ROOT, "tools", "games.json")
 # The code that draws each program's tests (a test_impl in src/core, or GLBENCH's src/glbench/t_*.c).
 IMPLS = {"dosbench": ("basic", "fill", "tri", "tex", "sub", "state", "model", "level", "scene"),
          "glbench": ("gbsmoke", "gbprog", "gbfill", "gbtri", "gbtex", "gbsub", "gbstate", "gbplane", "gbcube",
-                     "gbrtt", "gbshadow", "gbmsaa", "gbocc", "gbtown")}
+                     "gbrtt", "gbshadow", "gbmsaa", "gbocc", "gbtown", "gbharb")}
 PROGS = tuple(IMPLS)
 # GLBENCH's feature tiers, lowest first (src/glbench/caps.c, docs/glosbench.md).
 TIERS = ("base", "dx6", "dx7", "dx9")
@@ -304,7 +304,7 @@ def selftest():
     # every GLBENCH test is a smoke, game or feature test, and "all" is the three groups in run order
     every, groups = select("all", "glbench"), select("smoke,game,feature", "glbench")
     n += 1
-    if not every or every != groups or not every[0].startswith("GB0") or select("game", "glbench") != ["GTOWN"]:
+    if not every or every != groups or not every[0].startswith("GB0") or select("game", "glbench") != ["GTOWN", "GHARB"]:
         print("registry selftest: glbench all -> %s, want smoke, game, then feature (%s)" % (every, groups))
         bad += 1
     print("registry selftest: %d cases, %d failures" % (n, bad))
