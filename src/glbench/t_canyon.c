@@ -382,7 +382,7 @@ static void camera(float t, float *eye, float *at, float *fovy)
 {
     static const chase low = { 12.0f, 3.2f, 2.0f, 8.0f, 58.0f, 0, 0 }, dive = { 17.0f, 8.0f, 4.0f, 14.0f, 58.0f, 0, 0 };
     static const chase gorge = { 11.0f, 2.6f, -2.0f, 10.0f, 62.0f, 0, 0 }, ranch = { 13.0f, 4.0f, 11.0f, 14.0f, 64.0f, -14.0f, 0 };
-    static const chase climb0 = { 13.0f, 3.5f, 3.0f, 12.0f, 60.0f, 0, 0 }, pano = { 24.0f, 12.0f, 32.0f, 22.0f, 66.0f, 10.0f, 14.0f };
+    static const chase climb0 = { 13.0f, 3.5f, 3.0f, 12.0f, 60.0f, 0, 0 }, pano = { 16.0f, 9.0f, 18.0f, 26.0f, 60.0f, 6.0f, 16.0f };
     chase c;
     if (t < GC_T_RIM - 1.0f)
         c = low;
@@ -404,8 +404,9 @@ static void camera(float t, float *eye, float *at, float *fovy)
         c = ranch;
     else if (t < 27.0f)
         shot_lerp(&c, &ranch, &climb0, smooth01(t - 26.0f));
-    else                                /* the climb, and the turn along the north rim: the camera swings out over
-                                           the canyon and up, the sunlit wall below the craft, the mesas past it */
+    else                                /* the climb, and the turn along the north rim: the camera close behind
+                                           and out over the canyon, looking ahead and down past the craft: the
+                                           sunlit wall below it, the river far down, the mesas beyond */
         shot_lerp(&c, &climb0, &pano, smooth01((t - 27.5f) / 4.5f));
     chase_at(t, &c, eye, at);
     *fovy = c.fovy;

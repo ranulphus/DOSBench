@@ -424,8 +424,9 @@ GLBENCH alike.
 - **The land**: a plateau of red and buff sandstone with mesas and buttes
   (lobed outlines, a sheer caprock, a ledge and a talus apron), a dirt road;
   dry washes from both rims out over the plateau (branching, oblique to the
-  canyon), low swells of slickrock, darker patches of desert pavement, low rock
-  ledges, clusters of juniper, sage and rabbitbrush; the canyon cut along a meandering river: an inner gorge (the river's bed and
+  canyon, their margins grown with brush), low swells of slickrock ringed with
+  varnish, patches of darker red-brown desert pavement, low rock ledges,
+  clusters of juniper, sage and rabbitbrush; the canyon cut along a meandering river: an inner gorge (the river's bed and
   green banks, a floor, talus, a sheer inner wall) under a bench, then outer
   walls (talus, cliff) up to the rim. The canyon's widths wander by smooth
   noise over the land (no seams where a bend's nearest point jumps) and swell or
@@ -522,11 +523,12 @@ GLBENCH alike.
   bridge, watched from the river beyond it (11-15 s); between the hoodoos
   (15-18 s); under the trestle as the train crosses, watched from the bank
   (18-22 s); past the ranch (22-26 s); a climb out over the north rim and a turn
-  along it, the camera swinging out over the canyon into a panorama of the
-  mesas (27-35 s). Frame 505 (the trestle) is the fixed frame.
+  along it, the camera close behind and out over the canyon, looking ahead and
+  down past the craft: the sunlit wall, the river far below, the mesas (27-35
+  s). Frame 505 (the trestle) is the fixed frame.
 - **Budget** (a Pentium II 266 with a G200: DOS-GL about 120,000 triangles a
-  second): about 3,050 triangles and 40 draws a frame over the story (the
-  desert about 3,000, the canyon 2,950, the climb 2,850), at most about 4,850
+  second): about 3,030 triangles and 40 draws a frame over the story (the
+  desert about 3,000, the canyon 2,950, the climb 2,750), at most about 4,850
   and 57 draws (crossing the rim and diving, frames 160-260 average 3,800: the
   canyon and the plateau to the horizon in view at once). The T line's
   `tris_frame` is the average, its note `draws`, `draws_max`, `tris_max` and

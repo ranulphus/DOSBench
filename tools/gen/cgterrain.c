@@ -531,6 +531,7 @@ typedef struct swell { float x, z, r, h; uint32_t seed; } swell;
 static swell swells[MAXSWELL];
 static int nswells;
 static float *wash_d;                   /* the washes' carve at each core sample (metres down) */
+static float *swell_v;                  /* the swells' rise at each core sample (metres up) */
 
 static float swell_h(const swell *w, float x, float z)
 {
@@ -691,6 +692,7 @@ void terrain_build(void)
     road_build();
     plateau_forms();
     hflat = (float *)malloc((size_t)G * G * sizeof *hflat);
+    swell_v = (float *)calloc((size_t)G * G, sizeof *swell_v);
     for (j = 0; j < G; j++)
         for (i = 0; i < G; i++) {
             int k, k2;
@@ -706,6 +708,7 @@ void terrain_build(void)
                     if (dx * dx + dz * dz < 2500.0f)
                         sw = fmaxf(sw, swell_h(&swells[w], gx(i), gx(j)));
                 }
+                swell_v[q] = sw;
                 if (sw > 0.35f)
                     gkind[q] = GK_SLICK;
                 hgt[q] += sw - wash_d[q];
@@ -808,10 +811,20 @@ void ground_albedo(int i, int j, float *alb)
     case GK_WASH: a = WASH; break;
     case GK_SLICK: a = SLICK; break;
     default:
-        {   /* and patches of darker desert pavement */
-            float pav = 1.0f - 0.16f * smooth01((fbm(x / 150, z / 150, 3, 33u) - 0.56f) / 0.08f);
-            for (k = 0; k < 3; k++)
-                m[k] = lerpf(SAND[k], SAND2[k], smooth01((n1 - 0.35f) / 0.3f)) * (k == 2 ? pav * 0.97f : pav);
+        {   /* and patches of darker desert pavement, varnished red-brown; the washes' margins grown with brush;
+             * the slickrock swells ringed with varnish where they rise from the sand */
+            static const float PAV[3] = { 0.80f, 0.52f, 0.38f }, BRUSH[3] = { 0.66f, 0.60f, 0.40f };
+            float pav = 0.62f * smooth01((fbm(x / 150, z / 150, 3, 33u) - 0.54f) / 0.06f) +
+                        0.30f * smooth01((fbm(x / 34, z / 34, 2, 35u) - 0.62f) / 0.05f);
+            float wd = wash_d ? wash_d[q] : 0, sv = swell_v ? swell_v[q] : 0;
+            float brush = wd > 0.04f ? 0.75f * (1.0f - smooth01((wd - 0.25f) / 0.25f)) : 0;
+            float rim = sv > 0.08f ? 0.55f * (1.0f - smooth01((sv - 0.2f) / 0.15f)) : 0;
+            for (k = 0; k < 3; k++) {
+                m[k] = lerpf(SAND[k], SAND2[k], smooth01((n1 - 0.35f) / 0.3f));
+                m[k] = lerpf(m[k], PAV[k], fminf(pav, 0.7f));
+                m[k] = lerpf(m[k], PAV[k] * 0.92f, rim);
+                m[k] = lerpf(m[k], BRUSH[k], brush);
+            }
         }
         a = m;
     }
