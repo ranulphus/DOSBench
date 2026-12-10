@@ -466,8 +466,8 @@ GLBENCH alike.
 - **Light**, baked: the sun 52 degrees up from the south-south-west, its
   shadows by marching the heightfield and tracing the casters (the bridge, the
   hoodoos, the trestle's deck, the buildings); the deep blue sky by what each
-  point sees of it; the sunlit rock's warm bounce into what the sky can't
-  reach. Into the vertex colours (MODULATE with the texture): orange-red sunlit
+  point sees of it (and a little scattered into the deepest shade); the
+  sunlit rock's warm bounce into what the sky can't reach. Into the vertex colours (MODULATE with the texture): orange-red sunlit
   walls, cool violet shadows. The craft, the train and the hawks are lit the
   same way on the CPU each frame, in the canyon's shadow where the ground grid's
   height of sun says so, the craft's dope with a glint.
@@ -502,8 +502,8 @@ GLBENCH alike.
   along it, the camera swinging out over the canyon into a panorama of the
   mesas (27-35 s). Frame 505 (the trestle) is the fixed frame.
 - **Budget** (a Pentium II 266 with a G200: DOS-GL about 120,000 triangles a
-  second): about 2,950 triangles and 43 draws a frame over the story (the
-  desert about 3,600, the canyon 2,700, the climb 2,650), at most about 4,800
+  second): about 3,000 triangles and 43 draws a frame over the story (the
+  desert about 3,600, the canyon 2,700, the climb 2,700), at most about 4,900
   and 58 draws (crossing the rim, frame 173: the canyon and the plateau to the
   horizon in view at once). The T line's `tris_frame` is the average, its note
   `draws`, `draws_max`, `tris_max` and `passes` (always 1). `GCANY_LOG=1` logs

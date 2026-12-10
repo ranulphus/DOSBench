@@ -143,8 +143,8 @@ DOS-GL. docs/glosbench.md describes it; its review frames are
 `--story-shots 75,240,330,450,560,650,760,874`.
 
 GCANY is the base tier's: it runs on every card, the lowest ones (G100, G200,
-ViRGE) included, and is drawn the DX5 way (docs/glosbench.md). About 2,950
-triangles and 43 draw calls a frame (at most about 4,800 and 58, crossing the
+ViRGE) included, and is drawn the DX5 way (docs/glosbench.md). About 3,000
+triangles and 43 draw calls a frame (at most about 4,900 and 58, crossing the
 rim), within a Pentium II 266 and G200's budget for DOS-GL; its review frames
 are `--story-shots 75,170,300,400,505,610,760,874`.
 

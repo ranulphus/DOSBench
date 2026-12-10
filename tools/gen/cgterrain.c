@@ -1107,9 +1107,9 @@ static int strip_vertex(cbatch *b, int *map, int key, const knot *q, int mat, in
             v3(alb, 1.0f, 0.78f, 0.56f);
         f = clampf(n[0] * GC_SUN_X + n[1] * GC_SUN_Y + n[2] * GC_SUN_Z, 0, 1);
         f = f > 0 ? 0.18f + 0.82f * f : 0;
-        lt[0] = GC_SUN_R * f + GC_AMB_R * (0.62f + 0.38f * n[1]) * 0.85f + GC_BOUNCE_R * 0.25f;
-        lt[1] = GC_SUN_G * f + GC_AMB_G * (0.62f + 0.38f * n[1]) * 0.85f + GC_BOUNCE_G * 0.25f;
-        lt[2] = GC_SUN_B * f + GC_AMB_B * (0.62f + 0.38f * n[1]) * 0.85f + GC_BOUNCE_B * 0.25f;
+        lt[0] = GC_SUN_R * f + GC_AMB_R * ((0.62f + 0.38f * n[1]) * 0.85f + GC_FILL) + GC_BOUNCE_R * 0.25f;
+        lt[1] = GC_SUN_G * f + GC_AMB_G * ((0.62f + 0.38f * n[1]) * 0.85f + GC_FILL) + GC_BOUNCE_G * 0.25f;
+        lt[2] = GC_SUN_B * f + GC_AMB_B * ((0.62f + 0.38f * n[1]) * 0.85f + GC_FILL) + GC_BOUNCE_B * 0.25f;
     }
     for (m = 0; m < 3; m++)
         alb[m] *= lt[m];
@@ -1493,9 +1493,9 @@ void ring_build(void)
             }
             sky /= 8;
             f = clampf(n[0] * GC_SUN_X + n[1] * GC_SUN_Y + n[2] * GC_SUN_Z, 0, 1) * sun;
-            l[0] = GC_SUN_R * f + GC_AMB_R * sky * (0.55f + 0.45f * n[1]) + GC_BOUNCE_R * (1 - sky);
-            l[1] = GC_SUN_G * f + GC_AMB_G * sky * (0.55f + 0.45f * n[1]) + GC_BOUNCE_G * (1 - sky);
-            l[2] = GC_SUN_B * f + GC_AMB_B * sky * (0.55f + 0.45f * n[1]) + GC_BOUNCE_B * (1 - sky);
+            l[0] = GC_SUN_R * f + GC_AMB_R * (sky * (0.55f + 0.45f * n[1]) + GC_FILL) + GC_BOUNCE_R * (1 - sky);
+            l[1] = GC_SUN_G * f + GC_AMB_G * (sky * (0.55f + 0.45f * n[1]) + GC_FILL) + GC_BOUNCE_G * (1 - sky);
+            l[2] = GC_SUN_B * f + GC_AMB_B * (sky * (0.55f + 0.45f * n[1]) + GC_FILL) + GC_BOUNCE_B * (1 - sky);
             memcpy(&rlight[q * 3], l, sizeof l);
             if (n[1] < 0.7f)
                 rock_albedo(rh[q], x, z, alb);

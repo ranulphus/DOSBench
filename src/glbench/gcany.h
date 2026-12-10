@@ -48,6 +48,7 @@
 #define GC_BOUNCE_R     0.46f
 #define GC_BOUNCE_G     0.24f
 #define GC_BOUNCE_B     0.12f
+#define GC_FILL         0.22f           /* the sky's light scattered down into the deepest shade (times AMB) */
 
 /* Light over 1 scaled down whole, its hue kept (sunlit sandstone stays orange) */
 static inline void gc_fit(float *rgb)

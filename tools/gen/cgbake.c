@@ -165,7 +165,7 @@ float sky_seen(const float *p, const float *n)
 static void light_from(const float *n, float sun, float sky, float *out)
 {
     float f = clampf(n[0] * GC_SUN_X + n[1] * GC_SUN_Y + n[2] * GC_SUN_Z, 0, 1) * sun;
-    float amb = sky * (0.62f + 0.38f * n[1]), bounce = (1 - sky) * 0.75f + (1 - fabsf(n[1])) * 0.22f;
+    float amb = sky * (0.62f + 0.38f * n[1]) + GC_FILL, bounce = (1 - sky) * 0.85f + (1 - fabsf(n[1])) * 0.25f;
     f = f > 0 ? 0.18f + 0.82f * f : 0;          /* (a sunlit face never falls off to nothing at a glance) */
     out[0] = GC_SUN_R * f * 1.04f + GC_AMB_R * amb + GC_BOUNCE_R * bounce;
     out[1] = GC_SUN_G * f * 1.04f + GC_AMB_G * amb + GC_BOUNCE_G * bounce;
