@@ -255,11 +255,11 @@ static const char vp_water[] =
     "PARAM flow = program.env[15];\n"
     "MOV wp, ip;\n"
     VP_POS VP_SHADOW VP_MIST
-    "MAD result.texcoord[0], wp.xzzz, { 0.35, 1.1, 0.0, 0.0 }, flow.xyyy;\n"
-    "MUL t.xy, wp.xzzz, { 0.42, 0.65, 0.0, 0.0 };\n"
-    "ADD d.x, t.x, t.y;\n"
-    "SUB d.y, t.y, t.x;\n"
-    "ADD result.texcoord[3], d.xyyy, flow.zwww;\n"
+    "MAD result.texcoord[0], wp.xzzz, { 0.22, 0.5, 0.0, 0.0 }, flow.xyyy;\n"
+    "MUL t.xy, wp.xzzz, { 0.75, 1.3, 0.0, 0.0 };\n"
+    "MAD t.x, wp.z, 0.2, t.x;\n"
+    "MAD t.y, wp.x, -0.15, t.y;\n"
+    "ADD result.texcoord[3], t.xyyy, flow.zwww;\n"
     "SUB result.texcoord[2].xyz, eye, wp;\n"
     "MOV result.texcoord[2].w, f.x;\n"
     "MOV result.color, ic;\n"
@@ -269,7 +269,7 @@ static const char vp_far[] =
     VP_HEAD
     "MOV wp, ip;\n"
     VP_POS VP_MIST
-    "MUL result.texcoord[0].xy, wp.xzzz, 0.021;\n"
+    "MUL result.texcoord[0].xy, wp.xzzz, 0.034;\n"
     "MOV result.texcoord[1], iu;\n"
     "MOV result.texcoord[2].xyz, in;\n"
     "MOV result.texcoord[2].w, f.x;\n"
@@ -336,14 +336,14 @@ static const char vp_mote[] =
     "MUL t.y, t.x, t.x;\n"
     "MUL t.y, t.y, t.y;\n"
     "MAD t.x, t.y, 0.85, 0.15;\n"
-    "MUL t.y, d.z, 0.5;\n"
+    "MUL t.y, d.z, 0.3;\n"
     "MIN t.y, t.y, 1.0;\n"
-    "MAD t.z, d.z, -0.11, 1.3;\n"
+    "MAD t.z, d.z, -0.16, 1.6;\n"
     "MIN t.z, t.z, 1.0;\n"
     "MAX t.z, t.z, 0.0;\n"
     "MUL t.x, t.x, t.y;\n"
     "MUL t.x, t.x, t.z;\n"
-    "MUL result.color, { 1.0, 0.88, 0.62, 1.0 }, t.x;\n"
+    "MUL result.color, { 1.7, 1.5, 1.05, 1.0 }, t.x;\n"
     "MOV result.texcoord[0], iu;\n"
     "END\n";
 
@@ -374,6 +374,79 @@ static const char vp_card_depth[] =
     VP_HEAD VP_CARD_PLACE VP_POS
     "MOV result.texcoord[0], iu;\n"
     "MOV result.color, { 0.0, 0.0, 0.0, 1.0 };\n"
+    "END\n";
+
+/* the light shafts: slices through the mist near the eye (their quads made each frame on the CPU, each holding the
+ * sun's direction), each fragment's in-scattered sunlight by the mist's density there, the slice's thickness (ia.x),
+ * a phase brighter towards the sun, what the mist between leaves of it; the fragment program lets it through only
+ * where the shadow map says the sun reaches: beams between the trunks and through the gaps in the canopy */
+static const char vp_shaft[] =
+    VP_HEAD
+    "PARAM shc = program.env[20];\n"
+    "MOV wp, ip;\n"
+    "MOV wp.w, 1.0;\n"
+    VP_POS VP_SHADOW VP_MIST
+    "DP4 t.x, mpl, wp;\n"
+    "MUL t.x, t.x, mp.x;\n"
+    "MIN t.x, t.x, 4.0;\n"
+    "EX2 t.x, t.x;\n"
+    "MUL t.x, t.x, t.x;\n"
+    "MAD t.x, t.x, mp.y, mp.z;\n"
+    "MUL t.x, t.x, ia.x;\n"
+    "DP3 t.y, v, sun;\n"
+    "MAX t.y, t.y, 0.0;\n"
+    "MUL t.z, t.y, t.y;\n"
+    "MUL t.z, t.z, t.z;\n"
+    "MAD t.y, t.z, 0.8, 0.5;\n"
+    "MUL t.x, t.x, t.y;\n"
+    "SUB t.w, 1.0, f.x;\n"
+    "MUL t.x, t.x, t.w;\n"
+    "MUL result.color.xyz, shc, t.x;\n"
+    "MOV result.color.w, 1.0;\n"
+    "END\n";
+
+/* spray at the falls: particles rising and drifting downstream from their lips (ip, their way in the normal), each a
+ * quad turned to the camera (corner ia.xy, its phase ia.z, size ia.w), growing and fading over its life */
+static const char vp_spray[] =
+    VP_HEAD
+    "PARAM mt = program.env[12];\n"
+    "PARAM rt = program.env[13];\n"
+    "PARAM up = program.env[14];\n"
+    "MUL t.x, mt.z, 0.45;\n"
+    "ADD t.x, t.x, ia.z;\n"
+    "FRC t.x, t.x;\n"
+    "MUL t.y, t.x, t.x;\n"
+    "MAD wp.xyz, in, t.x, ip;\n"
+    "MAD wp.y, t.y, -0.5, wp.y;\n"
+    "MOV wp.w, 1.0;\n"
+    "MAD t.z, t.x, 1.6, 0.4;\n"
+    "MUL t.z, t.z, ia.w;\n"
+    "MUL d.y, ia.x, t.z;\n"
+    "MUL d.z, ia.y, t.z;\n"
+    "MAD wp.xyz, rt, d.y, wp;\n"
+    "MAD wp.xyz, up, d.z, wp;\n"
+    VP_POS VP_SHADOW
+    "SUB t.w, 1.0, t.x;\n"
+    "MUL t.w, t.w, t.x;\n"
+    "MUL t.w, t.w, 4.0;\n"
+    "MUL result.color, { 0.16, 0.17, 0.18, 1.0 }, t.w;\n"
+    "MOV result.texcoord[0], iu;\n"
+    "END\n";
+
+/* still foliage: ivy, grass on the walls' tops (no instance, no sway) */
+static const char vp_sleaf[] =
+    VP_HEAD
+    "MOV wp, ip;\n"
+    VP_POS VP_SHADOW VP_MIST
+    "MOV result.texcoord[0], iu;\n"
+    "MOV result.texcoord[2].xyz, in;\n"
+    "MOV result.texcoord[2].w, f.x;\n"
+    "DP3 t.x, v, sun;\n"
+    "MAX t.x, t.x, 0.0;\n"
+    "MUL t.x, t.x, t.x;\n"
+    "MUL t.x, t.x, t.x;\n"
+    "MAD result.texcoord[3].x, t.x, 0.6, 0.05;\n"
+    "MOV result.color, ic;\n"
     "END\n";
 
 /* ---- Fragment programs ---------------------------------------------------------------------------------------- */
@@ -519,7 +592,7 @@ static const char fp_solid[] =
     "MUL l.x, l.x, uv.z;\n"
     "LRP a.xyz, l.x, mo, a;\n"
     "MUL a.xyz, a, tint;\n"
-    "MAD l.w, uv.w, -0.45, 1.0;\n"
+    "MAD l.w, uv.w, -0.3, 1.0;\n"
     "MUL a.xyz, a, l.w;\n"
     "DP3_SAT l.y, p, sun;\n"
     FP_SHADE4
@@ -633,9 +706,11 @@ static const char fp_leaf_lite[] =
     "MOV result.color.w, a.w;\n"
     "END\n";
 
-/* the stream: two ripple maps (laid flat, drawn out along the flow) make its normal; the sky and the banks it
- * reflects (a paraboloid map, by the reflected ray), by Fresnel over its own dark body; the sun's glint where the
- * shadow lets it; foam (the vertex alpha); shallow and clearer at its edges (the vertex red); the mist */
+/* the stream, clear and shallow: two ripple maps at different scales (laid flat, drawn out along the flow,
+ * scrolling with it) make its normal; Fresnel decides how much it reflects (the sky and the banks, a paraboloid map,
+ * by the reflected ray) and how much of the bed shows through; its own tea-brown body thicker where it is deeper
+ * (the vertex red); the sun's glint where the shadow lets it; white water and foam (the vertex alpha); the mist.
+ * Premultiplied (blended ONE, ONE_MINUS_SRC_ALPHA): the colour carries its own alpha */
 static const char fp_water[] =
     "!!ARBfp1.0\n"
     "ATTRIB foam = fragment.color.primary;\n"
@@ -646,14 +721,14 @@ static const char fp_water[] =
     "ATTRIB r2uv = fragment.texcoord[3];\n"
     FP_LIGHT
     "PARAM body = program.env[9];\n"
-    "PARAM ex = { 160.0, 0.0, 0.0, 0.0 };\n"
+    "PARAM ex = { 220.0, 0.0, 0.0, 0.0 };\n"
     "TEMP r1, r2, s0, n, v, r, c, e, l, col;\n"
     "TEX r1, r1uv, texture[0], 2D;\n"
     "TEX r2, r2uv, texture[0], 2D;\n"
     "TEX s0, sc, texture[2], 2D;\n"
     "ADD n, r1, r2;\n"
     "SUB n, n, 1.0;\n"
-    "MAD n, n, { 0.16, 0.0, 0.16, 0.0 }, { 0.0, 1.0, 0.0, 0.0 };\n"
+    "MAD n, n, { 0.14, 0.0, 0.14, 0.0 }, { 0.0, 1.0, 0.0, 0.0 };\n"
     "DP3 e.x, n, n;\n"
     "RSQ e.x, e.x;\n"
     "MUL n.xyz, n, e.x;\n"
@@ -670,24 +745,34 @@ static const char fp_water[] =
     "MAD c.y, r.z, e.w, 0.5;\n"
     "TEX c, c, texture[1], 2D;\n"
     "SUB e.x, 1.0, e.y;\n"
-    "MUL e.x, e.x, e.x;\n"
-    "MUL e.x, e.x, e.x;\n"
-    "MAD e.x, e.x, 0.92, 0.08;\n"
+    "MUL e.y, e.x, e.x;\n"
+    "MUL e.y, e.y, e.y;\n"
+    "MUL e.x, e.x, e.y;\n"
+    "MAD e.x, e.x, 0.92, 0.07;\n"
     FP_SHADE1
     "DP3_SAT e.z, r, sun;\n"
     "POW e.z, e.z, ex.x;\n"
     "MUL e.z, e.z, l.z;\n"
+    "MAD e.w, foam.x, 0.42, 0.14;\n"
+    "SUB e.y, 1.0, e.x;\n"
+    "MUL e.w, e.w, e.y;\n"
+    "MAD l.x, l.z, 0.6, 0.4;\n"
     "MUL col.xyz, body, sunc;\n"
-    "LRP col.xyz, e.x, c, col;\n"
+    "MUL col.xyz, col, l.x;\n"
+    "MUL col.xyz, col, e.w;\n"
+    "MAD col.xyz, c, e.x, col;\n"
     "MAD col.xyz, sunc, e.z, col;\n"
+    "ADD col.w, e.x, e.w;\n"
     "MUL e.y, r1.x, r2.z;\n"
-    "MUL_SAT e.y, e.y, foam.w;\n"
-    "MUL_SAT e.y, e.y, 3.0;\n"
-    "LRP col.xyz, e.y, { 0.86, 0.90, 0.90, 1.0 }, col;\n"
-    "LRP result.color.xyz, ve.w, mist, col;\n"
-    "MAD_SAT e.x, e.x, 0.7, 0.3;\n"
-    "MUL e.x, e.x, foam.x;\n"
-    "ADD_SAT result.color.w, e.x, e.y;\n"
+    "MUL e.y, e.y, foam.w;\n"
+    "MUL_SAT e.y, e.y, 4.0;\n"
+    "MAD l.x, l.z, 0.3, 0.7;\n"
+    "MUL l.xyz, { 0.88, 0.91, 0.93, 1.0 }, l.x;\n"
+    "MOV l.w, 1.0;\n"
+    "LRP col, e.y, l, col;\n"
+    "MUL l.xyz, mist, col.w;\n"
+    "LRP result.color.xyz, ve.w, l, col;\n"
+    "MOV_SAT result.color.w, col.w;\n"
     "END\n";
 
 static const char fp_water_lite[] =
@@ -701,7 +786,7 @@ static const char fp_water_lite[] =
     "PARAM body = program.env[9];\n"
     "TEMP r1, n, v, r, c, e, col;\n"
     "TEX r1, r1uv, texture[0], 2D;\n"
-    "MAD n, r1, { 0.4, 0.0, 0.4, 0.0 }, { -0.2, 1.0, -0.2, 0.0 };\n"
+    "MAD n, r1, { 0.22, 0.0, 0.22, 0.0 }, { -0.11, 1.0, -0.11, 0.0 };\n"
     "DP3 e.x, ve, ve;\n"
     "RSQ e.x, e.x;\n"
     "MUL v.xyz, ve, e.x;\n"
@@ -715,17 +800,23 @@ static const char fp_water_lite[] =
     "MAD c.y, r.z, e.w, 0.5;\n"
     "TEX c, c, texture[1], 2D;\n"
     "SUB e.x, 1.0, e.y;\n"
-    "MUL e.x, e.x, e.x;\n"
-    "MUL e.x, e.x, e.x;\n"
-    "MAD e.x, e.x, 0.92, 0.08;\n"
+    "MUL e.y, e.x, e.x;\n"
+    "MUL e.y, e.y, e.y;\n"
+    "MUL e.x, e.x, e.y;\n"
+    "MAD e.x, e.x, 0.96, 0.03;\n"
+    "MAD e.w, foam.x, 0.55, 0.12;\n"
+    "SUB e.y, 1.0, e.x;\n"
+    "MUL e.w, e.w, e.y;\n"
     "MUL col.xyz, body, sunc;\n"
-    "LRP col.xyz, e.x, c, col;\n"
-    "MUL_SAT e.y, r1.x, foam.w;\n"
-    "LRP col.xyz, e.y, { 0.86, 0.90, 0.90, 1.0 }, col;\n"
-    "LRP result.color.xyz, ve.w, mist, col;\n"
-    "MAD_SAT e.x, e.x, 0.7, 0.3;\n"
-    "MUL e.x, e.x, foam.x;\n"
-    "ADD_SAT result.color.w, e.x, e.y;\n"
+    "MUL col.xyz, col, e.w;\n"
+    "MAD col.xyz, c, e.x, col;\n"
+    "ADD col.w, e.x, e.w;\n"
+    "MUL e.y, r1.x, foam.w;\n"
+    "MUL_SAT e.y, e.y, 2.0;\n"
+    "LRP col, e.y, { 0.62, 0.66, 0.68, 1.0 }, col;\n"
+    "MUL r.xyz, mist, col.w;\n"
+    "LRP result.color.xyz, ve.w, r, col;\n"
+    "MOV_SAT result.color.w, col.w;\n"
     "END\n";
 
 /* the far land: the forest's roof from above, lit, in the mist */
@@ -746,7 +837,7 @@ static const char fp_far[] =
     "MOV result.color.w, 1.0;\n"
     "END\n";
 
-/* the far trees' cards: the same, their cut-out's alpha */
+/* the far trees' cards: the same, their cut-out's alpha, tinted by their colour */
 static const char fp_farcard[] =
     "!!ARBfp1.0\n"
     "ATTRIB mist = fragment.color.secondary;\n"
@@ -761,6 +852,7 @@ static const char fp_farcard[] =
     "LRP c.xyz, l.w, sky, gnd;\n"
     "MAD c.xyz, sunc, l.y, c;\n"
     "MUL a.xyz, a, c;\n"
+    "MUL a.xyz, a, fragment.color.primary;\n"
     "LRP result.color.xyz, nf.w, mist, a;\n"
     "MOV result.color.w, a.w;\n"
     "END\n";
@@ -798,12 +890,13 @@ static const char fp_sky[] =
     "MOV result.color.w, 1.0;\n"
     "END\n";
 
-/* the god rays' light: the sun's glow on the sky (the occluders drawn black over it) */
+/* the god rays' light: the sun's disc and a tight halo (the occluders drawn black over them): compact, so that what
+ * stands in front of the sun cuts clear beams out of the blur */
 static const char fp_sunmask[] =
     "!!ARBfp1.0\n"
     "ATTRIB dir = fragment.texcoord[0];\n"
     "PARAM sun = program.env[0];\n"
-    "PARAM ex = { 24.0, 300.0, 0.0, 0.0 };\n"
+    "PARAM ex = { 90.0, 2500.0, 0.0, 0.0 };\n"
     "TEMP n, t, s;\n"
     "DP3 t.x, dir, dir;\n"
     "RSQ t.x, t.x;\n"
@@ -811,8 +904,8 @@ static const char fp_sunmask[] =
     "DP3_SAT s.x, n, sun;\n"
     "POW s.y, s.x, ex.x;\n"
     "POW s.z, s.x, ex.y;\n"
-    "MUL s.y, s.y, 0.40;\n"
-    "MAD s.y, s.z, 1.4, s.y;\n"
+    "MUL s.y, s.y, 0.4;\n"
+    "MAD s.y, s.z, 3.0, s.y;\n"
     "MUL result.color, { 1.0, 0.92, 0.75, 1.0 }, s.y;\n"
     "END\n";
 
@@ -874,19 +967,66 @@ static const char fp_mote[] =
     "MUL result.color, a, l.z;\n"
     "END\n";
 
+/* a light shaft's slice: its light where the sun reaches (none outside the shadow map), four samples three times
+ * as far apart as the surfaces' and compared more softly: the beams' edges blurred, not stepped */
+static const char fp_shaft[] =
+    "!!ARBfp1.0\n"
+    "ATTRIB c = fragment.color.primary;\n"
+    "ATTRIB sc = fragment.texcoord[1];\n"
+    "PARAM sk = program.env[8];\n"
+    FP_TAPS
+    "TEMP s0, s1, s2, s3, q, l;\n"
+    "MAD s0, o0, 3.0, sc;\n"
+    "MAD s1, o1, 3.0, sc;\n"
+    "MAD s2, o2, 3.0, sc;\n"
+    "MAD s3, o3, 3.0, sc;\n"
+    "TEX s0, s0, texture[0], 2D;\n"
+    "TEX s1, s1, texture[0], 2D;\n"
+    "TEX s2, s2, texture[0], 2D;\n"
+    "TEX s3, s3, texture[0], 2D;\n"
+    "MOV q.x, s0.x;\n"
+    "MOV q.y, s1.x;\n"
+    "MOV q.z, s2.x;\n"
+    "MOV q.w, s3.x;\n"
+    "MUL l.y, sk.x, 0.3;\n"
+    "MAD l.x, sc.z, -l.y, sk.y;\n"
+    "MAD_SAT q, q, l.y, l.x;\n"
+    "DP4 l.z, q, sk.z;\n"
+    "MUL l.z, l.z, sc.w;\n"
+    "MUL result.color, c, l.z;\n"
+    "END\n";
+
+/* spray: its soft dot, white, brighter where the sun reaches it */
+static const char fp_spray[] =
+    "!!ARBfp1.0\n"
+    "ATTRIB c = fragment.color.primary;\n"
+    "ATTRIB uv = fragment.texcoord[0];\n"
+    "ATTRIB sc = fragment.texcoord[1];\n"
+    "PARAM sk = program.env[8];\n"
+    "TEMP a, s0, l;\n"
+    "TEX a, uv, texture[0], 2D;\n"
+    "TEX s0, sc, texture[1], 2D;\n"
+    "MAD l.x, sc.z, -sk.x, sk.y;\n"
+    "MAD_SAT l.z, s0.x, sk.x, l.x;\n"
+    "MAD l.z, l.z, 1.6, 0.4;\n"
+    "MUL a, c, a.w;\n"
+    "MUL result.color, a, l.z;\n"
+    "END\n";
+
 static const char *const vps[GF_VP_COUNT] = { vp_ground, vp_solid, vp_bark, vp_leaf, vp_grass, vp_water, vp_far,
                                               vp_sky, vp_depth, vp_depth_inst, vp_post, vp_mote, vp_card,
-                                              vp_card_depth };
+                                              vp_card_depth, vp_shaft, vp_spray, vp_sleaf };
 static const char *const vp_names[GF_VP_COUNT] = { "vp_ground", "vp_solid", "vp_bark", "vp_leaf", "vp_grass",
                                                    "vp_water", "vp_far", "vp_sky", "vp_depth", "vp_depth_inst",
-                                                   "vp_post", "vp_mote", "vp_card", "vp_card_depth" };
+                                                   "vp_post", "vp_mote", "vp_card", "vp_card_depth", "vp_shaft",
+                                                   "vp_spray", "vp_sleaf" };
 static const char *const fps[GF_FP_COUNT][2] = {
     { fp_ground, fp_ground_lite }, { fp_solid, fp_solid_lite }, { fp_leaf, fp_leaf_lite }, { fp_water, fp_water_lite },
     { fp_far, NULL }, { fp_farcard, NULL }, { fp_sky, NULL }, { fp_sunmask, NULL }, { fp_blur, NULL },
-    { fp_comp, NULL }, { fp_mote, NULL } };
+    { fp_comp, NULL }, { fp_mote, NULL }, { fp_shaft, NULL }, { fp_spray, NULL } };
 static const char *const fp_names[GF_FP_COUNT] = { "fp_ground", "fp_solid", "fp_leaf", "fp_water", "fp_far",
                                                    "fp_farcard", "fp_sky", "fp_sunmask", "fp_blur", "fp_comp",
-                                                   "fp_mote" };
+                                                   "fp_mote", "fp_shaft", "fp_spray" };
 
 const char *gf_vp_text(int v) { return v >= 0 && v < GF_VP_COUNT ? vps[v] : NULL; }
 const char *gf_vp_name(int v) { return v >= 0 && v < GF_VP_COUNT ? vp_names[v] : "?"; }

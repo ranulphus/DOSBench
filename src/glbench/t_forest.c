@@ -1,8 +1,8 @@
 /* t_forest.c - GFORS, "Forest": GLBENCH's DX9-tier game test (docs/tests.md). A forest valley on an early misty
- * morning, made on the host by tools/gen/forestgen.c (GFORS.PAK beside the program; gfors.h), walked for 40 s at
- * 25 story frames a second: by the stream below a fall, along the path under the trees with the sun's shafts, over
- * the footbridge, through the stile into the clearing, past the ruined chapel, then up over the canopy to look down
- * the valley. Frame n is a pure function of n, the wind's sway too.
+ * morning, made on the host by tools/gen/forestgen.c (GFORS.PAK beside the program; gfors.h), walked west for 40 s
+ * at 25 story frames a second with the low sun behind: by the stream in the mist, up through the trees to a sunlit
+ * clearing and a ruined chapel, over a stile, down to the footbridge, up a fall into the sun, beams across the
+ * stream, then up over the canopy to look down the valley. Frame n is a pure function of n, the wind's sway too.
  *
  * The DX9 tier's features, all through ARB programs (gfprog.c):
  *   shadows     the sun's depth map (a framebuffer object, 1024 x 1024, a depth texture), drawn from the sun round
@@ -16,7 +16,8 @@
  *   mist        in the vertex programs: denser low in the valley, warm towards the sun; the far land and its far
  *               trees fade into it; the sky's horizon is its colour
  *   god rays    the sun and what hides it drawn small into a framebuffer object, blurred towards the sun twice,
- *               added over the frame
+ *               added over the frame; light shafts: slices through the mist lit where the shadow map lets the sun
+ *               reach, beams between the trunks from whatever side the sun stands
  *   foliage     alpha to coverage where the screen has samples (-samples 4, the high preset), else alpha test
  * Two depth ranges (the far land, then the valley) so a 16-bit depth buffer holds both. Records draws, triangles,
  * which programs took their cheaper variant (lite, a mask: ground, solid, leaf, water) and the samples. */
@@ -33,7 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CAPTURE 550                     /* the fixed frame: up the path from the bridge, the sun through the trees */
+#define CAPTURE 875                     /* the fixed frame: a look south across the stream, shafts between the trunks */
 #define NEAR_Z 0.35f
 #define NEAR_FAR 440.0f                 /* the valley's depth range */
 #define FAR_NEAR 30.0f                  /* the far land's */
@@ -41,15 +42,19 @@
 #define TREE_NEAR GF_TREE_NEAR          /* trees: the full model nearer, the plainer one to TREE_MID, then cards */
 #define TREE_MID GF_TREE_MID
 #define CARD_GROW 6.0f                  /* the cards grow in over the mid model's last metres */
-#define SHADOW_MID 30.0f                /* the shadow map's trees: the plain model nearer, cards further */
-#define RAYS_MID 20.0f                  /* the god rays' occluders' */
+#define SHADOW_MID 18.0f                /* the shadow map's trees: the plain model nearer, cards further */
+#define RAYS_MID 4.0f                   /* the god rays' occluders: cards (their silhouettes are what counts) */
 #define FERN_END 28.0f
 #define GRASS_END 21.0f
 #define SHADOW_N 1024
 #define RAYS_N 256
 #define NMODELS GF_MOD_COUNT
 #define MAX_LIST 4096
-#define NMOTES 420
+#define NMOTES 520
+#define MOTE_BOX 14.0f                  /* the motes' box round the eye */
+#define SHAFT_GAIN 0.55f                /* the light shafts' strength (their mist thins twice as fast with height) */
+#define NSLICE 14                       /* their slices */
+#define NSPRAY 160                      /* spray at the falls */
 #define NBIRDS 6
 
 #ifndef GL_SAMPLE_ALPHA_TO_COVERAGE_ARB
@@ -101,6 +106,8 @@ typedef struct forest {
     float fade[MAX_LIST * 2];
     gf_vtx motes[NMOTES * 4];
     uint16_t mote_ix[NMOTES * 6];
+    gf_vtx slices[NSLICE * 4], spray[NSPRAY * 4];
+    uint16_t slice_ix[NSLICE * 6], spray_ix[NSPRAY * 6];
     float bird_v[NBIRDS * 7][3];
     uint16_t bird_ix[NBIRDS * 9];
     /* the timed frames' work */
@@ -110,9 +117,9 @@ typedef struct forest {
     unsigned long cat[16][2];           /* GFORS_LOG: tris and draws by what (CAT_*) */
 } forest;
 enum { CAT_SHADOW, CAT_RAYS, CAT_SKY, CAT_FAR, CAT_GROUND, CAT_SOLID, CAT_BARK, CAT_LEAF, CAT_CARDS, CAT_PLANTS,
-       CAT_WATER, CAT_REST, CAT_N };
+       CAT_WATER, CAT_SHAFTS, CAT_REST, CAT_N };
 static const char *const cat_names[CAT_N] = { "shadow", "rays", "sky", "far", "ground", "solid", "bark", "leaf",
-                                              "cards", "plants", "water", "rest" };
+                                              "cards", "plants", "water", "shafts", "rest" };
 static void mark(forest *s, int c)          /* the work since the last mark goes to c */
 {
     static unsigned long t0, d0;
@@ -479,7 +486,7 @@ static void motes_make(forest *s)
         float p[3], size;
         for (c = 0; c < 3; c++) {
             r = r * 1664525u + 1013904223u;
-            p[c] = (float)(r >> 8) / 16777216.0f * 26.0f;
+            p[c] = (float)(r >> 8) / 16777216.0f * MOTE_BOX;
         }
         r = r * 1664525u + 1013904223u;
         size = 0.6f + 0.8f * (float)(r >> 8) / 16777216.0f;
@@ -498,6 +505,39 @@ static void motes_make(forest *s)
         s->mote_ix[k * 6 + 2] = (uint16_t)(k * 4 + 2), s->mote_ix[k * 6 + 3] = (uint16_t)(k * 4);
         s->mote_ix[k * 6 + 4] = (uint16_t)(k * 4 + 2), s->mote_ix[k * 6 + 5] = (uint16_t)(k * 4 + 3);
     }
+}
+
+/* spray at the falls: particles in the plunge pools, rising and drifting downstream (vp_spray) */
+static void spray_make(forest *s)
+{
+    uint32_t r = 54321u;
+    int k, c;
+#define RND() (r = r * 1664525u + 1013904223u, (float)(r >> 8) / 16777216.0f)
+    for (k = 0; k < NSPRAY; k++) {
+        const float *fl = gf_falls[k % GF_NFALLS];
+        float x = fl[0] - 0.25f - 1.1f * RND(), p[3], vel[3], size = (0.25f + 0.35f * RND()) * (0.6f + 0.4f * fl[1]), ph = RND();
+        p[0] = x, p[1] = gf_floor_y(fl[0] - 1.0f) - GF_WATER_DROP + 0.15f * RND(), p[2] = gf_stream_z(x) + (RND() * 2 - 1) * 1.9f;
+        vel[0] = -(0.4f + 0.9f * RND()), vel[1] = (0.35f + 0.8f * RND()) * fl[1], vel[2] = (RND() * 2 - 1) * 0.3f;
+        for (c = 0; c < 4; c++) {
+            gf_vtx *v = &s->spray[k * 4 + c];
+            memset(v, 0, sizeof *v);
+            memcpy(v->pos, p, sizeof p);
+            memcpy(v->nrm, vel, sizeof vel);
+            v->aux[0] = c == 0 || c == 3 ? -1.0f : 1.0f;
+            v->aux[1] = c >= 2 ? 1.0f : -1.0f;
+            v->aux[2] = ph;
+            v->aux[3] = size;
+            v->uv[0] = c == 0 || c == 3 ? 0.0f : 1.0f;
+            v->uv[1] = c >= 2 ? 1.0f : 0.0f;
+            v->rgba[0] = v->rgba[1] = v->rgba[2] = v->rgba[3] = 255;
+        }
+        for (c = 0; c < 6; c++)
+            s->spray_ix[k * 6 + c] = (uint16_t)(k * 4 + (c == 0 || c == 3 ? 0 : c == 1 ? 1 : c == 5 ? 3 : 2));
+    }
+    for (k = 0; k < NSLICE; k++)                /* the light shafts' slices: a quad each, filled each frame */
+        for (c = 0; c < 6; c++)
+            s->slice_ix[k * 6 + c] = (uint16_t)(k * 4 + (c == 0 || c == 3 ? 0 : c == 1 ? 1 : c == 5 ? 3 : 2));
+#undef RND
 }
 
 static int forest_setup(tctx *t)
@@ -578,6 +618,7 @@ static int forest_setup(tctx *t)
     }
     s->a2c = s->samples > 0;
     motes_make(s);
+    spray_make(s);
     s->log = getenv("GFORS_LOG") && atoi(getenv("GFORS_LOG")) > 0;
     t->frames = GF_FRAMES;
     t->capture_frame = CAPTURE;
@@ -739,7 +780,7 @@ static void gather(forest *s, const float pl[6][4], const float *eye, int pass)
         else if (in->kind == GF_IN_FERN) {
             if (d > FERN_END || !sphere_visible(pl, c, in->radius))
                 continue;
-            model = GF_MOD_FERN;
+            model = in->var ? GF_MOD_FERN2 : GF_MOD_FERN;
         } else {
             if (d > GRASS_END + 3.0f || !sphere_visible(pl, c, in->radius))
                 continue;
@@ -805,7 +846,7 @@ static void set_env(const view *v)
 {
     static const float off[4][2] = { { -0.4f, -1.1f }, { 1.1f, -0.4f }, { 0.4f, 1.1f }, { -1.1f, 0.4f } };
     mat4 bias, sm;
-    const float t = v->time, cool[3] = { 0.66f, 0.73f, 0.79f }, warm[3] = { 1.0f, 0.90f, 0.70f };
+    const float t = v->time, cool[3] = { 0.60f, 0.68f, 0.75f }, warm[3] = { 0.74f, 0.68f, 0.54f };
     const float K = 2600.0f, kbias = 0.35f;     /* compare: a depth step of 1/K fades it; bias in steps */
     int i;
     /* the shadow matrix: world to the map's (s, t, r) */
@@ -824,11 +865,12 @@ static void set_env(const view *v)
     venv(9, cool[0], cool[1], cool[2], 0);
     venv(10, warm[0] - cool[0], warm[1] - cool[1], warm[2] - cool[2], 0);
     venv(11, GRASS_END, 1.0f / 8.0f, 0, 0);
-    venv(12, 26.0f, 1.0f / 26.0f, t, 0.032f);
+    venv(12, MOTE_BOX, 1.0f / MOTE_BOX, t, 0.04f);
     venv(13, v->right[0], v->right[1], v->right[2], 0);
     venv(14, v->up[0], v->up[1], v->up[2], 0);
-    venv(15, -t * 0.16f, t * 0.025f, -t * 0.10f, -t * 0.045f);
+    venv(15, t * 0.10f, 0.0f, t * 0.30f, t * 0.02f);  /* (the stream flows west: its ripples go with it) */
     venv(16, TREE_MID - CARD_GROW, 1.0f / CARD_GROW, 0, 0);
+    venv(20, GF_SUNC_R * SHAFT_GAIN, GF_SUNC_G * SHAFT_GAIN, GF_SUNC_B * SHAFT_GAIN, 0);
     {                                   /* the mist at the eye's height over its plane */
         float he = v->eye[1] - GF_MIST_SLOPE * v->eye[0] - GF_MIST_Y0, e = -he / GF_MIST_FALL;
         venv(17, powf(2.0f, e < 4.0f ? e : 4.0f), he, 0.693147f / GF_MIST_FALL, 0);
@@ -840,13 +882,13 @@ static void set_env(const view *v)
     for (i = 0; i < 4; i++)
         fenv(4 + i, off[i][0] * 1.25f / SHADOW_N, off[i][1] * 1.25f / SHADOW_N, 0, 0);
     fenv(8, K, 1.0f + kbias, 0.25f, 0);
-    fenv(9, 0.035f, 0.065f, 0.05f, 0);
-    fenv(10, 0.55f, 0.66f, 0.22f, 0);
+    fenv(9, 0.22f, 0.15f, 0.07f, 0);      /* the stream's body: tea */
+    fenv(10, 0.50f, 0.62f, 0.18f, 0);
     fenv(11, cool[0], cool[1], cool[2], 0);
     fenv(12, warm[0] - cool[0], warm[1] - cool[1], warm[2] - cool[2], 0);
-    fenv(13, 0.40f, 0.57f, 0.80f, 0);
-    fenv(14, 0.32f, 0.26f, 0.15f, 26.0f);
-    fenv(15, 3.0f, 2.7f, 2.1f, 1100.0f);
+    fenv(13, 0.30f, 0.50f, 0.82f, 0);
+    fenv(14, 0.50f, 0.42f, 0.26f, 380.0f);      /* the sun's bloom: tight */
+    fenv(15, 6.0f, 5.5f, 4.4f, 9000.0f);        /* its disc: small and fierce */
 }
 
 /* the frame's view: the camera, both depth ranges, the shadow map's box from the sun, the god rays' sun */
@@ -911,7 +953,7 @@ static int in_cone(const float *eye, const float *c, float r)
     float d[3] = { c[0] - eye[0], c[1] - eye[1], c[2] - eye[2] }, l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     float cs = l > r ? (d[0] * GF_SUN_X + d[1] * GF_SUN_Y + d[2] * GF_SUN_Z) / l : 1.0f;
     float ang = acosf(cs < -1 ? -1 : cs > 1 ? 1 : cs) - (l > r ? asinf(r / l) : 3.2f);
-    return ang < 0.75f;                         /* (43 degrees) */
+    return ang < 0.5f;                          /* (29 degrees: the blur reaches no further) */
 }
 
 /* each 2 x 2 block's nearest chunk, for the land's levels this frame */
@@ -940,9 +982,12 @@ static void draw_static(forest *s, const view *v, const float pl[6][4], int mat,
         const gmesh *g = &s->m[k];
         if (g->mat != mat || !box_visible(pl, g->lo, g->hi))
             continue;
-        if (mode & DS_RAYS) {
-            float c[3], r;
+        if (mode & DS_RAYS) {                   /* (only what can stand in front of the sun's glow) */
+            float c[3], r, hx = maxf(maxf(g->lo[0] - v->eye[0], v->eye[0] - g->hi[0]), 0.0f);
+            float hz = maxf(maxf(g->lo[2] - v->eye[2], v->eye[2] - g->hi[2]), 0.0f), hd = sqrtf(hx * hx + hz * hz);
             int j;
+            if (atan2f(g->hi[1] - v->eye[1], hd) < asinf(GF_SUN_Y) - 0.22f)
+                continue;
             for (j = 0; j < 3; j++)
                 c[j] = 0.5f * (g->lo[j] + g->hi[j]);
             r = 0.5f * sqrtf((g->hi[0] - g->lo[0]) * (g->hi[0] - g->lo[0]) + (g->hi[1] - g->lo[1]) * (g->hi[1] - g->lo[1]) +
@@ -1123,18 +1168,24 @@ static void rays_pass(forest *s, view *v)
     r_cull(1);
 }
 
-static void build_birds(forest *s, float time, int *nv, int *ni)
+/* a few crows wheeling over the valley ahead of the camera: round a point 40 m ahead and 15 m up */
+static void build_birds(forest *s, const view *vw, int *nv, int *ni)
 {
     int b, k = 0, i = 0;
+    float time = vw->time, fh[3] = { vw->fwd[0], 0, vw->fwd[2] }, l0 = sqrtf(fh[0] * fh[0] + fh[2] * fh[2]);
+    float px, pz, py;
+    if (l0 > 1e-4f)
+        fh[0] /= l0, fh[2] /= l0;
+    px = vw->eye[0] + fh[0] * 40.0f, pz = vw->eye[2] + fh[2] * 40.0f, py = vw->eye[1] + 15.0f;
     for (b = 0; b < NBIRDS; b++) {
-        float ph = b * 0.37f, a = time * 0.11f + ph, R = 70.0f + 9.0f * b;
-        float cx = 30.0f + cosf(a) * R, cz = -10.0f + sinf(a) * R * 0.6f, cy = 38.0f + 5.0f * sinf(time * 0.3f + b);
-        float dx = -sinf(a), dz = cosf(a) * 0.6f, l = sqrtf(dx * dx + dz * dz), rx, rz;
-        float flap = sinf(time * 2 * 3.14159f * 3.2f + b * 1.7f), w = 0.55f, lift = flap * 0.35f;
+        float ph = b * 1.05f, a = time * (0.32f + 0.03f * b) + ph, R = 9.0f + 3.0f * b;
+        float cx = px + cosf(a) * R, cz = pz + sinf(a) * R * 0.7f, cy = py + 3.0f * sinf(time * 0.4f + b * 1.3f);
+        float dx = -sinf(a), dz = cosf(a) * 0.7f, l = sqrtf(dx * dx + dz * dz), rx, rz;
+        float flap = sinf(time * 2 * 3.14159f * 2.6f + b * 1.7f), w = 0.62f, lift = flap * 0.4f;
         dx /= l, dz /= l;
         rx = -dz, rz = dx;
-        v3(s->bird_v[k], cx + dx * 0.25f, cy, cz + dz * 0.25f);                          /* head */
-        v3(s->bird_v[k + 1], cx - dx * 0.25f, cy, cz - dz * 0.25f);                      /* tail */
+        v3(s->bird_v[k], cx + dx * 0.32f, cy, cz + dz * 0.32f);                          /* head */
+        v3(s->bird_v[k + 1], cx - dx * 0.30f, cy, cz - dz * 0.30f);                      /* tail */
         v3(s->bird_v[k + 2], cx + rx * w * 0.5f, cy + lift * 0.5f, cz + rz * w * 0.5f);   /* wings */
         v3(s->bird_v[k + 3], cx + rx * w - dx * 0.12f, cy + lift, cz + rz * w - dz * 0.12f);
         v3(s->bird_v[k + 4], cx - rx * w * 0.5f, cy + lift * 0.5f, cz - rz * w * 0.5f);
@@ -1146,6 +1197,41 @@ static void build_birds(forest *s, float time, int *nv, int *ni)
         k += 7;
     }
     *nv = k, *ni = i;
+}
+
+/* the light shafts' slices: planes through the mist from 1.2 to 42 m, each holding the sun's direction (their
+ * normal the view's direction less most of its part along the sun) so that a beam lies along a slice, not across
+ * it; each a quad over the view, its thickness in aux[0] */
+static void shafts(forest *s, const view *v)
+{
+    float n[3], cs = v->fwd[0] * SUN[0] + v->fwd[1] * SUN[1] + v->fwd[2] * SUN[2], d[NSLICE], r[4][3];
+    float ty = tanf(v->fov * 3.14159265f / 360.0f) * 1.12f, tx = ty * (float)gb.w / (float)gb.h;
+    int k, i, j;
+    (void)cs;
+    for (j = 0; j < 3; j++)                     /* (facing the view: tilted ones left their edges in sight) */
+        n[j] = v->fwd[j];
+    for (i = 0; i < 4; i++) {
+        float sx = i == 1 || i == 2 ? 1.0f : -1.0f, sy = i >= 2 ? 1.0f : -1.0f;
+        for (j = 0; j < 3; j++)
+            r[i][j] = v->fwd[j] + v->right[j] * sx * tx + v->up[j] * sy * ty;
+    }
+    for (k = 0; k < NSLICE; k++)
+        d[k] = 1.2f * powf(42.0f / 1.2f, (float)k / (NSLICE - 1));
+    for (k = 0; k < NSLICE; k++) {
+        float th = 0.5f * (d[k < NSLICE - 1 ? k + 1 : k] - d[k > 0 ? k - 1 : k]) * (k == 0 || k == NSLICE - 1 ? 2.0f : 1.0f);
+        for (i = 0; i < 4; i++) {
+            gf_vtx *o = &s->slices[k * 4 + i];
+            float nr = n[0] * r[i][0] + n[1] * r[i][1] + n[2] * r[i][2], lr = sqrtf(v3_dot(r[i], r[i]));
+            float t = nr > 0.05f ? d[k] / nr : 1e9f;
+            if (t * lr > 2.5f * d[k])
+                t = 2.5f * d[k] / lr;
+            memset(o, 0, sizeof *o);
+            for (j = 0; j < 3; j++)
+                o->pos[j] = v->eye[j] + r[i][j] * t;
+            o->rgba[0] = o->rgba[1] = o->rgba[2] = o->rgba[3] = 255;
+            o->aux[0] = th;
+        }
+    }
 }
 
 static void main_pass(forest *s, view *v)
@@ -1225,6 +1311,9 @@ static void main_pass(forest *s, view *v)
     mark(s, CAT_CARDS);
     use(s, GF_VP_LEAF, GF_FP_LEAF);
     draw_insts(s, GF_MOD_FERN, GF_PART_LEAF, v->eye);
+    draw_insts(s, GF_MOD_FERN2, GF_PART_LEAF, v->eye);
+    use(s, GF_VP_SLEAF, GF_FP_LEAF);
+    draw_static(s, v, v->pn, GF_M_LEAFY, 0);
     use(s, GF_VP_GRASS, GF_FP_LEAF);
     draw_insts(s, GF_MOD_GRASS, GF_PART_LEAF, v->eye);
     draw_insts(s, GF_MOD_MEADOW, GF_PART_LEAF, v->eye);
@@ -1237,27 +1326,40 @@ static void main_pass(forest *s, view *v)
     bind(s, 1, s->tex[GF_T_SKYMAP]);
     bind(s, 2, s->shadow.tex);
     r_blend(R_BLEND_ALPHA);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);        /* (premultiplied: the bed shows through, tinted) */
     r_depth(1, 0);
     draw_static(s, v, v->pn, GF_M_WATER, 0);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);  /* (the cache's alpha blend again) */
     mark(s, CAT_WATER);
-    /* motes in the sun, birds overhead */
+    /* spray over the falls, the light shafts in the mist, motes in the sun, birds overhead */
     {
         gmesh g;
         memset(&g, 0, sizeof g);
-        g.v = s->motes, g.ix = s->mote_ix, g.nv = NMOTES * 4, g.ni = NMOTES * 6;
-        use(s, GF_VP_MOTE, GF_FP_MOTE);
+        g.v = s->spray, g.ix = s->spray_ix, g.nv = NSPRAY * 4, g.ni = NSPRAY * 6;
+        use(s, GF_VP_SPRAY, GF_FP_SPRAY);
         bind(s, 0, s->tex[GF_T_MOTE]);
         bind(s, 1, s->shadow.tex);
         r_blend(R_BLEND_ADD);
         r_cull(0);
+        draw_mesh(s, &g);
+        shafts(s, v);
+        g.v = s->slices, g.ix = s->slice_ix, g.nv = NSLICE * 4, g.ni = NSLICE * 6;
+        use(s, GF_VP_SHAFT, GF_FP_SHAFT);
+        bind(s, 0, s->shadow.tex);
+        draw_mesh(s, &g);
+        mark(s, CAT_SHAFTS);
+        g.v = s->motes, g.ix = s->mote_ix, g.nv = NMOTES * 4, g.ni = NMOTES * 6;
+        use(s, GF_VP_MOTE, GF_FP_MOTE);
+        bind(s, 0, s->tex[GF_T_MOTE]);
+        bind(s, 1, s->shadow.tex);
         draw_mesh(s, &g);
     }
     r_blend(R_BLEND_OFF);
     r_depth(1, 1);
     {
         int nv, ni;
-        GLfloat fogc[4] = { 0.70f, 0.76f, 0.80f, 1 };
-        build_birds(s, v->time, &nv, &ni);
+        GLfloat fogc[4] = { 0.60f, 0.68f, 0.75f, 1 };
+        build_birds(s, v, &nv, &ni);
         use(s, -1, -1);
         rgl.active_texture(GL_TEXTURE0_ARB);
         glDisable(GL_TEXTURE_2D);
@@ -1267,7 +1369,7 @@ static void main_pass(forest *s, view *v)
         }
         glDisableClientState(GL_COLOR_ARRAY);
         glDisableClientState(GL_NORMAL_ARRAY);
-        glColor4f(0.16f, 0.15f, 0.15f, 1);
+        glColor4f(0.07f, 0.07f, 0.075f, 1);
         glFogi(GL_FOG_MODE, GL_LINEAR);
         glFogf(GL_FOG_START, 30.0f);
         glFogf(GL_FOG_END, 260.0f);
@@ -1326,7 +1428,7 @@ static void forest_frame(tctx *t, int f)
         r_blend(R_BLEND_ADD);
         use(s, GF_VP_POST, GF_FP_COMP);
         bind(s, 0, s->rays[0].tex);
-        fenv(17, 0.62f * v.rays, 0.52f * v.rays, 0.36f * v.rays, 0);
+        fenv(17, 0.45f * v.rays, 0.38f * v.rays, 0.27f * v.rays, 0);
         glDisableClientState(GL_NORMAL_ARRAY);
         glDisableClientState(GL_COLOR_ARRAY);
         quad(s);

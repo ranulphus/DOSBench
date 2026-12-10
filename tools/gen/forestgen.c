@@ -24,8 +24,8 @@
 #define CLEAR_X 40.0f
 #define CLEAR_Z 46.0f
 #define CLEAR_R 21.0f
-#define CHAPEL_X 60.0f
-#define CHAPEL_Z 52.5f
+#define CHAPEL_X 27.5f                  /* at the clearing's west edge, by the wall */
+#define CHAPEL_Z 52.0f
 #define BRIDGE_X (-20.0f)
 #define BRIDGE_LEN 9.4f
 
@@ -88,7 +88,8 @@ static float valley(float x, float z)
     if (r > 60) {                               /* far: ridges standing up out of the slopes */
         float n = fbm(x / 520.0f + 30, z / 520.0f + 30, 5, 0, 13), m = 1 - fabsf(2 * n - 1);
         float n2 = fbm(x / 170.0f + 70, z / 170.0f + 70, 4, 0, 14), m2 = 1 - fabsf(2 * n2 - 1);
-        ridges = (m * m * 150.0f + m2 * m2 * 45.0f - 60.0f) * smoothstepf(60, 360, r);
+        float n3 = fbm(x / 55.0f + 11, z / 55.0f + 11, 3, 0, 15), m3 = 1 - fabsf(2 * n3 - 1);
+        ridges = (m * m * 150.0f + m2 * m2 * 45.0f + m3 * m3 * 14.0f - 64.0f) * smoothstepf(60, 360, r);
     }
     y = gf_floor_y(x) + wall + hum + bumps + ridges + 0.7f * smoothstepf(2, W, d);
     return y;
@@ -251,37 +252,37 @@ static void key(int k, float ex, float ez, float eh, float ax, float az, float a
 static void make_camera(void)
 {
     float bz = gf_stream_z(BRIDGE_X), deck = bridge_a[1];
+    float ax = bridge_b[0] - bridge_a[0], az = bridge_b[2] - bridge_a[2], l = sqrtf(ax * ax + az * az);
     int i;
-    /* low by the stream below the first fall, looking up it into the sun */
-    key(0, -99.0f, gf_stream_z(-99) - 4.4f, 1.35f, -72.0f, gf_stream_z(-72) + 2.5f, 1.5f, 60);
-    key(1, -94.0f, gf_stream_z(-94) - 4.6f, 1.5f, -66.0f, gf_stream_z(-66) - 1.0f, 2.0f, 60);
-    /* up onto the path, east along it under the trees */
-    key(2, -84.0f, gf_stream_z(-84) - 7.6f, 1.65f, -55.0f, gf_stream_z(-55) - 6.0f, 2.4f, 60);
-    key(3, -72.0f, gf_stream_z(-72) - 8.3f, 1.65f, -44.0f, gf_stream_z(-44) - 5.0f, 2.6f, 60);
-    key(4, -59.0f, gf_stream_z(-59) - 8.6f, 1.65f, -30.0f, gf_stream_z(-30) - 3.0f, 2.2f, 60);
-    key(5, -46.0f, gf_stream_z(-46) - 8.2f, 1.65f, -20.0f, bz - 2.0f, 1.8f, 60);
-    /* the footbridge: across, a look upstream at the fall */
-    {                                           /* onto the deck along its axis, a look upstream at the fall */
-        float ax = bridge_b[0] - bridge_a[0], az = bridge_b[2] - bridge_a[2], l = sqrtf(ax * ax + az * az);
-        ax /= l, az /= l;
-        key(6, bridge_a[0] - ax * 4.5f, bridge_a[2] - az * 4.5f, 1.65f, bridge_b[0] + ax * 4.0f + 3.0f, bridge_b[2] + az * 4.0f,
-            0.8f, 60);
-        v3(keys[7].eye, (bridge_a[0] + bridge_b[0]) * 0.5f, deck + 1.65f, (bridge_a[2] + bridge_b[2]) * 0.5f);
-        v3(keys[7].at, -10.0f, gf_floor_y(-10.0f) + 1.2f, gf_stream_z(-10.0f) + 0.5f);
-        keys[7].fov = 60;
-        key(8, bridge_b[0] + ax * 4.0f, bridge_b[2] + az * 4.0f, 1.65f, 0.0f, 27.0f, 3.0f, 60);
-    }
-    /* up through the trees to the stile in the wall, into the clearing */
-    key(9, -6.5f, 24.6f, 1.65f, 20.0f, 37.0f, 1.8f, 60);
-    key(10, 12.5f, 33.6f, 1.75f, 36.0f, 44.0f, 1.6f, 60);
-    key(11, 30.0f, 42.0f, 1.8f, 52.0f, 49.0f, 1.5f, 60);
-    /* past the chapel, then a look back at its sunlit east end */
-    key(12, 46.0f, 44.2f, 1.8f, 60.0f, 51.0f, 2.5f, 60);
-    key(13, 64.0f, 43.2f, 2.2f, 75.0f, 46.0f, 2.2f, 60);
-    key(14, 76.0f, 42.0f, 9.0f, 30.0f, 20.0f, 6.0f, 58);
-    /* up over the canopy, turning to look down the valley to the west */
-    key(15, 88.0f, 40.0f, 27.0f, -20.0f, 0.0f, 6.0f, 56);
-    key(16, 100.0f, 32.0f, 46.0f, -190.0f, -18.0f, 0.0f, 54);
+    ax /= l, az /= l;
+    (void)bz;
+    /* low by the stream in the mist below the east fall, looking downstream, the sun behind */
+    key(0, 40.0f, gf_stream_z(40) + 3.6f, 1.1f, 12.0f, gf_stream_z(12), 0.6f, 60);
+    key(1, 38.5f, gf_stream_z(38.5f) + 3.8f, 1.3f, 14.0f, gf_stream_z(14) - 3.0f, 1.2f, 60);
+    /* turning to the north bank across it, lit by the sun from behind */
+    key(2, 37.0f, gf_stream_z(37) + 4.4f, 1.6f, 28.0f, gf_stream_z(28) - 13.0f, 3.5f, 60);
+    /* up the south bank, the forest lit from behind */
+    key(3, 37.0f, 23.0f, 1.7f, 20.0f, 31.0f, 1.2f, 60);
+    /* the clearing: a look east into the sun through the trees at its edge, then across the sunlit meadow */
+    key(4, 36.5f, 33.0f, 1.7f, 58.0f, 35.0f, 4.0f, 60);
+    key(5, 38.0f, 40.0f, 1.7f, 41.0f, 60.0f, 0.8f, 60);
+    /* the chapel: its east gable full in the sun, its north wall; over the stile in the wall */
+    key(6, 43.0f, 47.5f, 1.7f, 30.0f, 52.0f, 3.2f, 60);
+    key(7, 37.5f, 44.8f, 1.8f, 24.0f, 50.0f, 2.2f, 60);
+    key(8, 21.4f, 37.5f, 2.4f, 6.0f, 31.0f, 0.8f, 60);
+    /* down through the trees to the footbridge and over it */
+    key(9, 3.0f, 30.0f, 1.7f, -12.0f, 18.0f, 1.0f, 60);
+    key(10, -12.0f, 21.0f, 1.7f, bridge_b[0], bridge_b[2] - 2.0f, 1.0f, 60);
+    key(11, bridge_a[0] + ax * 1.0f, bridge_a[2] + az * 1.0f, deck - land_h(bridge_a[0] + ax, bridge_a[2] + az) + 1.65f,
+        -32.0f, gf_stream_z(-32) - 10.0f, 1.5f, 60);
+    /* on the north bank below the second fall: the fall, the bridge behind it, into the sun */
+    key(12, -42.0f, gf_stream_z(-42) - 3.4f, 1.4f, -30.0f, gf_stream_z(-30) + 0.3f, 1.2f, 60);
+    /* west along the north bank under the trees, the sun from behind; a look south across the stream, side-lit */
+    key(13, -51.0f, gf_stream_z(-51) - 8.0f, 1.65f, -67.0f, gf_stream_z(-67) - 16.0f, 3.0f, 60);
+    key(14, -61.0f, gf_stream_z(-61) - 8.4f, 1.65f, -60.0f, gf_stream_z(-60) + 14.0f, 3.0f, 60);
+    /* up over the canopy, the misty valley going on west to the ridges, the sun behind */
+    key(15, -70.0f, gf_stream_z(-70) - 5.0f, 20.0f, -165.0f, -15.0f, 0.0f, 58);
+    key(16, -82.0f, gf_stream_z(-82) - 2.0f, 42.0f, -275.0f, -30.0f, -12.0f, 54);
     /* sample the eye's path (as the test interpolates it) */
     ncam = 0;
     for (i = 0; i < GF_NKEYS - 1; i++) {
@@ -326,7 +327,7 @@ static void place_trees(void)
             float d = fabsf(pz - gf_stream_z(px)), keep, pick = rng_f(&r), gap, h;
             int kind;
             gf_inst *in;
-            if (kept_clear(px, pz, 0) || in_corridor(px, pz, 5.6f, 26.0f))
+            if (kept_clear(px, pz, 0) || in_corridor(px, pz, 7.2f, 26.0f))
                 continue;
             {                                   /* the clearing's gap towards the sun: it lies in full sun */
                 float hx = GF_SUN_X, hz = GF_SUN_Z, hl = sqrtf(hx * hx + hz * hz), ax, pr;
@@ -393,11 +394,12 @@ static void place_plants(void)
             land_normal(px, pz, n);
             want = smoothstepf(0.45f, 0.68f, fbm(px / 18.0f, pz / 18.0f, 3, 0, 41)) * (0.35f + 0.65f * cover_at(px, pz));
             want = fmaxf(want, 0.6f * (1 - smoothstepf(2.0f, 4.5f, pd)) * smoothstepf(0.4f, 0.6f, fbm(px / 7.0f, pz / 7.0f, 2, 0, 42)));
-            want = fmaxf(want, 0.5f * (1 - smoothstepf(5, 9, d)));
+            want = fmaxf(want, 0.4f * (1 - smoothstepf(5, 9, d)) * smoothstepf(0.35f, 0.65f, fbm(px / 6.0f, pz / 6.0f, 2, 0, 43)));
             if (n[1] < 0.75f || rng_f(&r) > want)
                 continue;
             in = inst_new(GF_IN_FERN, px, land_h(px, pz) - 0.05f, pz);
-            in->scale = rng_range(&r, 0.75f, 1.3f);
+            in->var = (uint8_t)(rng_f(&r) < 0.35f);
+            in->scale = rng_range(&r, 0.75f, 1.3f) * (in->var ? 0.85f : 1.0f);
             in->yaw = rng_f(&r) * 2 * FG_PI;
             in->phase = rng_f(&r);
             in->tint = (uint8_t)rng_int(&r, 256);
@@ -413,7 +415,7 @@ static void place_plants(void)
             ground_mix(cx, cz, &g, &m, &rk);
             if (g < 0.45f || rk > 0.4f || rng_f(&r) > g)
                 continue;
-            if (path_dist(cx, cz, NULL) < 3.6f || chapel_mask(cx, cz) > 0.6f)
+            if (path_dist(cx, cz, NULL) < 2.0f || chapel_mask(cx, cz) > 0.6f)
                 continue;
             {                                   /* every corner grassy too */
                 float g2, m2, r2;
@@ -492,12 +494,12 @@ static void land_chunk(int cx, int cz, int lod)
  * outwards from its edge 8 m apart, a step 12% longer each time, to GF_FAR. */
 static int far_coords(float *o, float half, float chunk)
 {
-    float tmp[64], p = half, step = 11;
+    float tmp[64], p = half, step = 8;
     int n = 0, m = 0, i;
-    while (p < GF_FAR) {
+    while (p < GF_FAR && m < 62) {
         tmp[m++] = p;
         p += step;
-        step *= 1.21f;
+        step *= 1.13f;
     }
     tmp[m++] = GF_FAR;
     for (i = m - 1; i >= 0; i--)
@@ -518,8 +520,8 @@ static float roof_h(float x, float z)
 
 static void far_land(void)
 {
-    static float xs[128], zs[128];
-    const int S = 4;
+    static float xs[160], zs[160];
+    const int S = 7;
     int nx = far_coords(xs, GF_HALF_X, GF_CHUNK), nz = far_coords(zs, GF_HALF_Z, GF_CHUNK), i, j, si, sj;
     for (sj = 0; sj < S; sj++)
         for (si = 0; si < S; si++) {
@@ -560,6 +562,7 @@ static void far_land(void)
         for (k = 0; k < 40000 && made < 1150; k++) {
             float a = rng_f(&r) * 2 * FG_PI, d = 230 + powf(rng_f(&r), 1.6f) * 1300, x = cosf(a) * d * 1.15f, z = sinf(a) * d;
             float y, h, s[3], cv, roof;
+            uint32_t tint_c;
             int sec, kind, q;
             const float *cell;
             if (fabsf(x) < GF_HALF_X + 25 && fabsf(z) < GF_HALF_Z + 25)
@@ -572,9 +575,17 @@ static void far_land(void)
                 continue;
             y = valley(x, z) + roof * 0.35f;
             kind = rng_f(&r) < 0.62f ? 0 : 1;
-            cell = fa_cells[kind ? GF_FA_FAR_BROAD : GF_FA_FAR_SPRUCE];
-            h = (kind ? 21.0f : 26.0f) * rng_range(&r, 0.8f, 1.2f);
+            {
+                static const int spr[3] = { GF_FA_FAR_SPRUCE, GF_FA_FAR_SPRUCE2, GF_FA_FAR_SPRUCE3 };
+                cell = fa_cells[kind ? GF_FA_FAR_BROAD : spr[rng_int(&r, 3)]];
+            }
+            h = (kind ? 21.0f : 26.0f) * rng_range(&r, 0.65f, 1.35f);
             sec = ((x > 0) + 2 * (z > 0)) * 4 + (d < 500 ? 0 : d < 800 ? 1 : d < 1100 ? 2 : 3);
+            {
+                float tv = rng_range(&r, 0.78f, 1.12f), hue = rng_range(&r, -0.08f, 0.08f);
+                tint_c = (uint32_t)(clampf(tv * (1 + hue), 0, 1) * 255) << 24 | (uint32_t)(clampf(tv, 0, 1) * 255) << 16 |
+                         (uint32_t)(clampf(tv * (1 - hue), 0, 1) * 255) << 8 | 255u;
+            }
             for (q = 0; q < 2; q++) {
                 float ang = rng_f(&r) * FG_PI + q * FG_PI * 0.5f, p[3], nn[3] = { 0, 1, 0 };
                 int b0 = cards[sec]->nv, vi;
@@ -584,7 +595,7 @@ static void far_land(void)
                     v3(p, x + s[0] * sx, y + up * h, z + s[2] * sx);
                     v3(nn, -s[2] * 0.3f / h, 1, s[0] * 0.3f / h);
                     norm3(nn);
-                    fm_v(cards[sec], p, nn, 0xFFFFFFFFu, sx < 0 ? cell[0] : cell[2], up > 0 ? cell[1] : cell[3]);
+                    fm_v(cards[sec], p, nn, tint_c, sx < 0 ? cell[0] : cell[2], up > 0 ? cell[1] : cell[3]);
                 }
                 fm_quad(cards[sec], b0, b0 + 1, b0 + 2, b0 + 3);
             }
@@ -602,23 +613,33 @@ static void water(void)
         fmesh *m = fm_new(GF_K_STATIC, GF_M_WATER, 0, 0, chunk_of(x0 + 1, gf_stream_z(x0 + 1)));
         const int across = 4;
         int rows = 0, i;
-        for (x = x0; x <= x0 + GF_CHUNK + 1e-3f; x += 1.0f, rows++) {
+        for (x = x0; x <= x0 + GF_CHUNK + 1e-3f; rows++) {
             float zc = gf_stream_z(x), y = gf_floor_y(x) - GF_WATER_DROP, foam = 0, slope = 0;
             float half = GF_STREAM_HALF + 0.5f;
             int k;
             for (k = 0; k < GF_NFALLS; k++) {
-                foam = fmaxf(foam, 1 - smoothstepf(0.5f, 4.5f, fabsf(x - gf_falls[k][0]) - (x < gf_falls[k][0] ? 1.5f : 0)));
+                foam = fmaxf(foam, 1 - smoothstepf(0.2f, 2.6f, fabsf(x - gf_falls[k][0]) - (x < gf_falls[k][0] ? 0.8f : 0)));
                 slope = fmaxf(slope, 1 - smoothstepf(0.0f, 1.2f, fabsf(x - gf_falls[k][0])));
             }
             for (i = 0; i <= across; i++) {
                 float t = (float)i / across, z = zc - half + 2 * half * t, p[3], n[3] = { 0, 1, 0 };
                 float edge = 1 - fabsf(t * 2 - 1);
-                uint32_t a = (uint32_t)(clampf(foam * (0.5f + 0.5f * edge), 0, 1) * 255);
-                uint32_t op = (uint32_t)(clampf(0.25f + 0.75f * edge, 0, 1) * 255);
+                uint32_t a = (uint32_t)(clampf(foam * (0.55f + 0.45f * edge), 0, 1) * 255);
+                uint32_t op = (uint32_t)(clampf(0.15f + 0.85f * sqrtf(edge), 0, 1) * 255);   /* (its depth) */
                 int vi;
                 v3(p, x, y, z);
                 vi = fm_v(m, p, n, op << 24 | 0x00FFFF00u | a, x, z);
                 fm_aux(m, vi, 0, slope, 0, 0);
+            }
+            {                                   /* the next row: a metre on, a tenth of one over a fall's face */
+                float step = 1.0f, nx;
+                for (k = 0; k < GF_NFALLS; k++)
+                    if (fabsf(x + 0.5f - gf_falls[k][0]) < 1.0f)
+                        step = 0.1f;
+                nx = x + step;
+                if (nx > x0 + GF_CHUNK && x < x0 + GF_CHUNK - 1e-3f)
+                    nx = x0 + GF_CHUNK;
+                x = nx;
             }
         }
         for (i = 0; i + 1 < rows; i++) {
@@ -650,7 +671,7 @@ static void sky(void)
         }
 }
 
-/* ---- The far trees: two crossed cards a tree, a block of 2 x 2 chunks' in one mesh (gfors.h's GF_M_TREECARD) - */
+/* ---- The far trees: two crossed cards a tree, a chunk's in one mesh (gfors.h's GF_M_TREECARD) ---------------- */
 static void tree_cards(void)
 {
     fmesh *mc[GF_CX * GF_CZ];
@@ -658,16 +679,16 @@ static void tree_cards(void)
     memset(mc, 0, sizeof mc);
     for (k = 0; k < ninsts; k++) {
         const gf_inst *in = &insts[k];
-        int c, q, cell = in->kind == GF_IN_SPRUCE ? GF_FA_FAR_SPRUCE : in->kind == GF_IN_BEECH ? GF_FA_FAR_BROAD
-                                                                                                 : GF_FA_FAR_BIRCH;
+        static const int spr[3] = { GF_FA_FAR_SPRUCE, GF_FA_FAR_SPRUCE2, GF_FA_FAR_SPRUCE3 };
+        int c, q, cell = in->kind == GF_IN_SPRUCE ? spr[in->tint % 3] : in->kind == GF_IN_BEECH ? GF_FA_FAR_BROAD
+                                                                                              : GF_FA_FAR_BIRCH;
         float H = in->scale, W = H * (in->kind == GF_IN_SPRUCE ? 0.74f : in->kind == GF_IN_BEECH ? 0.8f : 0.6f);
-        float tint = 0.9f + 0.2f * in->tint / 255.0f;
+        float tint = 0.82f + 0.3f * in->tint / 255.0f;
         if (in->kind > GF_IN_BIRCH)
             continue;
         c = chunk_of(in->pos[0], in->pos[2]);
-        c = (c / GF_CX / 2) * (GF_CX / 2) + (c % GF_CX) / 2;     /* (a block of 2 x 2 chunks) */
         if (!mc[c])
-            mc[c] = fm_new(GF_K_STATIC, GF_M_TREECARD, 0, GF_MF_CAST | GF_MF_OCC, -1);
+            mc[c] = fm_new(GF_K_STATIC, GF_M_TREECARD, 0, GF_MF_CAST | GF_MF_OCC, c);
         for (q = 0; q < 2; q++) {
             float a = in->yaw + q * FG_PI / 2, sx = cosf(a) * W * 0.5f, sz = sinf(a) * W * 0.5f;
             int base = mc[c]->nv, v;
@@ -709,7 +730,7 @@ static void place_rocks(void)
         int f;
         for (f = 0; f < GF_NFALLS; f++)
             fall = fmaxf(fall, 1 - smoothstepf(0.5f, 3.0f, fabsf(x - gf_falls[f][0])));
-        if (rng_f(&r) > 0.022f + fall * 0.7f)
+        if (rng_f(&r) > 0.02f + fall * 0.42f)
             continue;
         d = fall > 0.5f && rng_f(&r) < 0.5f ? rng_range(&r, 0, GF_STREAM_HALF) : rng_range(&r, GF_STREAM_HALF - 1.4f, GF_STREAM_HALF + 2.2f);
         z = gf_stream_z(x) + side * d;
@@ -719,10 +740,11 @@ static void place_rocks(void)
         v3(rad, s * rng_range(&r, 0.9f, 1.5f), s * rng_range(&r, 0.5f, 0.85f), s * rng_range(&r, 0.8f, 1.3f));
         v3(c, x, fmaxf(land_h(x, z), gf_floor_y(x) - 1.0f) + rad[1] * 0.1f, z);
         if (fall > 0.5f)                        /* the falls' lip */
-            c[1] = fmaxf(c[1], gf_floor_y(x) - GF_WATER_DROP - rad[1] * 0.3f);
+            c[1] = fmaxf(c[1], gf_floor_y(x) - GF_WATER_DROP + rad[1] * 0.15f);
         wet = 1 - smoothstepf(0.0f, 0.6f, c[1] + rad[1] * 0.3f - (gf_floor_y(x) - GF_WATER_DROP));
         wet = fmaxf(wet, 0.55f * (1 - smoothstepf(GF_STREAM_HALF, GF_STREAM_HALF + 1.5f, d)));
-        rock_add(rocks_in(x, z, s > 0.7f), c, rad, rng_f(&r) * 6.28f, 1, 0.35f * (1 - wet), wet, rng_u32(&r));
+        rock_shape(rocks_in(x, z, s > 0.7f), c, rad, rng_f(&r) * 6.28f, s > 0.9f ? 2 : 1, s > 0.7f ? 4 + rng_int(&r, 3) : 0,
+                   0.35f * (1 - wet), wet, rng_u32(&r));
     }
     for (k = 0; k < 900; k++) {                 /* mossy boulders on the slopes, in clusters */
         float x = rng_range(&r, -GF_HALF_X + 3, GF_HALF_X - 3), z = rng_range(&r, -GF_HALF_Z + 3, GF_HALF_Z - 3);
@@ -733,7 +755,8 @@ static void place_rocks(void)
         s = rng_range(&r, 0.5f, 1.6f);
         v3(rad, s * rng_range(&r, 1.0f, 1.6f), s * rng_range(&r, 0.55f, 0.9f), s * rng_range(&r, 0.9f, 1.4f));
         v3(c, x, land_h(x, z) + rad[1] * 0.15f, z);
-        rock_add(rocks_in(x, z, s > 0.8f), c, rad, rng_f(&r) * 6.28f, s > 1.1f ? 2 : 1, 0.8f, 0, rng_u32(&r));
+        rock_shape(rocks_in(x, z, s > 0.8f), c, rad, rng_f(&r) * 6.28f, s > 1.3f ? 2 : 1, 5 + rng_int(&r, 4), 0.85f, 0,
+                   rng_u32(&r));
     }
     {                                           /* boulders by the path, a few, for scale */
         static const float at[][4] = { { -104, 0, 2.6f, 1.1f }, { -72, 0, -2.8f, 0.9f }, { -48, 0, 3.0f, 1.3f },
@@ -750,7 +773,21 @@ static void place_rocks(void)
             (void)pd;
             v3(rad, at[k][3] * 1.3f, at[k][3] * 0.8f, at[k][3]);
             v3(c, x, land_h(x, z) + rad[1] * 0.1f, z);
-            rock_add(rocks_in(x, z, 1), c, rad, k * 1.3f, 2, 0.75f, 0, 777u + (uint32_t)k);
+            rock_shape(rocks_in(x, z, 1), c, rad, k * 1.3f, 2, 7, 0.8f, 0, 777u + (uint32_t)k);
+        }
+    }
+    {                                           /* outcrops: big angular rocks jutting from the slopes near the walk */
+        static const float oc[][5] = { { -60, -21.0f, 3.2f, 1.9f, 0.4f }, { -38, -11.0f, 2.6f, 1.5f, 1.7f },
+                                       { -80, -29.0f, 3.6f, 2.2f, 2.6f }, { 8, 24.0f, 2.4f, 1.6f, 0.9f },
+                                       { 52, 32.0f, 2.8f, 1.7f, 2.2f }, { 31, 22.0f, 2.2f, 1.4f, 0.2f },
+                                       { -12, 30.0f, 2.6f, 1.8f, 1.1f } };
+        for (k = 0; k < (int)(sizeof oc / sizeof oc[0]); k++) {
+            float x = oc[k][0], z = oc[k][1], c[3], rad[3];
+            if (kept_clear(x, z, 0) || in_corridor(x, z, oc[k][2], 2.5f))
+                continue;
+            v3(rad, oc[k][2], oc[k][3], oc[k][2] * 0.8f);
+            v3(c, x, land_h(x, z) + oc[k][3] * 0.05f, z);
+            rock_shape(rocks_in(x, z, 1), c, rad, oc[k][4], 2, 8, 0.9f, 0, 9900u + (uint32_t)k);
         }
     }
 }
@@ -880,13 +917,15 @@ static void macro(void)
             float wx = -GF_HALF_X + (x + 0.5f) / 1024 * 2 * GF_HALF_X, wz = -GF_HALF_Z + (y + 0.5f) / 1024 * 2 * GF_HALF_Z;
             float c = cover_at(wx, wz), d = fabsf(wz - gf_stream_z(wx)), pd = path_dist(wx, wz, NULL);
             float n = fbm(wx / 25.0f, wz / 25.0f, 4, 0, 71), w = fbm(wx / 60.0f, wz / 60.0f, 2, 0, 72), rgb[3], k;
-            float ao = 1.0f - 0.32f * smoothstepf(0.1f, 1.0f, c), wet = 1 - smoothstepf(GF_STREAM_HALF, GF_STREAM_HALF + 2.5f, d);
+            float ao = 1.0f - 0.45f * smoothstepf(0.1f, 1.0f, c), wet = 1 - smoothstepf(GF_STREAM_HALF, GF_STREAM_HALF + 2.5f, d);
+            float bed = 1 - smoothstepf(GF_STREAM_HALF - 0.6f, GF_STREAM_HALF + 0.3f, d);
             float path = 1 - smoothstepf(0.55f, 1.25f, pd + (n - 0.5f) * 0.8f);
             int j;
             rgb[0] = rgb[1] = rgb[2] = ao * (0.9f + 0.2f * n);
             rgb[0] *= 1.0f + 0.08f * (w - 0.5f), rgb[2] *= 1.0f - 0.08f * (w - 0.5f);
-            k = 1 - 0.25f * wet;
+            k = 1 - 0.3f * wet;
             rgb[0] *= k, rgb[1] *= k, rgb[2] *= k;
+            rgb[0] *= 1 - 0.16f * bed, rgb[1] *= 1 - 0.30f * bed, rgb[2] *= 1 - 0.50f * bed;     /* the bed: tea-brown */
             if (clearing(wx, wz) > 0)
                 for (j = 0; j < 3; j++)
                     rgb[j] *= 1 - 0.04f * clearing(wx, wz);
@@ -1006,8 +1045,10 @@ int main(int argc, char **argv)
         fmesh *wood = fm_new(GF_K_STATIC, GF_M_WOOD, 0, GF_MF_CAST, chunk_of(BRIDGE_X, gf_stream_z(BRIDGE_X)));
         fmesh *wood2 = fm_new(GF_K_STATIC, GF_M_WOOD, 0, GF_MF_CAST, chunk_of(stile_at[0], stile_at[2]));
         fmesh *wall = fm_new(GF_K_STATIC, GF_M_WALL, 0, GF_MF_CAST, chunk_of(stile_at[0], stile_at[2]));
+        fmesh *wood3 = fm_new(GF_K_STATIC, GF_M_WOOD, 0, GF_MF_CAST, chunk_of(CHAPEL_X, CHAPEL_Z));
+        fmesh *leafy = fm_new(GF_K_STATIC, GF_M_LEAFY, 0, 0, chunk_of(CHAPEL_X, CHAPEL_Z));
         float sy;
-        chapel_add(stone, CHAPEL_X, chapel_y, CHAPEL_Z, 0, land_h);
+        chapel_add(stone, wood3, leafy, CHAPEL_X, chapel_y, CHAPEL_Z, 0, land_h);
         bridge_add(wood, bridge_a, bridge_b, 1.25f);
         wall_add(wall, (const float (*)[3])wall_pts, nwall, 0.8f, land_h);
         sy = land_h(stile_at[0], stile_at[2]);

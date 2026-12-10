@@ -29,6 +29,7 @@ float vnoise(float x, float y, int period, uint32_t seed);
 float fbm(float x, float y, int octaves, int period, uint32_t seed);
 /* Cellular noise: the distances to the nearest two points (f1, f2, in cells) and the nearest's id, tiling. */
 void  worley(float x, float y, int period, uint32_t seed, float *f1, float *f2, uint32_t *id);
+void  worley_p(float x, float y, int px, int py, uint32_t seed, float *f1, float *f2, uint32_t *id);  /* periods apart */
 
 typedef struct rng { uint32_t s; } rng;
 uint32_t rng_u32(rng *r);
@@ -68,10 +69,14 @@ void fm_quad(fmesh *m, int a, int b, int c, int d);    /* a b c d anticlockwise 
 void models_build(void);
 /* A boulder or a stream stone into m at c, radii r, turned by yaw; its moss (0..1) and wetness (0..1). */
 void rock_add(fmesh *m, const float *c, const float *r, float yaw, int detail, float moss, float wet, uint32_t seed);
+/* the same with cuts flat planes cut into it (an angular boulder or outcrop, flat-shaded facets); 0 a rounded stone */
+void rock_shape(fmesh *m, const float *c, const float *rad, float yaw, int detail, int cuts, float moss, float wet,
+                uint32_t seed);
 /* a fallen log from a to b, radius r */
 void log_add(fmesh *bark, const float *a, const float *b, float r, uint32_t seed);
-/* The chapel's walls (stone) at (cx, cy, cz), its length along yaw */
-void chapel_add(fmesh *stone, float cx, float cy, float cz, float yaw, float (*ground)(float, float));
+/* The ruined chapel (stone; its timbers wood; ivy and grass leafy) at (cx, cy, cz), its length along yaw */
+void chapel_add(fmesh *stone, fmesh *wood, fmesh *leafy, float cx, float cy, float cz, float yaw,
+                float (*ground)(float, float));
 /* The footbridge (wood) between a and b (its deck's ends) */
 void bridge_add(fmesh *wood, const float *a, const float *b, float width);
 /* The dry-stone wall along pts (n points on the ground), and a stile (wood) at point k's middle */

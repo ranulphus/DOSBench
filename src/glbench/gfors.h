@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 #define GF_PACK         "GFORS.PAK"
-#define GF_VERSION      1
+#define GF_VERSION      2
 #define GF_FRAMES       1000            /* the story: 40 s at 25 frames a second */
 #define GF_FPS          25.0f
 
@@ -32,14 +32,14 @@ static inline float gf_stream_z(float x)
 
 /* falls: the floor steps down where x crosses these (westward), smoothly over a metre or two */
 #define GF_NFALLS 3
-static const float gf_falls[GF_NFALLS][2] = { { -86.0f, 0.7f }, { -27.0f, 1.3f }, { 47.0f, 1.0f } };
+static const float gf_falls[GF_NFALLS][2] = { { -86.0f, 0.7f }, { -34.0f, 1.4f }, { 47.0f, 1.7f } };
 
 static inline float gf_floor_y(float x)
 {
     float y = 0.035f * x;
     int k;
     for (k = 0; k < GF_NFALLS; k++) {
-        float t = (x - gf_falls[k][0]) / 0.7f + 0.5f;
+        float t = (x - gf_falls[k][0]) / 0.4f + 0.5f;
         t = t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t);
         y += gf_falls[k][1] * (t - 1.0f);
     }
@@ -67,9 +67,9 @@ static inline float gf_floor_y(float x)
  * GF_MIST_Y0), plus a thin haze everywhere. Cool blue-grey away from the sun, warm towards it. */
 #define GF_MIST_SLOPE   0.035f
 #define GF_MIST_Y0      1.0f
-#define GF_MIST_DENS    0.024f          /* at the plane, per metre */
-#define GF_MIST_FALL    7.5f            /* metres for the density to halve */
-#define GF_HAZE         0.0010f         /* everywhere, per metre */
+#define GF_MIST_DENS    0.012f          /* at the plane, per metre */
+#define GF_MIST_FALL    6.5f            /* metres for the density to halve */
+#define GF_HAZE         0.0008f         /* everywhere, per metre */
 
 /* ---- The pack ------------------------------------------------------------------------------------------- */
 #define GF_FOURCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
@@ -116,7 +116,10 @@ typedef struct gf_image {
 
 /* The foliage atlas's cells (u0 v0 u1 v1 in the atlas, v down the image): GF_FA_* */
 enum { GF_FA_SPRUCE, GF_FA_BEECH, GF_FA_BIRCH, GF_FA_FERN, GF_FA_GRASS0, GF_FA_GRASS1, GF_FA_FLOWER0, GF_FA_FLOWER1,
-       GF_FA_FAR_SPRUCE, GF_FA_FAR_BROAD, GF_FA_FAR_BIRCH, GF_FA_COUNT };
+       GF_FA_FAR_SPRUCE, GF_FA_FAR_BROAD, GF_FA_FAR_BIRCH,
+       GF_FA_SWARD0, GF_FA_SWARD1,      /* dense rows of blades across the whole cell: swards of grass */
+       GF_FA_FAR_SPRUCE2, GF_FA_FAR_SPRUCE3,    /* more far spruces: a slender one, a broad old one */
+       GF_FA_IVY, GF_FA_COUNT };
 
 /* What a static mesh is drawn with (its program and textures). */
 enum {
@@ -130,15 +133,16 @@ enum {
     GF_M_FAR,                   /* the far land: the canopy texture over the light */
     GF_M_FARCARD,               /* far trees on the ridges: cards from the foliage atlas */
     GF_M_SKY,                   /* the dome round the eye */
+    GF_M_LEAFY,                 /* static cut-out foliage: ivy on the chapel, grass on its walls' tops */
     GF_M_TREECARD,              /* the trees past GF_TREE_MID: two crossed cards each from the foliage atlas, a
-                                   block of 2 x 2 chunks' in one mesh; a card's vertex is its tree's foot (pos) and its corner's
+                                   chunk's in one mesh; a card's vertex is its tree's foot (pos) and its corner's
                                    offset from it (aux xyz), which the vertex program shrinks to nothing nearer */
     GF_M_COUNT
 };
 /* The instanced models: each a trunk (bark) and a crown (foliage) part at three levels of detail; plants. */
 enum {
     GF_MOD_SPRUCE, GF_MOD_BEECH, GF_MOD_BIRCH,  /* trees: +0 near, +3 mid (+6: unused; the far ones are cards) */
-    GF_MOD_FERN = 9, GF_MOD_GRASS, GF_MOD_MEADOW, GF_MOD_COUNT
+    GF_MOD_FERN = 9, GF_MOD_GRASS, GF_MOD_MEADOW, GF_MOD_FERN2, GF_MOD_COUNT
 };
 enum { GF_PART_BARK, GF_PART_LEAF };
 enum { GF_K_STATIC, GF_K_MODEL };
@@ -165,7 +169,7 @@ typedef struct gf_inst {
     float phase;                /* the wind's, 0..1 */
     float h[4];                 /* a patch: the ground's height at its corners over pos[1] (x0z0, x1z0, x0z1, x1z1) */
     float radius, mid;          /* its bounding sphere: radius, and its centre's height over pos[1] */
-    uint8_t kind, var, tint, flags;
+    uint8_t kind, var, tint, flags;     /* var: a fern's model (1 the second) */
 } gf_inst;
 #define GF_PATCH        4.0f
 #define GF_TREE_NEAR    20.0f           /* trees: the full model nearer than this (metres from the eye) */

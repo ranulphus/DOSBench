@@ -264,7 +264,7 @@ static void paint_grass(void)
     for (y = 0; y < 512; y++)                   /* the soil and thatch between, mottled */
         for (x = 0; x < 512; x++) {
             float n = fbm(x / 32.0f, y / 32.0f, 4, 16, 7), *p = &c->c[(y * 512 + x) * 4];
-            p[0] = 0.13f + 0.10f * n, p[1] = 0.17f + 0.12f * n, p[2] = 0.06f + 0.04f * n;
+            p[0] = 0.07f + 0.08f * n, p[1] = 0.11f + 0.10f * n, p[2] = 0.04f + 0.03f * n;
             c->ht[y * 512 + x] = n * 0.5f;
         }
     for (k = 0; k < 15000; k++) {               /* blades, from above at a slant: mostly up the image */
@@ -277,7 +277,7 @@ static void paint_grass(void)
             col4(k4, 0.55f, 0.52f, 0.28f, 1);
         else
             col4(k4, 0.24f + 0.22f * g + 0.10f * patch, 0.40f + 0.24f * g + 0.06f * patch, 0.09f + 0.08f * g, 1);
-        cv_stroke(c, x0, y0, cx, cy, x1, y1, rng_range(&r, 1.4f, 2.4f), 0.3f, k4, 1.0f, 1);
+        cv_stroke(c, x0, y0, cx, cy, x1, y1, rng_range(&r, 1.2f, 2.0f), 0.3f, k4, 1.0f, 1);
     }
     for (k = 0; k < 900; k++) {                 /* dew: tiny bright points */
         float x0 = rng_f(&r) * 512, y0 = rng_f(&r) * 512;
@@ -298,7 +298,7 @@ static void paint_litter(cv **height_out)
     for (y = 0; y < 512; y++)
         for (x = 0; x < 512; x++) {
             float n = fbm(x / 32.0f, y / 32.0f, 4, 16, 11), *p = &c->c[(y * 512 + x) * 4];
-            p[0] = 0.10f + 0.08f * n, p[1] = 0.07f + 0.05f * n, p[2] = 0.04f + 0.03f * n;
+            p[0] = 0.07f + 0.07f * n, p[1] = 0.05f + 0.045f * n, p[2] = 0.03f + 0.025f * n;
         }
     for (k = 0; k < 1800; k++) {                /* needles and bits under the leaves */
         float x0 = rng_f(&r) * 512, y0 = rng_f(&r) * 512, a = rng_f(&r) * 2 * FG_PI, l = rng_range(&r, 6, 14);
@@ -312,6 +312,34 @@ static void paint_litter(cv **height_out)
         float v = rng_range(&r, 0.8f, 1.15f), hv = 0.4f + k / 900.0f;
         cv_leaf(c, x0, y0, a, len, len * rng_range(&r, 0.5f, 0.65f), 0,
                 col4(k4, lc[0] * v, lc[1] * v, lc[2] * v, 1), 0.85f, 1, hv);
+    }
+    for (k = 0; k < 2600; k++) {                /* needles over them, thin and sharp */
+        float x0 = rng_f(&r) * 512, y0 = rng_f(&r) * 512, a = rng_f(&r) * 2 * FG_PI, l = rng_range(&r, 7, 15);
+        float g = rng_f(&r);
+        cv_line(c, x0, y0, x0 + cosf(a) * l, y0 + sinf(a) * l, 0.9f,
+                col4(k4, 0.46f + 0.2f * g, 0.31f + 0.12f * g, 0.16f + 0.06f * g, 1), 1.4f, 1);
+    }
+    for (k = 0; k < 70; k++) {                  /* small stones, lit from the top left */
+        float x0 = rng_f(&r) * 512, y0 = rng_f(&r) * 512, rx = rng_range(&r, 3, 9), ry = rx * rng_range(&r, 0.6f, 0.9f);
+        float a = rng_f(&r) * FG_PI, t = rng_range(&r, 0.8f, 1.15f);
+        cv_ellipse(c, x0 + 1.5f, y0 + 1.5f, rx, ry, a, col4(k4, 0.05f, 0.04f, 0.03f, 0.7f), 0, 0);
+        cv_ellipse(c, x0, y0, rx, ry, a, col4(k4, 0.40f * t, 0.39f * t, 0.36f * t, 1), 2.2f, 1);
+        cv_ellipse(c, x0 - rx * 0.3f, y0 - ry * 0.3f, rx * 0.45f, ry * 0.4f, a, col4(k4, 0.55f * t, 0.54f * t, 0.5f * t, 0.6f), 0, 0);
+    }
+    for (k = 0; k < 8; k++) {                   /* roots snaking through */
+        float x0 = rng_f(&r) * 512, y0 = rng_f(&r) * 512, a = rng_f(&r) * 2 * FG_PI, l = rng_range(&r, 80, 200);
+        float x1 = x0 + cosf(a) * l, y1 = y0 + sinf(a) * l;
+        cv_stroke(c, x0, y0, (x0 + x1) / 2 + rng_range(&r, -40, 40), (y0 + y1) / 2 + rng_range(&r, -40, 40), x1, y1, 7,
+                  2, col4(k4, 0.26f, 0.19f, 0.13f, 1), 2.5f, 1);
+    }
+    for (k = 0; k < 10; k++) {                  /* moss patches */
+        float x0 = rng_f(&r) * 512, y0 = rng_f(&r) * 512, rad = rng_range(&r, 14, 34);
+        int j;
+        for (j = 0; j < 60; j++) {
+            float a = rng_f(&r) * 2 * FG_PI, d = sqrtf(rng_f(&r)) * rad, g = rng_f(&r);
+            cv_ellipse(c, x0 + cosf(a) * d, y0 + sinf(a) * d, rng_range(&r, 2, 5), rng_range(&r, 2, 4), 0,
+                       col4(k4, 0.16f + 0.12f * g, 0.30f + 0.14f * g, 0.07f + 0.04f * g, 1), 1.0f, 1);
+        }
     }
     for (k = 0; k < 40; k++) {                  /* twigs */
         float x0 = rng_f(&r) * 512, y0 = rng_f(&r) * 512, a = rng_f(&r) * 2 * FG_PI, l = rng_range(&r, 20, 60);
@@ -468,42 +496,36 @@ static void paint_stone(void)
     float k4[4];
     int x, y, row = 0;
     float yb = 0;
-    /* mortar */
+    /* the chapel's rubble walling: irregular stones in rough courses, big and small mixed, in a pale lime mortar;
+     * each stone its own shade (grey, buff, a few rusty), its face domed, chipped at the edges (a 2 m square) */
     for (y = 0; y < 512; y++)
         for (x = 0; x < 512; x++) {
-            float n = fbm(x * 85 / 512.0f, y * 85 / 512.0f, 2, 85, 91), *p = &c->c[(y * 1024 + x) * 4];
-            p[0] = 0.40f + 0.08f * n, p[1] = 0.38f + 0.08f * n, p[2] = 0.33f + 0.07f * n;
-            c->ht[y * 1024 + x] = 0;
+            float u = x / 512.0f, v = y / 512.0f, f1, f2, g1, g2, edge, dome, n, g, mix, t, hue, *p;
+            uint32_t id, id2, use;
+            worley_p(u * 6 + (fbm(u * 8, v * 8, 2, 8, 401) - 0.5f) * 0.5f, v * 10, 6, 10, 402, &f1, &f2, &id);
+            worley_p(u * 11 + (fbm(u * 8 + 3, v * 8, 2, 8, 403) - 0.5f) * 0.6f, v * 17, 11, 17, 404, &g1, &g2, &id2);
+            mix = smoothstepf(0.45f, 0.55f, fbm(u * 4, v * 4, 3, 4, 405));       /* small infill stones here */
+            edge = mix > 0.5f ? g2 - g1 : f2 - f1;
+            dome = mix > 0.5f ? clampf(1 - g1 * 1.2f, 0, 1) : clampf(1 - f1 * 1.1f, 0, 1);
+            use = mix > 0.5f ? id2 : id;
+            n = fbm(u * 64, v * 64, 3, 64, 406), g = fbm(u * 170, v * 170, 2, 170, 407);
+            p = &c->c[(y * 1024 + x) * 4];
+            if (edge < 0.07f + 0.05f * n) {     /* mortar, a little recessed and dirty */
+                p[0] = 0.40f + 0.09f * n, p[1] = 0.39f + 0.08f * n, p[2] = 0.35f + 0.07f * n;
+                c->ht[y * 1024 + x] = -1.5f + n;
+                continue;
+            }
+            t = 0.72f + 0.42f * (float)(use & 255) / 255.0f, hue = (float)((use >> 8) & 255) / 255.0f;
+            p[0] = (0.36f + 0.06f * hue + 0.12f * n + 0.06f * g) * t;
+            p[1] = (0.36f + 0.02f * hue + 0.11f * n + 0.06f * g) * t;
+            p[2] = (0.35f - 0.02f * hue + 0.10f * n + 0.06f * g) * t;
+            if (((use >> 16) & 15) == 0)        /* a rusty one */
+                p[0] *= 1.12f, p[2] *= 0.85f;
+            p[0] *= 0.78f + 0.22f * smoothstepf(0.07f, 0.2f, edge), p[1] *= 0.78f + 0.22f * smoothstepf(0.07f, 0.2f, edge);
+            p[2] *= 0.78f + 0.22f * smoothstepf(0.07f, 0.2f, edge);
+            c->ht[y * 1024 + x] = 2.4f * sqrtf(dome) + 1.2f * smoothstepf(0.07f, 0.16f, edge) + 0.8f * n + 0.25f * g;
         }
-    while (yb < 512) {                          /* courses: blocks in running bond */
-        float hgt = row % 3 == 2 ? 44 : 64, xb = (row & 1) ? -rng_range(&r, 30, 80) : 0;
-        if (yb + hgt > 512)
-            hgt = 512 - yb;
-        while (xb < 512) {
-            float w = rng_range(&r, 80, 170), t = rng_range(&r, 0.85f, 1.12f), warm = rng_f(&r), bx, by;
-            uint32_t seed = rng_u32(&r);
-            if (xb + w > 512 - 40 && xb + w < 512 + 40)
-                w = 512 - xb;
-            for (by = yb + 2; by < yb + hgt - 2; by++)
-                for (bx = xb + 2; bx < xb + w - 2; bx++) {
-                    int xx = ((int)bx % 512 + 512) % 512, yy = (int)by;
-                    float ex = fminf(bx - xb, xb + w - bx), ey = fminf(by - yb, yb + hgt - by);
-                    float e = fminf(ex, ey), chip = fbm(bx / 5.0f, by / 5.0f, 2, 0, seed & 0xFFFF);
-                    float n = fbm(bx / 30.0f, by / 30.0f, 4, 0, seed >> 8), g = fbm(bx / 3.0f, by / 3.0f, 2, 0, 93);
-                    float bevel = smoothstepf(1.5f, 7.0f, e + chip * 6.0f - 3.0f), *p;
-                    if (e + chip * 6.0f - 3.0f < 1.0f)
-                        continue;
-                    p = &c->c[(yy * 1024 + xx) * 4];
-                    p[0] = (0.56f + 0.08f * warm + 0.10f * n + 0.04f * g) * t * (0.72f + 0.28f * bevel);
-                    p[1] = (0.53f + 0.03f * warm + 0.09f * n + 0.04f * g) * t * (0.72f + 0.28f * bevel);
-                    p[2] = (0.47f - 0.04f * warm + 0.08f * n + 0.04f * g) * t * (0.72f + 0.28f * bevel);
-                    c->ht[yy * 1024 + xx] = 2.5f * bevel + n * 1.2f + g * 0.3f;
-                }
-            xb += w;
-        }
-        yb += hgt;
-        row++;
-    }
+    (void)k4, (void)r, (void)row, (void)yb;
     /* dry stone: flat stones in rough courses, dark gaps */
     for (y = 0; y < 512; y++)
         for (x = 512; x < 1024; x++) {
@@ -661,7 +683,7 @@ static void frond(cv *c, int ox, int oy, rng *r)
             float a = (sd < 0 ? FG_PI : 0) - sd * 0.32f, ex = px + cosf(a) * l, ey = py - fabsf(sinf(a)) * l * 0.55f;
             int j, nj = (int)(l / 7);
             float g = rng_f(r);
-            col4(k4, 0.17f + 0.08f * g + young, 0.40f + 0.10f * g + young, 0.09f + 0.03f * g, 1);
+            col4(k4, 0.11f + 0.07f * g + young * 0.7f, 0.29f + 0.09f * g + young, 0.08f + 0.03f * g, 1);
             cv_line(c, px, py, ex, ey, 1.4f, k4, 1, 1);
             for (j = 0; j < nj; j++) {          /* the pinnules along it */
                 float u = (j + 0.5f) / nj, qx = px + (ex - px) * u, qy = py + (ey - py) * u;
@@ -732,10 +754,14 @@ static void far_tree(cv *c, int ox, int oy, rng *r, int kind)
 {
     float k4[4];
     int k;
-    if (kind == 0) {                            /* spruce: a narrow cone of drooping tiers of sprays */
-        cv_line(c, ox + 128, oy + 255, ox + 128, oy + 200, 7, col4(k4, 0.22f, 0.16f, 0.11f, 1), 1, 1);
+    if (kind == 0 || kind == 3 || kind == 4) {  /* spruce: a cone of drooping tiers of sprays (3 slender, 4 broad
+                                                 * and ragged, an old one) */
+        float wid = kind == 3 ? 0.62f : kind == 4 ? 1.15f : 1.0f, base = kind == 3 ? 228 : 238;
+        cv_line(c, ox + 128, oy + 255, ox + 128, oy + 200, kind == 4 ? 10 : 7, col4(k4, 0.22f, 0.16f, 0.11f, 1), 1, 1);
         for (k = 0; k < 420; k++) {
-            float t = powf(rng_f(r), 0.8f), y = oy + 238 - t * 230, half = 88 * powf(1 - t, 1.0f) + 5;
+            float t = powf(rng_f(r), 0.8f), y = oy + base - t * (base - 8), half = 88 * wid * powf(1 - t, kind == 4 ? 0.7f : 1.0f) + 5;
+            if (kind == 4 && fbm(t * 6, (float)k * 0.01f, 1, 0, 33) > 0.62f)    /* gaps in the old one */
+                continue;
             float sd = rng_f(r) < 0.5f ? -1.0f : 1.0f, l = half * rng_range(r, 0.45f, 1.0f), g = rng_f(r);
             float droop = l * rng_range(r, 0.15f, 0.4f), x1 = ox + 128 + sd * l, y1 = y + droop;
             float lit = clampf(0.3f + 0.7f * (1 - t) * 0.3f + (sd > 0 ? 0.2f : 0) + rng_range(r, -0.15f, 0.25f), 0, 1);
@@ -767,6 +793,51 @@ static void far_tree(cv *c, int ox, int oy, rng *r, int kind)
     }
 }
 
+/* a sward: a dense row of blades across the whole cell's width, drawn thin (the card is about 2.5 times wider than
+ * tall), darker towards their feet, varied in height, lean and colour; dry ones among them when dry */
+static void sward(cv *c, int ox, int oy, rng *r, float dry)
+{
+    float k4[4];
+    int k;
+    for (k = 0; k < 330; k++) {
+        float bx = ox + 2 + rng_f(r) * 252, h = rng_range(r, 70, 250) * (0.6f + 0.4f * rng_f(r));
+        float lean = rng_range(r, -0.35f, 0.35f) * h, tx = bx + lean, ty = oy + 255 - h, g = rng_f(r);
+        float w = rng_range(r, 1.6f, 3.0f), d = rng_f(r) < dry ? 1.0f : 0.0f, dark = 0.55f + 0.45f * (h / 250.0f);
+        if (tx < ox + 1 || tx > ox + 255)
+            tx = bx - lean * 0.3f;
+        if (d > 0)
+            col4(k4, (0.58f + 0.12f * g) * dark, (0.54f + 0.10f * g) * dark, (0.30f + 0.06f * g) * dark, 1);
+        else
+            col4(k4, (0.17f + 0.16f * g) * dark, (0.36f + 0.20f * g) * dark, (0.07f + 0.07f * g) * dark, 1);
+        cv_stroke(c, bx, oy + 255, bx + lean * 0.15f, oy + 255 - h * 0.55f, tx, ty, w, 0.5f, k4, 1, 1);
+    }
+}
+
+/* ivy: a mat of small lobed leaves on thin stems, dark and glossy, ragged at its edges */
+static void ivy(cv *c, int ox, int oy, rng *r)
+{
+    float k4[4];
+    int k, l;
+    for (k = 0; k < 14; k++) {                  /* stems wandering across */
+        float x0 = ox + rng_f(r) * 256, y0 = oy + rng_f(r) * 256, a = rng_f(r) * 2 * FG_PI;
+        float x1 = x0 + cosf(a) * 120, y1 = y0 + sinf(a) * 120;
+        x1 = clampf(x1, ox + 4, ox + 252), y1 = clampf(y1, oy + 4, oy + 252);
+        cv_stroke(c, x0, y0, (x0 + x1) / 2 + rng_range(r, -30, 30), (y0 + y1) / 2 + rng_range(r, -30, 30), x1, y1, 2.2f,
+                  1.2f, col4(k4, 0.20f, 0.16f, 0.10f, 1), 1, 1);
+    }
+    for (k = 0; k < 230; k++) {
+        float a = rng_f(r) * 2 * FG_PI, d = sqrtf(rng_f(r)) * 118, cx = ox + 128 + cosf(a) * d, cy = oy + 128 + sinf(a) * d;
+        float sz = rng_range(r, 9, 16), g = rng_f(r), ang = rng_f(r) * 2 * FG_PI, tone = 0.75f + 0.5f * g;
+        col4(k4, 0.07f * tone + 0.02f, 0.19f * tone + 0.03f, 0.06f * tone + 0.01f, 1);
+        for (l = 0; l < 5; l++) {               /* a five-lobed leaf */
+            float la = ang + (l - 2) * 0.62f;
+            cv_leaf(c, cx, cy, la, sz * (l == 2 ? 1.0f : 0.72f), sz * 0.55f, 2, k4, 0.82f, 0, 1.0f + k * 0.01f);
+        }
+        col4(k4, 0.30f * tone, 0.42f * tone, 0.24f * tone, 0.5f);
+        cv_line(c, cx, cy, cx + cosf(ang) * sz * 0.8f, cy + sinf(ang) * sz * 0.8f, 0.8f, k4, 0, 0);
+    }
+}
+
 static void paint_foliage(void)
 {
     cv *c = cv_new(1024, 1024, 0, 0.2f, 0.3f, 0.1f, 0);
@@ -782,6 +853,11 @@ static void paint_foliage(void)
     cell_of(GF_FA_FAR_SPRUCE, 0, 2), far_tree(c, 0, 512, &r, 0);
     cell_of(GF_FA_FAR_BROAD, 1, 2), far_tree(c, 256, 512, &r, 1);
     cell_of(GF_FA_FAR_BIRCH, 2, 2), far_tree(c, 512, 512, &r, 2);
+    cell_of(GF_FA_SWARD0, 3, 2), sward(c, 768, 512, &r, 0.05f);
+    cell_of(GF_FA_SWARD1, 0, 3), sward(c, 0, 768, &r, 0.25f);
+    cell_of(GF_FA_FAR_SPRUCE2, 1, 3), far_tree(c, 256, 768, &r, 3);
+    cell_of(GF_FA_FAR_SPRUCE3, 2, 3), far_tree(c, 512, 768, &r, 4);
+    cell_of(GF_FA_IVY, 3, 3), ivy(c, 768, 768, &r);
     dilate(c, 12);
     to_image(GF_T_FOLIAGE, c, 4, GF_IMG_MIPMAP | GF_IMG_CUTOUT);
     cv_free(c);
@@ -842,14 +918,14 @@ static void paint_skymap(void)
             p[1] = lerpf(0.88f, 0.66f, powf(d[1], 0.6f)) + glow * 0.85f;
             p[2] = lerpf(0.88f, 0.84f, powf(d[1], 0.6f)) + glow * 0.6f;
             /* the banks' trees: a ragged edge of crowns; near the horizon the mist */
-            edge = 0.62f + 0.22f * fbm(az * 6.0f + 20, 0.5f, 3, 0, 121) + 0.08f * sinf(az * 23.0f);
+            edge = 0.30f + 0.16f * fbm(az * 6.0f + 20, 0.5f, 3, 0, 121) + 0.06f * sinf(az * 23.0f);
             mist = clampf(el / 0.35f, 0, 1);
             if (el < edge) {
                 float g = fbm(az * 30, el * 30, 3, 0, 122);
                 float m = 1 - mist * 0.85f;     /* the low trunks are misty */
-                p[0] = lerpf(0.06f + 0.04f * g, 0.46f, m * 0.35f);
-                p[1] = lerpf(0.11f + 0.06f * g, 0.52f, m * 0.35f);
-                p[2] = lerpf(0.08f + 0.03f * g, 0.54f, m * 0.35f);
+                p[0] = lerpf(0.10f + 0.06f * g, 0.50f, m * 0.3f);
+                p[1] = lerpf(0.21f + 0.09f * g, 0.58f, m * 0.3f);
+                p[2] = lerpf(0.08f + 0.03f * g, 0.56f, m * 0.3f);
                 if (s > 0.5f)                   /* the sun through them */
                     p[0] += 0.25f * powf(s, 8), p[1] += 0.2f * powf(s, 8), p[2] += 0.12f * powf(s, 8);
             }
@@ -871,14 +947,14 @@ static void paint_canopy(void)
             worley(u, v, 14, 132, &f1, &f2, &id);
             worley(u - 0.12f, v + 0.06f, 14, 132, &g1, &g2, &id2);     /* (towards the light: the lit side) */
             dome = clampf(1 - f1 * f1 / 0.55f, 0, 1);
-            lit = clampf(0.5f + (g1 - f1) * 3.0f + 0.35f * dome, 0, 1);
+            lit = clampf(0.45f + (g1 - f1) * 1.8f + 0.25f * dome, 0, 1);
             kind = (float)(id & 255) / 255.0f;
             if (kind < 0.55f)                   /* spruce: dark blue-green */
                 p[0] = 0.06f + 0.09f * lit, p[1] = 0.13f + 0.13f * lit, p[2] = 0.10f + 0.06f * lit;
             else                                /* broadleaf: brighter */
                 p[0] = 0.13f + 0.16f * lit, p[1] = 0.24f + 0.19f * lit, p[2] = 0.07f + 0.07f * lit;
-            p[0] *= (0.55f + 0.45f * dome) * (0.8f + 0.4f * n), p[1] *= (0.55f + 0.45f * dome) * (0.8f + 0.4f * n);
-            p[2] *= (0.55f + 0.45f * dome) * (0.8f + 0.4f * n);
+            p[0] *= (0.7f + 0.3f * dome) * (0.8f + 0.4f * n), p[1] *= (0.7f + 0.3f * dome) * (0.8f + 0.4f * n);
+            p[2] *= (0.7f + 0.3f * dome) * (0.8f + 0.4f * n);
         }
     to_image(GF_T_CANOPY, c, 3, GF_IMG_MIPMAP | GF_IMG_DXT);
     cv_free(c);

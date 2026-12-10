@@ -81,6 +81,12 @@ float fbm(float x, float y, int octaves, int period, uint32_t seed)
 
 void worley(float x, float y, int period, uint32_t seed, float *f1, float *f2, uint32_t *id)
 {
+    worley_p(x, y, period, period, seed, f1, f2, id);
+}
+
+void worley_p(float x, float y, int perx, int pery, uint32_t seed, float *f1, float *f2, uint32_t *id)
+{
+    const int period = perx;
     int ix = (int)floorf(x), iy = (int)floorf(y), dx, dy;
     float b1 = 1e9f, b2 = 1e9f;
     uint32_t bid = 0;
@@ -90,9 +96,9 @@ void worley(float x, float y, int period, uint32_t seed, float *f1, float *f2, u
             float px, py, d;
             uint32_t h;
             if (period > 0) {
-                wx %= period, wy %= period;
-                if (wx < 0) wx += period;
-                if (wy < 0) wy += period;
+                wx %= perx, wy %= pery;
+                if (wx < 0) wx += perx;
+                if (wy < 0) wy += pery;
             }
             h = hash32((uint32_t)wx * 0x8DA6B343u ^ (uint32_t)wy * 0xD8163841u ^ seed);
             px = (float)cx + (float)(h & 0xFFFF) / 65536.0f;
