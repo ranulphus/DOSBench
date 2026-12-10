@@ -353,8 +353,8 @@ void g_member(gbatch *b, const float *a, const float *bb, float r, int n, uint32
         gv(b, ring[0][j], fn, rgb, u1, uvr[3]);
         gv(b, ring[1][j], fn, rgb, u1, uvr[1]);
         gv(b, ring[1][i], fn, rgb, u0, uvr[1]);
-        gtri(b, base, base + 1, base + 2);
-        gtri(b, base, base + 2, base + 3);
+        gtri(b, base, base + 2, base + 1);      /* (facing out: the ring turns from s to t, about -d) */
+        gtri(b, base, base + 3, base + 2);
     }
 }
 
@@ -464,7 +464,7 @@ void g_blob(gbatch *b, const float *c, const float *r, int n, int rows, uint32_t
 
 /* ---- Hulls ------------------------------------------------------------------------------------------------ */
 #define HS_MAX 24
-#define HK_MAX 12
+#define HK_MAX 16
 
 /* the hull's shape at xn (-1 stern .. 1 bow): half-breadth at the sheer, the keel's and the sheer's heights */
 static void hull_station(const hull_spec *h, float xn, float *hb, float *yk, float *ys)
@@ -490,24 +490,89 @@ static void hull_station(const hull_spec *h, float xn, float *hb, float *yk, flo
     *ys = h->depth + h->sheer_bow * (xn > 0 ? xn * xn : 0) + h->sheer_stern * (xn < 0 ? xn * xn : 0);
 }
 
+static float flare_at(const hull_spec *h, float xn)
+{
+    return h->flare + h->bow_flare * smooth01((xn - 0.2f) / 0.7f);
+}
+
+/* a point of the section at xn, s up it (0 the keel, 1 the sheer): its height and half-breadth */
+static void hull_point(const hull_spec *h, float xn, float s, float *y, float *z)
+{
+    float hb, yk, ys, n = 2.6f - h->deadrise, ang = 0.5f * HB_PI * s;
+    hull_station(h, xn, &hb, &yk, &ys);
+    if (xn >= 0.999f)
+        hb = 0;
+    *z = hb * powf(sinf(ang), 2.0f / n);
+    *y = yk + (ys - yk) * (1.0f - powf(fmaxf(cosf(ang), 0.0f), 2.0f / (n * 0.8f)));    /* (cos 90 is -4e-8 in float) */
+    if (*y > h->draft)
+        *z *= 1.0f + flare_at(h, xn) * (*y - h->draft) / (ys - h->draft + 1e-3f);
+}
+
+float hull_z(const hull_spec *h, float xn, float y)
+{
+    float lo = 0, hi = 1, yy, z = 0;
+    int k;
+    for (k = 0; k < 30; k++) {
+        float m = 0.5f * (lo + hi);
+        hull_point(h, xn, m, &yy, &z);
+        if (yy < y)
+            lo = m;
+        else
+            hi = m;
+    }
+    hull_point(h, xn, 0.5f * (lo + hi), &yy, &z);
+    return z;
+}
+
+float hull_deck(const hull_spec *h, float xn)
+{
+    float hb, yk, ys;
+    hull_station(h, xn, &hb, &yk, &ys);
+    return ys - h->bulwark;
+}
+
 void g_hull(gbatch *b, const hull_spec *h, const float *deck_uvr)
 {
     float pts[HS_MAX + 1][HK_MAX + 1][3], wl = h->draft;
-    int S = h->stations > HS_MAX ? HS_MAX : h->stations, K = h->sides > HK_MAX ? HK_MAX : h->sides, i, k, side;
-    const float white[4] = { 0.0f, 0.0f, 0.01f, 0.01f };
+    int S = h->stations > HS_MAX ? HS_MAX : h->stations, K0 = h->sides > HK_MAX - 3 ? HK_MAX - 3 : h->sides;
+    int K = h->coarse ? K0 : K0 + 3;
+    int i, k, side;
+    const float white[4] = { 0.0f, 0.0f, 0.01f, 0.01f }, *su = h->side_uvr ? h->side_uvr : white;
+    float boot = h->boot_h > 0 ? h->boot_h : 0.18f * (h->depth / 2.0f + 0.4f), rh = h->rail_h > 0 ? h->rail_h : 0.06f * h->depth;
+    /* each section's rows: K0 by its angle, and three more where the paint changes (the boot-top's foot at the
+       waterline, its top, the rail's band under the sheer), so the colours' lines run clean along the hull */
     for (i = 0; i <= S; i++) {
-        float xn = -1.0f + 2.0f * i / S, hb, yk, ys;
+        float xn = -1.0f + 2.0f * i / S, sv[HK_MAX + 1], hb, yk, ys, cut[3];
+        int n = 0, c;
         hull_station(h, xn, &hb, &yk, &ys);
-        if (i == S)
-            hb = 0;
+        cut[0] = wl - 0.08f, cut[1] = wl + boot, cut[2] = ys - rh;
+        for (k = 0; k <= K0; k++)
+            sv[n++] = (float)k / K0;
+        for (c = 0; c < (h->coarse ? 0 : 3); c++) {     /* (the s where the section reaches each cut: bisection) */
+            float lo = 0, hi = 1, y, z;
+            int it;
+            for (it = 0; it < 24; it++) {
+                float m = 0.5f * (lo + hi);
+                hull_point(h, xn, m, &y, &z);
+                if (y < cut[c])
+                    lo = m;
+                else
+                    hi = m;
+            }
+            sv[n++] = 0.5f * (lo + hi);
+        }
+        for (k = 1; k < n; k++) {       /* (sorted) */
+            float v = sv[k];
+            int j = k - 1;
+            while (j >= 0 && sv[j] > v) {
+                sv[j + 1] = sv[j];
+                j--;
+            }
+            sv[j + 1] = v;
+        }
         for (k = 0; k <= K; k++) {
-            /* up the section from the keel (k 0) to the sheer (k K): a superellipse, flared above the waterline */
-            float s = (float)k / K, ang = 0.5f * HB_PI * s, y, z, n = 2.6f - h->deadrise;
-            float cy = cosf(ang), sz = sinf(ang);
-            z = hb * powf(sz, 2.0f / n);
-            y = yk + (ys - yk) * (1.0f - powf(cy, 2.0f / (n * 0.8f)));
-            if (y > wl)
-                z *= 1.0f + h->flare * (y - wl) / (ys - wl + 1e-3f);
+            float y, z;
+            hull_point(h, xn, sv[k], &y, &z);
             v3(pts[i][k], -0.5f * h->len + h->len * i / S, y, z);
         }
     }
@@ -515,7 +580,7 @@ void g_hull(gbatch *b, const hull_spec *h, const float *deck_uvr)
         float sg = side ? -1.0f : 1.0f;
         for (i = 0; i < S; i++)
             for (k = 0; k < K; k++) {
-                float q[4][3], mid, nm[4][3];
+                float q[4][3], mid, nm[4][3], uv[4][2];
                 uint32_t col;
                 int c, base, j;
                 const int ii[4] = { i, i + 1, i + 1, i }, kk[4] = { k, k, k + 1, k + 1 };
@@ -536,14 +601,17 @@ void g_hull(gbatch *b, const hull_spec *h, const float *deck_uvr)
                         v3(nm[c], -nm[c][0], -nm[c][1], -nm[c][2]);
                     if (norm3(nm[c]) < 1e-6f)
                         v3(nm[c], 0, 0, sg);
+                    /* (each station's quad the texture once: along it, and up its row) */
+                    uv[c][0] = lerpf(su[0], su[2], (c == 1 || c == 2) ? (side ? 0.0f : 1.0f) : (side ? 1.0f : 0.0f));
+                    uv[c][1] = lerpf(su[3], su[1], c >= 2 ? 1.0f : 0.0f);
                 }
                 mid = 0.25f * (q[0][1] + q[1][1] + q[2][1] + q[3][1]);
-                col = mid < wl - 0.08f ? h->bottom : mid < wl + 0.18f * (h->depth / 2.0f + 0.4f) ? h->boot : h->top;
-                if (k == K - 1 && h->rail)
+                col = mid < wl - 0.08f ? h->bottom : mid < wl + boot ? h->boot : h->top;
+                if (h->rail && mid > 0.5f * (pts[i][K][1] + pts[i + 1][K][1]) - rh)
                     col = h->rail;
                 base = b->nv;
                 for (c = 0; c < 4; c++) {
-                    int vi = gv(b, q[c], nm[c], col, lerpf(white[0], white[2], 0.5f), lerpf(white[1], white[3], 0.5f));
+                    int vi = gv(b, q[c], nm[c], col, uv[c][0], uv[c][1]);
                     b->v[vi].alpha = h->gloss;
                 }
                 if (side) {
@@ -555,9 +623,9 @@ void g_hull(gbatch *b, const hull_spec *h, const float *deck_uvr)
                 }
             }
     }
-    /* the deck: from side to side at the sheer, stern to bow */
+    /* the deck: from side to side at the sheer (or under the bulwark), stern to bow, facing up */
     for (i = 0; i < S; i++) {
-        float q[4][3], up[3] = { 0, 1, 0 }, uv[4][2];
+        float q[4][3], up[3] = { 0, 1, 0 }, uv[4][2], in = h->bulwark > 0 ? 0.94f : 1.0f;
         int base = b->nv, c;
         memcpy(q[0], pts[i][K], 12);
         memcpy(q[1], pts[i + 1][K], 12);
@@ -565,6 +633,8 @@ void g_hull(gbatch *b, const hull_spec *h, const float *deck_uvr)
         memcpy(q[3], pts[i][K], 12);
         q[2][2] = -q[2][2];
         q[3][2] = -q[3][2];
+        for (c = 0; c < 4; c++)
+            q[c][1] -= h->bulwark, q[c][2] *= in;
         uv[0][0] = lerpf(deck_uvr[0], deck_uvr[2], (float)i / S), uv[0][1] = deck_uvr[3];
         uv[1][0] = lerpf(deck_uvr[0], deck_uvr[2], (float)(i + 1) / S), uv[1][1] = deck_uvr[3];
         uv[2][0] = uv[1][0], uv[2][1] = deck_uvr[1];
@@ -573,19 +643,42 @@ void g_hull(gbatch *b, const hull_spec *h, const float *deck_uvr)
             int vi = gv(b, q[c], up, h->deck, uv[c][0], uv[c][1]);
             b->v[vi].alpha = 0;
         }
-        gtri(b, base, base + 2, base + 1);
-        gtri(b, base, base + 3, base + 2);
+        gtri(b, base, base + 1, base + 2);
+        gtri(b, base, base + 2, base + 3);
+        if (h->bulwark > 0)             /* the bulwark's inside, each side, facing in */
+            for (side = 0; side < 2; side++) {
+                float sg = side ? -1.0f : 1.0f, r[4][3], n[3] = { 0, 0, -sg };
+                int bb = b->nv;
+                memcpy(r[0], pts[i][K], 12), memcpy(r[1], pts[i + 1][K], 12);
+                memcpy(r[2], r[1], 12), memcpy(r[3], r[0], 12);
+                r[2][1] -= h->bulwark, r[3][1] -= h->bulwark;
+                r[0][2] *= 0.985f, r[1][2] *= 0.985f, r[2][2] *= in, r[3][2] *= in;
+                for (c = 0; c < 4; c++) {
+                    int vi;
+                    r[c][2] *= sg;
+                    vi = gv(b, r[c], n, h->inner ? h->inner : h->rail ? h->rail : h->top, 0.005f, 0.005f);
+                    b->v[vi].alpha = 0;
+                }
+                if (side) {
+                    gtri(b, bb, bb + 2, bb + 1);
+                    gtri(b, bb, bb + 3, bb + 2);
+                } else {
+                    gtri(b, bb, bb + 1, bb + 2);
+                    gtri(b, bb, bb + 2, bb + 3);
+                }
+            }
     }
     /* the transom: a fan across the stern */
     {
         float back[3] = { -1, 0, 0 }, cmid[3];
-        int f, c;
+        int f;
         v3(cmid, pts[0][0][0], 0.5f * (pts[0][0][1] + pts[0][K][1]), 0);
         f = gv(b, cmid, back, h->top, 0.005f, 0.005f);
         b->v[f].alpha = h->gloss;
         for (side = 0; side < 2; side++)
             for (k = 0; k < K; k++) {
-                float a[3], c2[3];
+                float a[3], c2[3], my = 0.5f * (pts[0][k][1] + pts[0][k + 1][1]);
+                uint32_t col = my < wl - 0.08f ? h->bottom : my < wl + boot ? h->boot : h->top;
                 int ia, ic;
                 memcpy(a, pts[0][k], 12);
                 memcpy(c2, pts[0][k + 1], 12);
@@ -593,17 +686,56 @@ void g_hull(gbatch *b, const hull_spec *h, const float *deck_uvr)
                     a[2] = -a[2];
                     c2[2] = -c2[2];
                 }
-                ia = gv(b, a, back, h->top, 0.005f, 0.005f);
-                ic = gv(b, c2, back, h->top, 0.005f, 0.005f);
+                if (h->rail && my > pts[0][K][1] - rh)
+                    col = h->rail;
+                ia = gv(b, a, back, col, 0.005f, 0.005f);
+                ic = gv(b, c2, back, col, 0.005f, 0.005f);
                 b->v[ia].alpha = b->v[ic].alpha = h->gloss;
-                for (c = 0; c < 1; c++) {
-                    if (side)
-                        gtri(b, f, ic, ia);
-                    else
-                        gtri(b, f, ia, ic);
-                }
+                if (side)
+                    gtri(b, f, ic, ia);
+                else
+                    gtri(b, f, ia, ic);
             }
     }
+}
+
+/* The hull's waterline (y = draft): half its length, its middle's x, its widest half-breadth and the transom's share
+ * of it at the after end (for the test's foam and darker water round it: gharb.h's hb_model). */
+void hull_waterline(const hull_spec *h, float *half_len, float *mid, float *half_beam, float *transom)
+{
+    const int S = 200;
+    float x0 = 1e9f, x1 = -1e9f, best = 0, aft = 0;
+    int i, k, K = h->sides > HK_MAX ? HK_MAX : h->sides;
+    for (i = 0; i <= S; i++) {
+        float xn = -1.0f + 2.0f * i / S, hb, yk, ys, zw = -1;
+        hull_station(h, xn, &hb, &yk, &ys);
+        if (yk >= h->draft)
+            continue;
+        for (k = 0; k < K * 8; k++) {   /* up the section (as g_hull's) to the waterline */
+            float s0 = (float)k / (K * 8), s1 = (float)(k + 1) / (K * 8), n = 2.6f - h->deadrise, y0, y1;
+            y0 = yk + (ys - yk) * (1.0f - powf(fmaxf(cosf(0.5f * HB_PI * s0), 0.0f), 2.0f / (n * 0.8f)));
+            y1 = yk + (ys - yk) * (1.0f - powf(fmaxf(cosf(0.5f * HB_PI * s1), 0.0f), 2.0f / (n * 0.8f)));
+            if (y0 <= h->draft && y1 >= h->draft) {
+                float f = y1 > y0 ? (h->draft - y0) / (y1 - y0) : 0, sm = s0 + (s1 - s0) * f;
+                zw = hb * powf(sinf(0.5f * HB_PI * sm), 2.0f / n);
+                break;
+            }
+        }
+        if (zw <= 0)
+            continue;
+        if (xn * 0.5f * h->len < x0) {
+            x0 = xn * 0.5f * h->len;
+            aft = zw;
+        }
+        if (xn * 0.5f * h->len > x1)
+            x1 = xn * 0.5f * h->len;
+        if (zw > best)
+            best = zw;
+    }
+    *half_len = 0.5f * (x1 - x0);
+    *mid = 0.5f * (x0 + x1);
+    *half_beam = best;
+    *transom = best > 0 ? aft / best : 0;
 }
 
 /* ---- Charts ----------------------------------------------------------------------------------------------- */

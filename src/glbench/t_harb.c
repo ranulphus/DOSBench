@@ -39,10 +39,13 @@
 #define ZNEAR 1.0f
 #define ZFAR 3000.0f
 #define NEAR_LOD 180.0f                 /* cells nearer than this draw their near models (the cranes' web, trees) */
-#define W_RINGS 22                      /* the water's grid round the eye */
-#define W_SEGS 24
 #define SPR_MAX 64
 #define NGULLS 10
+#define BAND_MAX 1200                   /* quads of the bands round the hulls and of the wakes, a frame */
+#define W_COLS 30                       /* the water's grid over the screen (build_water) */
+#define W_ROWS 21
+#define W_SPAN_ROWS 7                   /* rows of quads a span: 8 x 31 vertices */
+#define W_FAR 3000.0f
 
 typedef struct hbatch {
     r_mesh mesh;
@@ -54,6 +57,15 @@ typedef struct hmodel {
     r_mesh mesh;
 } hmodel;
 
+typedef struct inst {
+    int base, model;                    /* HB_MOD_*, and the one drawn (its far model past lod_dist) */
+    int boat;                           /* under way (boat_at's), or -1 */
+    float speed;                        /* 0 moored .. 1 the ferry's: its bow wave */
+    float pos[3], dir[3];               /* where, which way its x points (level) */
+    float pitch, roll;                  /* degrees: the bow up, the right side down */
+} inst;
+#define MAX_INST 40
+
 typedef struct harb {
     hb_head head;
     hb_cell *cells;
@@ -64,7 +76,11 @@ typedef struct harb {
     int npages;
     GLuint cube;                        /* 0: the sphere map's way */
     hmodel models[HB_MODELS];
-    r_mesh water, spark, spr;           /* per frame */
+    r_mesh water, spark, spr, band, foam;       /* per frame */
+    inst list[MAX_INST];                /* this frame's boats and machines */
+    int ninst;
+    hb_shore *shore;                    /* the walls the water meets */
+    int nshore;
     int units3;                         /* a third unit: the bumped surfaces in one pass */
     int s3tc;                           /* the blocks sent as they are */
     float fog_start, fog_end;
@@ -250,7 +266,8 @@ static int load(harb *s, tctx *t)
     const uint16_t *ix;
     const uint8_t *tx, *cube;
     const hb_model *mods;
-    uint32_t sz[8];
+    const hb_shore *sh;
+    uint32_t sz[9];
     int k;
     if (dgk_pak_load(&pak, dgk_path(DGK_DATA, HB_PACK)) != 0) {
         snprintf(t->note, sizeof t->note, "why=no_%s", HB_PACK);
@@ -264,7 +281,8 @@ static int load(harb *s, tctx *t)
     tx = (const uint8_t *)dgk_pak_section(&pak, HB_SEC_TEXTURES, &sz[5]);
     cube = (const uint8_t *)dgk_pak_section(&pak, HB_SEC_CUBE, &sz[6]);
     mods = (const hb_model *)dgk_pak_section(&pak, HB_SEC_MODELS, &sz[7]);
-    if (!h || !cells || !bt || !vx || !ix || !tx || !cube || !mods || sz[0] < sizeof *h || h->version != HB_VERSION ||
+    sh = (const hb_shore *)dgk_pak_section(&pak, HB_SEC_SHORE, &sz[8]);
+    if (!h || !cells || !bt || !vx || !ix || !tx || !cube || !mods || !sh || sz[0] < sizeof *h || h->version != HB_VERSION ||
         h->ncells > 32 || sz[1] < h->ncells * sizeof *cells || sz[2] < h->nbatches * sizeof *bt ||
         sz[3] < h->nverts * sizeof *vx || sz[4] < h->nindices * 2 || sz[5] < h->ntex * sizeof(hb_tex) ||
         sz[6] < 6 * HB_CUBE * HB_CUBE * 3 || sz[7] < HB_MODELS * sizeof *mods || h->ntex < HB_T_COUNT) {
@@ -282,6 +300,12 @@ static int load(harb *s, tctx *t)
         return -1;
     }
     memcpy(s->cells, cells, h->ncells * sizeof *cells);
+    s->nshore = (int)(sz[8] / sizeof *sh);
+    if (s->nshore && !(s->shore = (hb_shore *)malloc(sz[8]))) {
+        dgk_pak_free(&pak);
+        return -1;
+    }
+    memcpy(s->shore, sh, (size_t)s->nshore * sizeof *sh);
     for (k = 0; k < HB_T_COUNT; k++)
         if (!(s->tex[k] = upload(s, tx, (const hb_tex *)tx + k)))
             break;
@@ -301,6 +325,8 @@ static int load(harb *s, tctx *t)
     for (k = 0; k < HB_MODELS; k++) {
         hmodel *m = &s->models[k];
         m->m = mods[k];
+        if (!m->m.nindices)             /* (a model without a far one) */
+            continue;
         if (m->m.first_vertex + m->m.nverts > h->nverts || m->m.first_index + m->m.nindices > h->nindices ||
             mesh_from(&m->mesh, vx + m->m.first_vertex, (int)m->m.nverts, ix + m->m.first_index, (int)m->m.nindices) < 0)
             break;
@@ -355,6 +381,14 @@ static void v3(float *r, float x, float y, float z)
 }
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static float dot3f(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+static void norm3f(float *v)
+{
+    float l = sqrtf(dot3f(v, v));
+    if (l > 1e-12f)
+        v[0] /= l, v[1] /= l, v[2] /= l;
+}
 static float smooth01(float t) { t = clampf(t, 0, 1); return t * t * (3 - 2 * t); }
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 
@@ -558,14 +592,17 @@ static int harb_setup(tctx *t)
     s->units3 = caps.units >= 3 && !(getenv("GHARB_UNITS") && atoi(getenv("GHARB_UNITS")) == 2);
     if (load(s, t) < 0)
         return -1;
-    if (rm_init(&s->water, (W_RINGS + 6) * (W_SEGS + 1), W_RINGS * W_SEGS * 6) < 0 ||
-        rm_init(&s->spark, (W_RINGS + 6) * (W_SEGS + 1), W_RINGS * W_SEGS * 6) < 0 ||
-        rm_init(&s->spr, SPR_MAX * 4, SPR_MAX * 6) < 0)
+    if (rm_init(&s->water, 4 * (W_SPAN_ROWS + 1) * (W_COLS + 1), W_ROWS * W_COLS * 6) < 0 ||
+        rm_init(&s->spark, 4 * (W_SPAN_ROWS + 1) * (W_COLS + 1), W_ROWS * W_COLS * 6) < 0 ||
+        rm_init(&s->spr, SPR_MAX * 4, SPR_MAX * 6) < 0 || rm_init(&s->band, BAND_MAX * 4, BAND_MAX * 6) < 0 ||
+        rm_init(&s->foam, BAND_MAX * 4, BAND_MAX * 6) < 0)
         return -1;
     s->water.span = (r_span *)malloc(16 * sizeof *s->water.span);
     s->spark.span = (r_span *)malloc(16 * sizeof *s->spark.span);
     s->spr.span = (r_span *)malloc(8 * sizeof *s->spr.span);
-    if (!s->water.span || !s->spark.span || !s->spr.span)
+    s->band.span = (r_span *)malloc((BAND_MAX * 4 / 64 + 2) * sizeof *s->band.span);
+    s->foam.span = (r_span *)malloc((BAND_MAX * 4 / 64 + 2) * sizeof *s->foam.span);
+    if (!s->water.span || !s->spark.span || !s->spr.span || !s->band.span || !s->foam.span)
         return -1;
     s->log = getenv("GHARB_LOG") && atoi(getenv("GHARB_LOG")) > 0;
     cam_fixed = getenv("GHARB_CAM") && sscanf(getenv("GHARB_CAM"), "%f,%f,%f,%f,%f,%f", &cam_put[0], &cam_put[1],
@@ -604,7 +641,8 @@ static void harb_done(tctx *t)
         for (k = 0; k < s->nb; k++)
             r_mesh_release(&s->b[k].mesh);
         for (k = 0; k < HB_MODELS; k++)
-            r_mesh_release(&s->models[k].mesh);
+            if (s->models[k].m.nindices)
+                r_mesh_release(&s->models[k].mesh);
         for (k = 0; k < HB_T_COUNT; k++)
             r_tex_free(&s->tex[k]);
         for (k = 0; k < s->npages; k++)
@@ -614,7 +652,10 @@ static void harb_done(tctx *t)
         rm_free(&s->water);
         rm_free(&s->spark);
         rm_free(&s->spr);
+        rm_free(&s->band);
+        rm_free(&s->foam);
         free(s->cells);
+        free(s->shore);
         free(s->b);
         free(s->page);
     }
@@ -858,94 +899,108 @@ static void draw_world(harb *s, const r_cam *cam)
 }
 
 /* ---- The moving things ---------------------------------------------------------------------------------------- */
-typedef struct inst {
-    int model;
-    float pos[3], dir[3];               /* where, which way its x points (level) */
-    float pitch, roll;                  /* degrees: the bow up, the right side down */
-} inst;
-
-#define MAX_INST 40
-
 static float bob(float t, float f, float ph) { return sinf(2 * PI_F * f * t + ph); }
 
-static int instances(harb *s, float t, inst *out)
+/* Where a boat under way is at time t (and which way it heads): the ferry, the tug, the two sloops under sail. */
+enum { BOAT_FERRY, BOAT_TUG, BOAT_SAIL0, BOAT_SAIL1 };
+static void boat_at(const harb *s, int boat, float t, float *pos, float *dir)
+{
+    (void)s;
+    switch (boat) {
+    case BOAT_FERRY:
+        ferry_at(t, pos, dir);
+        break;
+    case BOAT_TUG:                      /* up the basin past the ship, weaving a little */
+        v3(pos, 34.0f + 6.0f * sinf(t * 0.08f), 0, 126.0f - 3.1f * t);
+        v3(dir, 0.48f * cosf(t * 0.08f), 0, -3.1f);
+        norm3f(dir);
+        break;
+    default: {                          /* close-hauled off the breakwater, westward */
+        int k = boat - BOAT_SAIL0;
+        v3(pos, (k ? 140.0f : -60.0f) - 3.2f * t, 0, k ? 332.0f : 245.0f + 0.384f * t);
+        v3(dir, -1, 0, 0.12f);
+        norm3f(dir);
+        break;
+    }
+    }
+}
+
+static int instances(harb *s, float t, const float *eye, inst *out)
 {
     int n = 0, k;
     inst *q;
+#define NEW(mod, b, sp) (q = &out[n++], memset(q, 0, sizeof *q), q->base = (mod), q->boat = (b), q->speed = (sp))
     /* the ferry */
-    q = &out[n++];
-    q->model = HB_MOD_FERRY;
-    ferry_at(t, q->pos, q->dir);
+    NEW(HB_MOD_FERRY, BOAT_FERRY, ferry_u(t) < FERRY_KEYS - 1.05f ? 1.0f : 0.0f);
+    boat_at(s, BOAT_FERRY, t, q->pos, q->dir);
     q->pos[1] = -s->models[HB_MOD_FERRY].m.draft + 0.06f * bob(t, 0.11f, 0.3f);
     q->pitch = 0.35f * bob(t, 0.09f, 1.0f);
     q->roll = 0.5f * bob(t, 0.07f, 2.0f);
     /* the ship, moored; its cargo */
     for (k = 0; k < 2; k++) {
-        q = &out[n++];
-        q->model = k ? HB_MOD_CARGO : HB_MOD_SHIP;
+        NEW(k ? HB_MOD_CARGO : HB_MOD_SHIP, -1, 0);
         v3(q->pos, HB_SHIP_X, -s->models[HB_MOD_SHIP].m.draft, HB_SHIP_Z);
         v3(q->dir, 0, 0, -1);
-        q->pitch = q->roll = 0;
     }
     /* the tug, up the basin past the ship */
-    q = &out[n++];
-    q->model = HB_MOD_TUG;
-    v3(q->pos, 34.0f + 6.0f * sinf(t * 0.08f), -s->models[HB_MOD_TUG].m.draft + 0.05f * bob(t, 0.2f, 0), 126.0f - 3.1f * t);
-    v3(q->dir, 0.08f * cosf(t * 0.08f), 0, -1);
+    NEW(HB_MOD_TUG, BOAT_TUG, 0.7f);
+    boat_at(s, BOAT_TUG, t, q->pos, q->dir);
+    q->pos[1] = -s->models[HB_MOD_TUG].m.draft + 0.05f * bob(t, 0.2f, 0);
     q->pitch = 0.6f * bob(t, 0.16f, 0.5f);
     q->roll = 0.9f * bob(t, 0.13f, 1.7f);
     /* the fishing boats, moored along the quay, bows east */
     for (k = 0; k < HB_FISH; k++) {
-        q = &out[n++];
-        q->model = HB_MOD_FISH0 + k % 3;
-        v3(q->pos, hb_fish_x[k], -s->models[q->model].m.draft + 0.09f * bob(t, 0.23f + 0.02f * k, 1.3f * k), HB_FISH_Z);
+        NEW(HB_MOD_FISH0 + k % 3, -1, 0);
+        v3(q->pos, hb_fish_x[k], -s->models[q->base].m.draft + 0.09f * bob(t, 0.23f + 0.02f * k, 1.3f * k), HB_FISH_Z);
         v3(q->dir, 1, 0, 0);
         q->pitch = 0.8f * bob(t, 0.19f + 0.015f * k, 0.7f * k);
         q->roll = 2.0f * bob(t, 0.15f + 0.02f * k, 2.1f * k);
     }
-    /* the sailing boats: moored at the pontoon, and two under sail off the breakwater */
+    /* the sailing boats: moored at the pontoon (sails furled), and two under sail off the breakwater */
     for (k = 0; k < HB_SAIL_MOORED; k++) {
-        q = &out[n++];
-        q->model = HB_MOD_SAIL;
-        v3(q->pos, HB_PONTOON_X + (k & 1 ? 3.6f : -3.6f), -s->models[HB_MOD_SAIL].m.draft + 0.07f * bob(t, 0.27f, k * 1.1f),
+        NEW(HB_MOD_SLOOP, -1, 0);
+        v3(q->pos, HB_PONTOON_X + (k & 1 ? 3.6f : -3.6f), -s->models[HB_MOD_SLOOP].m.draft + 0.07f * bob(t, 0.27f, k * 1.1f),
            -26.0f + 14.0f * (k >> 1));
         v3(q->dir, 0, 0, 1);
         q->pitch = 1.0f * bob(t, 0.21f, k * 0.9f);
         q->roll = 2.5f * bob(t, 0.17f, k * 1.7f);
     }
     for (k = 0; k < 2; k++) {
-        q = &out[n++];
-        q->model = HB_MOD_SAIL;
-        v3(q->pos, (k ? 140.0f : -60.0f) - 3.2f * t, -s->models[HB_MOD_SAIL].m.draft + 0.1f * bob(t, 0.25f, k), k ? 332.0f : 245.0f);
-        v3(q->dir, -1, 0, 0.12f);
+        NEW(HB_MOD_SAIL, BOAT_SAIL0 + k, 0.5f);
+        boat_at(s, BOAT_SAIL0 + k, t, q->pos, q->dir);
+        q->pos[1] = -s->models[HB_MOD_SAIL].m.draft + 0.1f * bob(t, 0.25f, k);
         q->pitch = 1.5f * bob(t, 0.22f, k);
         q->roll = -14.0f + 2.0f * bob(t, 0.18f, k + 1);   /* heeled by the breeze from the south */
     }
     /* the cranes' trolleys, out over the ship and back */
     for (k = 0; k < HB_CRANES; k++) {
-        q = &out[n++];
-        q->model = HB_MOD_TROLLEY;
+        NEW(HB_MOD_TROLLEY, -1, 0);
         v3(q->pos, 66.0f + 34.0f * sinf(t * 0.21f + 2.1f * k), HB_CRANE_BOOM_Y - 0.2f, hb_crane_z[k]);
         v3(q->dir, 1, 0, 0);
-        q->pitch = q->roll = 0;
     }
     /* the straddle carriers along the yard's lanes */
     for (k = 0; k < 2; k++) {
         float ph = fmodf(t * 4.2f / 130.0f + 0.37f * k, 2.0f), x = ph < 1 ? 122.0f + 130.0f * ph : 122.0f + 130.0f * (2 - ph);
-        q = &out[n++];
-        q->model = HB_MOD_STRADDLE;
+        NEW(HB_MOD_STRADDLE, -1, 0);
         v3(q->pos, x, HB_QUAY_Y, k ? 8.0f : -50.0f);
         v3(q->dir, ph < 1 ? 1.0f : -1.0f, 0, 0);
-        q->pitch = q->roll = 0;
     }
     /* the buoys at the mouth */
     for (k = 0; k < 2; k++) {
-        q = &out[n++];
-        q->model = k ? HB_MOD_BUOY_G : HB_MOD_BUOY_R;
+        NEW(k ? HB_MOD_BUOY_G : HB_MOD_BUOY_R, -1, 0);
         v3(q->pos, k ? 92.0f : 54.0f, 0.15f * bob(t, 0.3f, k * 2.0f), k ? 120.0f : 150.0f);
         v3(q->dir, 1, 0, 0);
         q->pitch = 4.0f * bob(t, 0.26f, k);
         q->roll = 4.0f * bob(t, 0.31f, k + 1.0f);
+    }
+#undef NEW
+    /* each one's level of detail by its distance */
+    for (k = 0; k < n; k++) {
+        const hb_model *m = &s->models[out[k].base].m;
+        float dx = out[k].pos[0] - eye[0], dy = out[k].pos[1] - eye[1], dz = out[k].pos[2] - eye[2];
+        out[k].model = out[k].base;
+        if (m->lod_dist > 0 && dx * dx + dy * dy + dz * dz > m->lod_dist * m->lod_dist)
+            out[k].model = HB_MOD_FAR(out[k].base);
     }
     return n;
 }
@@ -960,15 +1015,14 @@ static void inst_matrix(const inst *q, mat4 *m)
     m4_rotate_x(m, q->roll);
 }
 
-static void draw_models(harb *s, const r_cam *cam, const float pl[6][4], float t)
+static void draw_models(harb *s, const r_cam *cam, const float pl[6][4])
 {
     static const GLfloat sun_d[4] = { HB_SUN_R * 1.05f, HB_SUN_G * 1.05f, HB_SUN_B * 1.05f, 1 },
                          sun_s[4] = { 0.95f, 0.92f, 0.82f, 1 }, sky_d[4] = { 0.22f, 0.26f, 0.32f, 1 },
                          amb[4] = { HB_AMB_R * 0.80f, HB_AMB_G * 0.80f, HB_AMB_B * 0.80f, 1 }, zero[4] = { 0, 0, 0, 1 },
                          spec[4] = { 0.55f, 0.55f, 0.55f, 1 };
     GLfloat sun_p[4] = { HB_SUN_X, HB_SUN_Y, HB_SUN_Z, 0 }, sky_p[4] = { 0.15f, 1.0f, 0.1f, 0 };
-    inst list[MAX_INST];
-    int n = instances(s, t, list), k;
+    int k;
     r_cam_load(cam, NULL);              /* the lights' directions in eye space */
     glLightfv(GL_LIGHT0, GL_POSITION, sun_p);
     glLightfv(GL_LIGHT0, GL_DIFFUSE, sun_d);
@@ -986,24 +1040,31 @@ static void draw_models(harb *s, const r_cam *cam, const float pl[6][4], float t
     glEnable(GL_LIGHT1);
     glEnable(GL_LIGHTING);
     fog(s, 1, 0);
-    /* unit 0 the props atlas, unit 1 the reflection mixed in by the paint's gloss (the colour's alpha) */
+    /* unit 0 the props atlas over the lit colour, its alpha the atlas's (the rails cut out); unit 1 the reflection
+       mixed in by the paint's gloss (the vertex's alpha) */
     r_tex(0, s->tex[HB_T_PROPS]);
-    plain(0);
+    combine(0, GL_MODULATE, GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
+            GL_SRC_COLOR, 1.0f);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA_ARB, GL_TEXTURE);
     reflection_on(s, 1);
-    combine(1, GL_INTERPOLATE_ARB, GL_TEXTURE, GL_SRC_COLOR, GL_PREVIOUS_ARB, GL_SRC_COLOR, GL_PREVIOUS_ARB,
+    combine(1, GL_INTERPOLATE_ARB, GL_TEXTURE, GL_SRC_COLOR, GL_PREVIOUS_ARB, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
             GL_SRC_ALPHA, 1.0f);
-    for (k = 0; k < n; k++) {
-        const hmodel *m = &s->models[list[k].model];
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GEQUAL, 0.5f);
+    for (k = 0; k < s->ninst; k++) {
+        const hmodel *m = &s->models[s->list[k].model];
         mat4 mm;
-        if (!sphere_visible(pl, list[k].pos, m->m.radius))
+        if (!m->m.nindices || !sphere_visible(pl, s->list[k].pos, m->m.radius))
             continue;
-        inst_matrix(&list[k], &mm);
-        r_tex(0, list[k].model == HB_MOD_CARGO ? s->tex[HB_T_CONTAINER] : s->tex[HB_T_PROPS]);
+        inst_matrix(&s->list[k], &mm);
+        r_tex(0, s->list[k].base == HB_MOD_CARGO ? s->tex[HB_T_CONTAINER] : s->tex[HB_T_PROPS]);
         r_cam_load(cam, &mm);
         r_mesh_draw_map(&m->mesh, 0, -1, 1, 1);
     }
+    glDisable(GL_ALPHA_TEST);
     reflection_off(s, 1);
     plain(1);
+    plain(0);
     glDisable(GL_LIGHTING);
     glDisable(GL_LIGHT0);
     glDisable(GL_LIGHT1);
@@ -1013,151 +1074,527 @@ static void draw_models(harb *s, const r_cam *cam, const float pl[6][4], float t
 }
 
 /* ---- The water ---------------------------------------------------------------------------------------------- */
-/* The water's slope at (x, z): a few long, low swells crossing (a calm morning), each fading out where the
- * grid's vertices round the eye are too far apart to follow it (dist). The sparkle's normal map has the ripples. */
-static void wave_normal(float x, float z, float t, float dist, float *n)
+/* A grid laid over the screen each frame (a projected grid: its columns across the view, its rows up to the
+ * horizon, each vertex where its ray meets the sea, at most W_FAR out), so its vertices are as dense on the screen
+ * near as far. Two passes and the bands:
+ *   1  unit 0 the ripples' normal map DOT3 the vertex's vector: the sea's share per pixel, one less the Fresnel
+ *      term (the vertex's, in the vector's height) moved by the ripples (its other two parts: the way to the eye in
+ *      the map's plane), so the facets turned to the eye show the sea and those turned away the sky; unit 1 the
+ *      reflection (the cube map by GL_REFLECTION_MAP off the vertex's wave normal, or the hemisphere map at
+ *      coordinates computed here) INTERPOLATE with the sea's colour (the unit's constant) by that share
+ *   2  the sparkle, added: the normal map's second layer DOT3 a half-way vector (the sun's where its glitter can
+ *      reach the eye, a bright sky's ahead where the eye is low: small sharp glints), less a threshold, times four
+ *   3  over it, the bands (draw_bands): the water darker and clearer along the walls and round the hulls, the foam
+ *      where it meets them, the moving boats' wakes */
+
+/* the normal map's two layers: turned (radians), metres a tile, drifting (tiles a second) */
+static const float w_layer[2][4] = { { 0.54f, 7.3f, 0.011f, 0.017f }, { -0.82f, 4.1f, -0.019f, 0.013f } };
+static float wpos[W_ROWS + 1][W_COLS + 1][3];
+
+/* a layer's coordinates at (x, z) (less the eye's whole tiles: small numbers), and the map's u and v in the world */
+static void layer_uv(int l, float x, float z, float t, const float *base, float *uv, float *tu, float *tv)
 {
-    static const float w[4][4] = {      /* direction x, z (unit), wavelength m, slope */
-        { 0.80f, 0.60f, 90.0f, 0.030f }, { -0.30f, 0.95f, 61.0f, 0.026f }, { 0.97f, -0.24f, 37.0f, 0.022f },
-        { 0.45f, 0.89f, 23.0f, 0.018f },
+    float c = cosf(w_layer[l][0]), sn = sinf(w_layer[l][0]), sc = 1.0f / w_layer[l][1];
+    uv[0] = (x * c - z * sn) * sc + w_layer[l][2] * t - base[0];
+    uv[1] = (x * sn + z * c) * sc + w_layer[l][3] * t - base[1];
+    v3(tu, c, 0, -sn);
+    v3(tv, sn, 0, c);
+}
+
+/* The water's slope at (x, z): a few long, low swells crossing and a light chop from the south-south-east, each
+ * fading out where the grid's vertices are too far apart to follow it (spacing, metres). The normal map has the
+ * ripples. */
+static void wave_normal(float x, float z, float t, float spacing, float *n)
+{
+    static const float w[10][4] = {     /* direction x, z, wavelength m, slope */
+        { 0.80f, 0.60f, 90.0f, 0.010f }, { -0.30f, 0.95f, 61.0f, 0.010f }, { 0.97f, -0.24f, 37.0f, 0.018f },
+        { 0.45f, 0.89f, 23.0f, 0.021f },
+        { -0.26f, -0.97f, 13.0f, 0.030f }, { 0.42f, -0.91f, 9.1f, 0.036f }, { -0.68f, -0.73f, 6.7f, 0.040f },
+        { -0.05f, -1.00f, 4.9f, 0.045f }, { 0.71f, -0.70f, 3.7f, 0.045f }, { -0.90f, -0.44f, 2.9f, 0.040f },
     };
     float dx = 0, dz = 0, l;
     int k;
-    for (k = 0; k < 4; k++) {
-        float kk = 2 * PI_F / w[k][2], ph = kk * (w[k][0] * x + w[k][1] * z) - sqrtf(9.81f * kk) * t + k * 1.7f;
-        float a = w[k][3] / (1.0f + dist / (w[k][2] * 2.5f)), c = cosf(ph) * a;
-        dx += c * w[k][0];
-        dz += c * w[k][1];
+    for (k = 0; k < 10; k++) {
+        float il = 1.0f / sqrtf(w[k][0] * w[k][0] + w[k][1] * w[k][1]), ux = w[k][0] * il, uz = w[k][1] * il;
+        float kk = 2 * PI_F / w[k][2], ph = kk * (ux * x + uz * z) - sqrtf(9.81f * kk) * t + k * 1.7f;
+        float a = w[k][3] * smooth01((w[k][2] / spacing - 2.5f) / 2.5f), c = cosf(ph) * a;
+        dx += c * ux;
+        dz += c * uz;
     }
     v3(n, -dx, 1.0f, -dz);
     l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     n[0] /= l, n[1] /= l, n[2] /= l;
 }
 
-static void build_water(harb *s, const float *eye, const float *at, float fovy, float t)
+/* a vector in a layer's tangent space (u, v, the wave's normal), packed as a colour: 0.5 + 0.5 x */
+static void pack_tangent(uint8_t *rgba, const float *w, const float *tu, const float *tv, const float *n, float k)
+{
+    float u[3], v[3], du = dot3f(tu, n), dv = dot3f(tv, n);
+    int c;
+    for (c = 0; c < 3; c++)
+        u[c] = tu[c] - n[c] * du, v[c] = tv[c] - n[c] * dv;
+    rgba[0] = c8(0.5f + 0.5f * k * dot3f(w, u));
+    rgba[1] = c8(0.5f + 0.5f * k * dot3f(w, v));
+    rgba[2] = c8(0.5f + 0.5f * k * dot3f(w, n));
+    rgba[3] = 255;
+}
+
+/* The grid for this frame's view (0: no water in sight). */
+static int build_water(harb *s, const r_cam *cam, const float *eye, float fovy, float t)
 {
     static const float L[3] = { HB_SUN_X, HB_SUN_Y, HB_SUN_Z };
-    float f[3], rgt[3], pitch, span, hl;
-    int j, i, row0;
+    const float *m = cam->view.m;
+    float right[3], up[3], fwd[3], fh[3], lsky[3], th = tanf(0.5f * fovy * PI_F / 180.0f), tw, syh, top, lowc;
+    float base[2][2];
+    int i, j, k, row0;
     r_mesh *w = &s->water, *sp = &s->spark;
-    v3(f, at[0] - eye[0], 0, at[2] - eye[2]);
-    hl = sqrtf(f[0] * f[0] + f[2] * f[2]);
-    pitch = atan2f(at[1] - eye[1], hl);
-    if (hl < 1e-4f)
-        v3(f, 0, 0, -1);
-    else
-        f[0] /= hl, f[2] /= hl;
-    v3(rgt, -f[2], 0, f[0]);
-    /* the sector round the view: the horizontal half angle and a margin, all round when looking well down */
-    span = 0.5f * fovy * PI_F / 180.0f * ((float)gb.w / gb.h) + 0.5f + clampf(-pitch - 0.25f, 0, 1) * 2.5f;
-    if (span > PI_F)
-        span = PI_F;
+    tw = th * (float)gb.w / (float)gb.h;
+    v3(right, m[0], m[4], m[8]);
+    v3(up, m[1], m[5], m[9]);
+    v3(fwd, -m[2], -m[6], -m[10]);
     dyn_reset(w);
     dyn_reset(sp);
-    for (row0 = 0; row0 < W_RINGS; row0 += 7) {         /* chunks of 8 rings (8 x 29 vertices) a span */
-        int row1 = row0 + 7 < W_RINGS ? row0 + 7 : W_RINGS, base;
-        span_room(w, (row1 - row0 + 1) * (W_SEGS + 1));
-        span_room(sp, (row1 - row0 + 1) * (W_SEGS + 1));
-        base = w->nv;
-        for (j = row0; j <= row1; j++) {
-            float r = 0.6f + 2900.0f * powf((float)j / W_RINGS, 2.6f);
-            for (i = 0; i <= W_SEGS; i++) {
-                float a = -span + 2 * span * i / W_SEGS, d[3], p[3], n[3], v[3], dist, cv, fr, hh[3], fade, l, k2;
+    /* the horizon's row on the screen (the view never rolls: a level ray through the middle column) */
+    syh = up[1] > 1e-4f ? -fwd[1] / (th * up[1]) : (fwd[1] < 0 ? 2.0f : -2.0f);
+    if (syh < -1.02f)
+        return 0;
+    top = syh + 0.03f < 1.03f ? syh + 0.03f : 1.03f;
+    for (j = 0; j <= W_ROWS; j++) {
+        float sy = -1.03f + (top + 1.03f) * j / W_ROWS;
+        for (i = 0; i <= W_COLS; i++) {
+            float sx = -1.03f + 2.06f * i / W_COLS, d[3], hd, tt, *p = wpos[j][i];
+            for (k = 0; k < 3; k++)
+                d[k] = fwd[k] + sx * tw * right[k] + sy * th * up[k];
+            hd = sqrtf(d[0] * d[0] + d[2] * d[2]);
+            if (hd < 1e-6f)
+                hd = 1e-6f;
+            tt = d[1] < -1e-6f ? eye[1] / -d[1] : 1e30f;
+            if (tt * hd < W_FAR)
+                v3(p, eye[0] + d[0] * tt, 0, eye[2] + d[2] * tt);
+            else
+                v3(p, eye[0] + d[0] / hd * W_FAR, 0, eye[2] + d[2] / hd * W_FAR);
+        }
+    }
+    /* a bright sky ahead and high, whose glints a low eye sees on the near ripples */
+    v3(fh, fwd[0], 0, fwd[2]);
+    if (dot3f(fh, fh) < 1e-8f)
+        v3(fh, 0, 0, -1);
+    norm3f(fh);
+    v3(lsky, fh[0] * 0.57f, 0.82f, fh[2] * 0.57f);
+    lowc = 1.0f - smooth01((eye[1] - 7.0f) / 26.0f);
+    for (k = 0; k < 2; k++) {           /* (the layers' coordinates less the eye's whole tiles) */
+        float uv[2], tu[3], tv[3], zero[2] = { 0, 0 };
+        layer_uv(k, eye[0], eye[2], t, zero, uv, tu, tv);
+        base[k][0] = floorf(uv[0]), base[k][1] = floorf(uv[1]);
+    }
+    for (row0 = 0; row0 < W_ROWS; row0 += W_SPAN_ROWS) {
+        int row1 = row0 + W_SPAN_ROWS < W_ROWS ? row0 + W_SPAN_ROWS : W_ROWS, vb;
+        span_room(w, (row1 - row0 + 1) * (W_COLS + 1));
+        span_room(sp, (row1 - row0 + 1) * (W_COLS + 1));
+        vb = w->nv;
+        for (j = row0; j <= row1; j++)
+            for (i = 0; i <= W_COLS; i++) {
+                const float *p = wpos[j][i], *qa = wpos[j][i < W_COLS ? i + 1 : i - 1], *qb = wpos[j < W_ROWS ? j + 1 : j - 1][i];
+                float e[3], n[3], r[3], tu[3], tv[3], v1[3], hs[3], hk[3], hv[3], dist, spc, c, f, h, a, b, fade, g, den;
                 r_vtx *o = &w->v[w->nv++], *q = &sp->v[sp->nv++];
-                int c;
-                v3(d, f[0] * cosf(a) + rgt[0] * sinf(a), 0, f[2] * cosf(a) + rgt[2] * sinf(a));
-                v3(p, eye[0] + d[0] * r, 0, eye[2] + d[2] * r);
-                v3(v, eye[0] - p[0], eye[1], eye[2] - p[2]);
-                dist = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-                v[0] /= dist, v[1] /= dist, v[2] /= dist;
-                wave_normal(p[0], p[2], t, dist, n);
-                cv = clampf(n[0] * v[0] + n[1] * v[1] + n[2] * v[2], 0, 1);
-                fr = 1.0f - cv;
-                fr = 0.08f + 0.92f * fr * fr * fr * fr;
-                k2 = smooth01(dist / 700.0f);
+                spc = fmaxf(sqrtf((qa[0] - p[0]) * (qa[0] - p[0]) + (qa[2] - p[2]) * (qa[2] - p[2])),
+                            sqrtf((qb[0] - p[0]) * (qb[0] - p[0]) + (qb[2] - p[2]) * (qb[2] - p[2])));
+                v3(e, eye[0] - p[0], eye[1], eye[2] - p[2]);
+                dist = sqrtf(dot3f(e, e));
+                e[0] /= dist, e[1] /= dist, e[2] /= dist;
+                wave_normal(p[0], p[2], t, spc > 0.2f ? spc : 0.2f, n);
+                c = clampf(dot3f(e, n), 0, 1);
+                f = 1.0f - c;
+                f = 0.025f + 0.975f * f * f * f * f * f;        /* (Schlick's, water's 2.5% straight down) */
                 memcpy(o->pos, p, 12);
                 memcpy(o->nrm, n, 12);
-                o->rgba[0] = c8(lerpf(s->head.sea_rgb[0], s->head.sea_far_rgb[0], k2));
-                o->rgba[1] = c8(lerpf(s->head.sea_rgb[1], s->head.sea_far_rgb[1], k2));
-                o->rgba[2] = c8(lerpf(s->head.sea_rgb[2], s->head.sea_far_rgb[2], k2));
-                o->rgba[3] = c8(fr);
-                o->uv0[0] = p[0] / 6.0f, o->uv0[1] = p[2] / 6.0f;
-                o->uv1[0] = p[0] / 4.3f, o->uv1[1] = p[2] / 4.3f;
-                /* the sparkle: the half-way vector in the water's tangent space (x along u, z along v, y out),
-                   shortened near and far */
-                for (c = 0; c < 3; c++)
-                    hh[c] = L[c] + v[c];
-                l = sqrtf(hh[0] * hh[0] + hh[1] * hh[1] + hh[2] * hh[2]);
-                fade = smooth01((dist - 2.0f) / 12.0f) * (1.0f - smooth01((dist - 500.0f) / 900.0f)) * 0.985f;
+                /* pass 1: the eye's way in the map's plane (the ripples' contrast, less far off), the sea's share */
+                h = 0.9f * (1.0f - smooth01((dist - 200.0f) / 900.0f));
+                layer_uv(0, p[0], p[2], t, base[0], o->uv0, tu, tv);
+                v3(v1, e[0] * h, e[1] * h, e[2] * h);
+                pack_tangent(o->rgba, v1, tu, tv, n, 1.0f);
+                o->rgba[2] = c8(0.5f + 0.5f * (1.0f - f));      /* (the height: the sea's share, not h's) */
+                /* the hemisphere map's coordinates of the reflected ray (unit 1 without cube maps) */
+                for (k = 0; k < 3; k++)
+                    r[k] = 2 * c * n[k] - e[k];
+                den = 1.0f + (r[1] > -0.4f ? r[1] : -0.4f);
+                o->uv1[0] = 0.5f + 0.5f * r[0] / den / HB_HEMI_R;
+                o->uv1[1] = 0.5f + 0.5f * r[2] / den / HB_HEMI_R;
+                /* pass 2: the sparkle's half-way vector, the sun's where its glitter reaches the eye, else (a low eye)
+                   the bright sky's ahead */
                 *q = *o;
-                q->rgba[0] = c8(0.5f + 0.5f * hh[0] / l * fade);
-                q->rgba[1] = c8(0.5f + 0.5f * hh[2] / l * fade);
-                q->rgba[2] = c8(0.5f + 0.5f * hh[1] / l * fade);
-                q->rgba[3] = 255;
+                for (k = 0; k < 3; k++)
+                    hs[k] = L[k] + e[k], hk[k] = lsky[k] + e[k];
+                norm3f(hs);
+                norm3f(hk);
+                a = smooth01((dot3f(hs, n) - 0.62f) / 0.30f);
+                b = 0.65f * lowc * (1.0f - a) * smooth01((dist - 3.0f) / 6.0f) * (1.0f - smooth01((dist - 70.0f) / 130.0f));
+                fade = smooth01((dist - 2.0f) / 10.0f) * (1.0f - smooth01((dist - 450.0f) / 900.0f));
+                layer_uv(1, p[0], p[2], t, base[1], q->uv0, tu, tv);
+                if (a + b > 1e-3f) {
+                    for (k = 0; k < 3; k++)
+                        hv[k] = a * hs[k] + b * hk[k];
+                    norm3f(hv);
+                    g = fade * (a + 0.935f * b) / (a + b);
+                } else
+                    v3(hv, 0, 0, 0), g = 0;
+                pack_tangent(q->rgba, hv, tu, tv, n, g);
+                q->uv1[0] = p[0] * 0.113f + 0.009f * t, q->uv1[1] = p[2] * 0.107f - 0.007f * t;
+                q->uv1[0] -= floorf(eye[0] * 0.113f), q->uv1[1] -= floorf(eye[2] * 0.107f);
             }
-        }
         for (j = 0; j < row1 - row0; j++)
-            for (i = 0; i < W_SEGS; i++) {
-                int a = base + j * (W_SEGS + 1) + i, b = a + W_SEGS + 1;
-                /* (anticlockwise from above: the ring further out is b) */
-                w->idx[w->ni++] = (uint16_t)a, w->idx[w->ni++] = (uint16_t)(b + 1), w->idx[w->ni++] = (uint16_t)b;
-                w->idx[w->ni++] = (uint16_t)a, w->idx[w->ni++] = (uint16_t)(a + 1), w->idx[w->ni++] = (uint16_t)(b + 1);
-                sp->idx[sp->ni++] = (uint16_t)a, sp->idx[sp->ni++] = (uint16_t)(b + 1), sp->idx[sp->ni++] = (uint16_t)b;
-                sp->idx[sp->ni++] = (uint16_t)a, sp->idx[sp->ni++] = (uint16_t)(a + 1), sp->idx[sp->ni++] = (uint16_t)(b + 1);
+            for (i = 0; i < W_COLS; i++) {
+                int ia = vb + j * (W_COLS + 1) + i, ib = ia + W_COLS + 1;
+                w->idx[w->ni++] = (uint16_t)ia, w->idx[w->ni++] = (uint16_t)(ia + 1), w->idx[w->ni++] = (uint16_t)(ib + 1);
+                w->idx[w->ni++] = (uint16_t)ia, w->idx[w->ni++] = (uint16_t)(ib + 1), w->idx[w->ni++] = (uint16_t)ib;
+                sp->idx[sp->ni++] = (uint16_t)ia, sp->idx[sp->ni++] = (uint16_t)(ia + 1), sp->idx[sp->ni++] = (uint16_t)(ib + 1);
+                sp->idx[sp->ni++] = (uint16_t)ia, sp->idx[sp->ni++] = (uint16_t)(ib + 1), sp->idx[sp->ni++] = (uint16_t)ib;
             }
-        if (row1 == W_RINGS)
+        if (row1 == W_ROWS)
             break;
-        row0 = row1 - 7;            /* (the next chunk starts on this one's last ring) */
+        row0 = row1 - W_SPAN_ROWS;      /* (the next chunk starts on this one's last row) */
     }
     span_close(w);
     span_close(sp);
+    return 1;
 }
 
-static void draw_water(harb *s, const r_cam *cam, float t)
+/* ---- The bands: darker water and foam along the walls and round the hulls, the wakes ---------------------------- */
+/* a quad at the water (corners p in order, their colours and coordinates) */
+static void band_quad4(r_mesh *d, const float (*p)[3], const uint8_t (*c)[4], const float (*uv)[2])
 {
+    int k, base;
+    if (d->nv + 4 > d->max_v || d->ni + 6 > d->max_i)
+        return;
+    span_room(d, 4);
+    base = d->nv;
+    for (k = 0; k < 4; k++) {
+        r_vtx *o = &d->v[d->nv++];
+        v3(o->pos, p[k][0], 0.02f, p[k][2]);
+        v3(o->nrm, 0, 1, 0);
+        memcpy(o->rgba, c[k], 4);
+        o->uv0[0] = uv[k][0], o->uv0[1] = uv[k][1];
+        o->uv1[0] = o->uv1[1] = 0;
+    }
+    d->idx[d->ni++] = (uint16_t)base, d->idx[d->ni++] = (uint16_t)(base + 1), d->idx[d->ni++] = (uint16_t)(base + 2);
+    d->idx[d->ni++] = (uint16_t)base, d->idx[d->ni++] = (uint16_t)(base + 2), d->idx[d->ni++] = (uint16_t)(base + 3);
+}
+
+static void band_quad(r_mesh *d, const float *a0, const float *a1, const float *b0, const float *b1, const uint8_t *ca,
+                      const uint8_t *cb, float u0, float u1, float va, float vb)
+{
+    /* a0 a1 the inner edge, b0 b1 the outer (colours ca inside, cb out) */
+    float p[4][3], uv[4][2];
+    uint8_t c[4][4];
+    memcpy(p[0], a0, 12), memcpy(p[1], a1, 12), memcpy(p[2], b1, 12), memcpy(p[3], b0, 12);
+    memcpy(c[0], ca, 4), memcpy(c[1], ca, 4), memcpy(c[2], cb, 4), memcpy(c[3], cb, 4);
+    uv[0][0] = u0, uv[0][1] = va, uv[1][0] = u1, uv[1][1] = va, uv[2][0] = u1, uv[2][1] = vb, uv[3][0] = u0, uv[3][1] = vb;
+    band_quad4(d, (const float (*)[3])p, (const uint8_t (*)[4])c, (const float (*)[2])uv);
+}
+
+/* What a wall's or a hull's reflection does to the water at p: the water's colour with the wall (w) in its mirror
+ * over the same with the sky there, at the point's Fresnel term (the water flat): the factor multiplied in. */
+static void mirror_ratio(const harb *s, const float *p, const float *eye, const float *w, uint8_t *rgba)
+{
+    static const float hor[3] = { 0.74f, 0.85f, 0.96f }, zen[3] = { 0.20f, 0.44f, 0.84f };
+    float e[3], d, c, f, k;
+    int ch;
+    v3(e, eye[0] - p[0], eye[1], eye[2] - p[2]);
+    d = sqrtf(dot3f(e, e));
+    c = d > 1e-4f ? e[1] / d : 1.0f;
+    f = 1.0f - c;
+    f = 0.025f + 0.975f * f * f * f * f * f;
+    k = powf(clampf(c, 0, 1), 0.55f);
+    for (ch = 0; ch < 3; ch++) {
+        float sea = s->head.sea_rgb[ch] * (1.0f - f), sky = lerpf(hor[ch], zen[ch], k);
+        rgba[ch] = c8(clampf((sea + w[ch] * f) / (sea + sky * f), 0.3f, 1.0f));
+    }
+    rgba[3] = 255;
+}
+
+static void rgb_of(uint32_t c, float *o)
+{
+    o[0] = ((c >> 16) & 255) / 255.0f, o[1] = ((c >> 8) & 255) / 255.0f, o[2] = (c & 255) / 255.0f;
+}
+
+/* A reflection's footprint from p (its foot, n its outward way): toward the eye as far as the mirror puts a top
+ * that high (the eye at height h sees a top t over the water at distance D reflected D t / (h + t) nearer) */
+static void mirror_reach(const float *p, const float *eye, float top, float cap, float *mid, float *far_)
+{
+    float dx = eye[0] - p[0], dz = eye[2] - p[2], d = sqrtf(dx * dx + dz * dz), l;
+    if (d < 1e-3f)
+        d = 1e-3f;
+    l = d * top / (eye[1] + top);
+    l = l < 0.95f * d ? l : 0.95f * d;
+    l = l < cap ? l : cap;
+    v3(mid, p[0] + dx / d * l * 0.7f, 0, p[2] + dz / d * l * 0.7f);
+    v3(far_, p[0] + dx / d * l, 0, p[2] + dz / d * l);
+}
+
+/* The water darker where a wall's reflection lies (the eye on its water side), a piece at a time */
+static void wall_band(harb *s, const hb_shore *w, const float pl[6][4], const float *eye)
+{
+    static const uint8_t white[4] = { 255, 255, 255, 255 };
+    static const float uv0[4][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
+    float len, wc[3], c[3], cap = 160.0f, P[32][3], M[32][3], O[32][3], I[32][3];
+    uint8_t col[32][4];
+    int n, k;
+    if ((eye[0] - w->a[0]) * w->out[0] + (eye[2] - w->a[1]) * w->out[1] < 0.5f)
+        return;
+    len = sqrtf((w->b[0] - w->a[0]) * (w->b[0] - w->a[0]) + (w->b[1] - w->a[1]) * (w->b[1] - w->a[1]));
+    v3(c, 0.5f * (w->a[0] + w->b[0]), 0, 0.5f * (w->a[1] + w->b[1]));
+    if (!sphere_visible(pl, c, 0.5f * len + cap))
+        return;
+    rgb_of(w->rgb, wc);
+    n = (int)ceilf(len / 14.0f);
+    n = n < 1 ? 1 : n > 31 ? 31 : n;
+    for (k = 0; k <= n; k++) {
+        float q[3];
+        v3(P[k], lerpf(w->a[0], w->b[0], (float)k / n), 0, lerpf(w->a[1], w->b[1], (float)k / n));
+        v3(I[k], P[k][0] - w->out[0] * 0.06f, 0, P[k][2] - w->out[1] * 0.06f);
+        mirror_reach(P[k], eye, w->top, cap, M[k], O[k]);
+        v3(q, lerpf(P[k][0], M[k][0], 0.5f), 0, lerpf(P[k][2], M[k][2], 0.5f));
+        mirror_ratio(s, q, eye, wc, col[k]);
+    }
+    for (k = 0; k < n; k++) {
+        float p4[4][3];
+        uint8_t c4[4][4];
+        memcpy(p4[0], I[k], 12), memcpy(p4[1], I[k + 1], 12), memcpy(p4[2], M[k + 1], 12), memcpy(p4[3], M[k], 12);
+        memcpy(c4[0], col[k], 4), memcpy(c4[1], col[k + 1], 4), memcpy(c4[2], col[k + 1], 4), memcpy(c4[3], col[k], 4);
+        band_quad4(&s->band, (const float (*)[3])p4, (const uint8_t (*)[4])c4, uv0);
+        memcpy(p4[0], M[k], 12), memcpy(p4[1], M[k + 1], 12), memcpy(p4[2], O[k + 1], 12), memcpy(p4[3], O[k], 12);
+        memcpy(c4[2], white, 4), memcpy(c4[3], white, 4);
+        band_quad4(&s->band, (const float (*)[3])p4, (const uint8_t (*)[4])c4, uv0);
+    }
+}
+
+/* the outline of a model's waterline, in the world: npt points round it (and each one's outward normal) */
+#define BAND_PTS 24
+static int waterline(const hb_model *m, const inst *q, float (*pt)[3], float (*nm)[3])
+{
+    float fx = q->dir[0], fz = q->dir[2], fl = sqrtf(fx * fx + fz * fz), loc[BAND_PTS][2];
+    int n = 0, i, side, st = m->wl_half_len > 20.0f ? 9 : 5;
+    if (fl < 1e-6f)
+        fx = 1, fz = 0, fl = 1;
+    fx /= fl, fz /= fl;
+    if (m->wl_half_len <= 0) {          /* a buoy: a circle */
+        for (i = 0; i < 10; i++)
+            loc[n][0] = m->wl_half_beam * cosf(2 * PI_F * i / 10), loc[n++][1] = m->wl_half_beam * sinf(2 * PI_F * i / 10);
+    } else
+        for (side = 1; side >= -1; side -= 2)
+            for (i = 0; i <= st; i++) {
+                float xn = side > 0 ? -1.0f + 2.0f * i / st : 1.0f - 2.0f * i / st, f;
+                if (side < 0 && i == 0)
+                    continue;           /* (the bow once) */
+                if (xn >= 0)
+                    f = sqrtf(clampf(1.0f - powf(xn, 2.4f), 0, 1));
+                else
+                    f = m->wl_transom + (1.0f - m->wl_transom) * sqrtf(clampf(1.0f - powf(-xn, 5.0f), 0, 1));
+                loc[n][0] = m->wl_mid + xn * m->wl_half_len;
+                loc[n++][1] = side * m->wl_half_beam * f;
+            }
+    for (i = 0; i < n; i++) {
+        const float *a = loc[(i + n - 1) % n], *b = loc[(i + 1) % n];
+        float tx = b[0] - a[0], tz = b[1] - a[1], ox = -tz, oz = tx, ol = sqrtf(ox * ox + oz * oz);
+        if (ol < 1e-6f)
+            ox = loc[i][0], oz = loc[i][1], ol = sqrtf(ox * ox + oz * oz) + 1e-6f;
+        ox /= ol, oz /= ol;
+        /* model x forward, z right: the world's at + fwd x + right z (right = (-fz, fx)) */
+        v3(pt[i], q->pos[0] + fx * loc[i][0] - fz * loc[i][1], 0, q->pos[2] + fz * loc[i][0] + fx * loc[i][1]);
+        v3(nm[i], fx * ox - fz * oz, 0, fz * ox + fx * oz);
+    }
+    return n;
+}
+
+/* Round a hull: its reflection's footprint (the outline's sides that face the eye, swept toward it) darkening the
+ * water, and the foam at its waterline (wider forward when it moves: its bow wave). */
+static void hull_bands(harb *s, const hb_model *m, const inst *q, const float *eye)
+{
+    static const uint8_t white[4] = { 255, 255, 255, 255 }, fo_in[4] = { 244, 248, 250, 240 },
+                         fo_out[4] = { 244, 248, 250, 0 };
+    static const float uv0[4][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
+    float pt[BAND_PTS][3], nm[BAND_PTS][3], M[BAND_PTS][3], O[BAND_PTS][3], wc[3], u = 0;
+    float wf = clampf(0.10f * m->wl_half_beam + 0.40f, 0.4f, 1.4f);
+    uint8_t col[BAND_PTS][4];
+    int n = waterline(m, q, pt, nm), i;
+    rgb_of(m->wl_rgb, wc);
+    for (i = 0; i < n; i++) {
+        float qq[3];
+        mirror_reach(pt[i], eye, m->wl_top, 90.0f, M[i], O[i]);
+        v3(qq, lerpf(pt[i][0], M[i][0], 0.5f), 0, lerpf(pt[i][2], M[i][2], 0.5f));
+        mirror_ratio(s, qq, eye, wc, col[i]);
+    }
+    for (i = 0; i < n; i++) {
+        int j = (i + 1) % n, c;
+        float a0[3], a1[3], f0[3], f1[3], len, bow0, bow1, mx = pt[i][0] + pt[j][0], mz = pt[i][2] + pt[j][2];
+        float ex = eye[0] - 0.5f * mx, ez = eye[2] - 0.5f * mz;
+        for (c = 0; c < 3; c += 2)
+            a0[c] = pt[i][c] - nm[i][c] * 0.15f, a1[c] = pt[j][c] - nm[j][c] * 0.15f;
+        a0[1] = a1[1] = 0;
+        if ((nm[i][0] + nm[j][0]) * ex + (nm[i][2] + nm[j][2]) * ez > 0) {    /* (this side faces the eye) */
+            float p4[4][3];
+            uint8_t c4[4][4];
+            memcpy(p4[0], a0, 12), memcpy(p4[1], a1, 12), memcpy(p4[2], M[j], 12), memcpy(p4[3], M[i], 12);
+            memcpy(c4[0], col[i], 4), memcpy(c4[1], col[j], 4), memcpy(c4[2], col[j], 4), memcpy(c4[3], col[i], 4);
+            band_quad4(&s->band, (const float (*)[3])p4, (const uint8_t (*)[4])c4, uv0);
+            memcpy(p4[0], M[i], 12), memcpy(p4[1], M[j], 12), memcpy(p4[2], O[j], 12), memcpy(p4[3], O[i], 12);
+            memcpy(c4[0], col[i], 4), memcpy(c4[1], col[j], 4), memcpy(c4[2], white, 4), memcpy(c4[3], white, 4);
+            band_quad4(&s->band, (const float (*)[3])p4, (const uint8_t (*)[4])c4, uv0);
+        }
+        /* the moving boats push a bow wave: wider foam forward */
+        bow0 = 1.0f + q->speed * 0.35f * clampf((dot3f(nm[i], q->dir) + 0.2f), 0, 1.2f);
+        bow1 = 1.0f + q->speed * 0.35f * clampf((dot3f(nm[j], q->dir) + 0.2f), 0, 1.2f);
+        for (c = 0; c < 3; c += 2)
+            f0[c] = pt[i][c] + nm[i][c] * wf * bow0, f1[c] = pt[j][c] + nm[j][c] * wf * bow1;
+        f0[1] = f1[1] = 0;
+        len = sqrtf((pt[j][0] - pt[i][0]) * (pt[j][0] - pt[i][0]) + (pt[j][2] - pt[i][2]) * (pt[j][2] - pt[i][2]));
+        band_quad(&s->foam, a0, a1, f0, f1, fo_in, fo_out, u, u + len / 5.0f, 0.0f, 0.3f);
+        u += len / 5.0f;
+    }
+}
+
+/* A wake: the foam the boat left behind it along where it was (boat_at) over the last seconds: the churned trail
+ * from its stern, a little wider as it fades, and the two arms of its bow wave spreading at Kelvin's 19.5 degrees. */
+#define WAKE_N 14
+static void wake(harb *s, const hb_model *m, int boat, float t)
+{
+    float c[WAKE_N][3], d[WAKE_N][3], r[WAKE_N][3], run[WAKE_N], u = 0;
+    int k, j, side;
+    for (k = 0; k < WAKE_N; k++) {
+        boat_at(s, boat, t - 0.6f * k, c[k], d[k]);
+        v3(r[k], -d[k][2], 0, d[k][0]);
+        run[k] = k ? run[k - 1] + sqrtf((c[k][0] - c[k - 1][0]) * (c[k][0] - c[k - 1][0]) +
+                                        (c[k][2] - c[k - 1][2]) * (c[k][2] - c[k - 1][2])) : 0;
+    }
+    if (run[WAKE_N - 1] < 1.0f)         /* (still: none) */
+        return;
+    for (k = 0; k + 1 < WAKE_N; k++) {  /* the trail from the stern */
+        uint8_t ca[4] = { 238, 246, 246, 0 }, cb[4] = { 238, 246, 246, 0 };
+        float w0 = m->wl_half_beam * (0.70f + 0.07f * k), w1 = m->wl_half_beam * (0.70f + 0.07f * (k + 1)), a0[3], a1[3],
+              b0[3], b1[3], f0 = 1.0f - (float)k / (WAKE_N - 1), f1 = 1.0f - (float)(k + 1) / (WAKE_N - 1);
+        float st = m->wl_half_len * 0.95f - m->wl_mid;
+        ca[3] = c8(0.50f * f0 * f0), cb[3] = c8(0.50f * f1 * f1);
+        for (j = 0; j < 3; j += 2) {
+            float p0 = c[k][j] - d[k][j] * st, p1 = c[k + 1][j] - d[k + 1][j] * st;
+            a0[j] = p0 - r[k][j] * w0, a1[j] = p1 - r[k + 1][j] * w1;
+            b0[j] = p0 + r[k][j] * w0, b1[j] = p1 + r[k + 1][j] * w1;
+        }
+        a0[1] = a1[1] = b0[1] = b1[1] = 0;
+        band_quad(&s->foam, a0, a1, b0, b1, ca, cb, 0.15f, 0.85f, u, u + (run[k + 1] - run[k]) / 6.0f);
+        u += (run[k + 1] - run[k]) / 6.0f;
+    }
+    for (side = -1; side <= 1; side += 2)       /* the bow wave's arms */
+        for (k = 0, u = 0; k + 1 < WAKE_N; k++) {
+            uint8_t ca[4] = { 238, 246, 246, 0 }, cb[4] = { 238, 246, 246, 0 };
+            float o0 = side * (m->wl_half_beam + 0.354f * run[k]), o1 = side * (m->wl_half_beam + 0.354f * run[k + 1]);
+            float w0 = 0.5f + 0.06f * run[k], w1 = 0.5f + 0.06f * run[k + 1], a0[3], a1[3], b0[3], b1[3];
+            float f0 = 1.0f - (float)k / (WAKE_N - 1), f1 = 1.0f - (float)(k + 1) / (WAKE_N - 1);
+            float bow = m->wl_half_len * 0.6f + m->wl_mid;
+            ca[3] = c8(0.42f * f0), cb[3] = c8(0.42f * f1);
+            for (j = 0; j < 3; j += 2) {
+                float p0 = c[k][j] + d[k][j] * bow + r[k][j] * o0, p1 = c[k + 1][j] + d[k + 1][j] * bow + r[k + 1][j] * o1;
+                a0[j] = p0 - r[k][j] * w0, a1[j] = p1 - r[k + 1][j] * w1;
+                b0[j] = p0 + r[k][j] * w0, b1[j] = p1 + r[k + 1][j] * w1;
+            }
+            a0[1] = a1[1] = b0[1] = b1[1] = 0;
+            band_quad(&s->foam, a0, a1, b0, b1, ca, cb, 0.3f, 0.5f, u, u + (run[k + 1] - run[k]) / 5.0f);
+            u += (run[k + 1] - run[k]) / 5.0f;
+        }
+}
+
+static void build_bands(harb *s, const float pl[6][4], const float *eye, float t)
+{
+    int k;
+    dyn_reset(&s->band);
+    dyn_reset(&s->foam);
+    for (k = 0; k < s->nshore; k++)
+        wall_band(s, &s->shore[k], pl, eye);
+    for (k = 0; k < s->ninst; k++) {
+        const inst *q = &s->list[k];
+        const hb_model *m = &s->models[q->base].m;
+        float dx = q->pos[0] - eye[0], dz = q->pos[2] - eye[2], c[3];
+        if (m->wl_half_beam <= 0 || dx * dx + dz * dz > 360.0f * 360.0f)
+            continue;
+        v3(c, q->pos[0], 0, q->pos[2]);
+        if (q->boat >= 0 && sphere_visible(pl, c, m->wl_half_len * 3.0f + 40.0f))
+            wake(s, m, q->boat, t);
+        if (!sphere_visible(pl, c, m->wl_half_len + m->wl_half_beam + 60.0f))
+            continue;
+        hull_bands(s, m, q, eye);
+    }
+    span_close(&s->band);
+    span_close(&s->foam);
+}
+
+static void draw_water(harb *s, const r_cam *cam, float t, int water)
+{
+    GLfloat sea[4];
+    sea[0] = s->head.sea_rgb[0], sea[1] = s->head.sea_rgb[1], sea[2] = s->head.sea_rgb[2], sea[3] = 1;
     r_cam_load(cam, NULL);
     fog(s, 1, 0);
     r_cull(0);
-    /* the sea's colour and the reflection, mixed by the Fresnel alpha */
-    r_tex(1, 0);
-    reflection_on(s, 0);
-    combine(0, GL_INTERPOLATE_ARB, GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
-            GL_SRC_ALPHA, 1.0f);
-    r_mesh_draw_map(&s->water, -1, -1, 1, 1);
-    reflection_off(s, 0);
+    if (water) {
+        /* 1: the sea's colour and the reflection, mixed per pixel by the ripples' Fresnel term */
+        r_tex(0, s->tex[HB_N_WATER]);
+        combine(0, GL_DOT3_RGB_ARB, GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
+                GL_SRC_COLOR, 1.0f);
+        if (s->cube)
+            reflection_on(s, 1);
+        else
+            r_tex(1, s->tex[HB_T_HEMI]);
+        combine(1, GL_INTERPOLATE_ARB, GL_CONSTANT_ARB, GL_SRC_COLOR, GL_TEXTURE, GL_SRC_COLOR, GL_PREVIOUS_ARB,
+                GL_SRC_COLOR, 1.0f);
+        glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, sea);
+        r_mesh_draw_map(&s->water, 0, s->cube ? -1 : 1, 1, 1);
+        if (s->cube)
+            reflection_off(s, 1);
+        /* 2: the sparkle: the second layer's dot product with the half-way vector, less the threshold, times 4 */
+        r_tex(0, s->tex[HB_N_WATER]);
+        r_tex(1, s->tex[HB_T_SPARK]);
+        combine(1, GL_SUBTRACT_ARB, GL_PREVIOUS_ARB, GL_SRC_COLOR, GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
+                GL_SRC_COLOR, 4.0f);
+        r_blend(R_BLEND_ADD);
+        r_depth(1, 0);
+        fog(s, 1, 2);
+        r_mesh_draw_map(&s->spark, 0, 1, 0, 1);
+    }
+    /* 3: the bands over it: darker water (multiplied in), then the foam (blended, drifting a little) */
     plain(0);
-    /* the sparkle: the normal map's dot product with the half-way vector, less the scrolling threshold, times 4 */
-    r_tex(0, s->tex[HB_N_WATER]);
-    combine(0, GL_DOT3_RGB_ARB, GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
-            GL_SRC_COLOR, 1.0f);
-    glMatrixMode(GL_TEXTURE);           /* (turned off the grid's axes, a little larger: no rows of glints) */
-    glLoadIdentity();
-    glTranslatef(0.021f * t, 0.013f * t, 0);
-    glRotatef(31.0f, 0, 0, 1);
-    glScalef(0.8f, 0.8f, 1);
-    glMatrixMode(GL_MODELVIEW);
-    r_tex(1, s->tex[HB_T_SPARK]);
-    combine(1, GL_SUBTRACT_ARB, GL_PREVIOUS_ARB, GL_SRC_COLOR, GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
-            GL_SRC_COLOR, 4.0f);
-    r_unit(1);
+    plain(1);
+    r_tex(1, 0);
+    r_tex(0, 0);
+    r_depth(1, 0);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-1.0f, -2.0f);
+    r_blend(R_BLEND_MUL);
+    fog(s, 1, 1);
+    {
+        uint32_t t0 = dgk_gfx_tris;
+        if (s->band.ni)
+            r_mesh_draw_map(&s->band, -1, -1, 0, 1);
+        s->mat_tris[HB_M_COUNT + 2] += (int)(dgk_gfx_tris - t0);
+    }
+    r_tex(0, s->tex[HB_T_FOAM]);
+    r_blend(R_BLEND_ALPHA);
+    fog(s, 1, 0);
+    r_unit(0);
     glMatrixMode(GL_TEXTURE);
     glLoadIdentity();
-    glTranslatef(-0.017f * t, 0.029f * t, 0);
-    glRotatef(-47.0f, 0, 0, 1);
+    glTranslatef(0.06f * sinf(t * 0.7f), 0.05f * sinf(t * 1.1f + 0.4f), 0);
     glMatrixMode(GL_MODELVIEW);
-    r_blend(R_BLEND_ADD);
-    r_depth(1, 0);
-    fog(s, 1, 2);
-    r_mesh_draw_map(&s->spark, 0, 1, 0, 1);
+    draw_mat(s, HB_M_FOAM, 0);
+    if (s->foam.ni) {
+        uint32_t t0 = dgk_gfx_tris;
+        r_mesh_draw_map(&s->foam, 0, -1, 0, 1);
+        s->mat_tris[HB_M_COUNT + 2] += (int)(dgk_gfx_tris - t0);
+    }
+    glMatrixMode(GL_TEXTURE);
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+    glDisable(GL_POLYGON_OFFSET_FILL);
     r_blend(R_BLEND_OFF);
     r_depth(1, 1);
     fog(s, 1, 0);
-    r_unit(1);
-    glMatrixMode(GL_TEXTURE);
-    glLoadIdentity();
-    r_unit(0);
-    glLoadIdentity();
-    glMatrixMode(GL_MODELVIEW);
     plain(1);
     plain(0);
     r_tex(1, 0);
@@ -1242,10 +1679,13 @@ static void harb_frame(tctx *t, int f)
     draw_world(s, &cam);
     {
         uint32_t t0 = dgk_gfx_tris, t1, t2;
-        draw_models(s, &cam, pl, time);
+        s->ninst = instances(s, time, eye, s->list);
+        draw_models(s, &cam, pl);
         t1 = dgk_gfx_tris;
-        build_water(s, eye, at, fovy, time);
-        draw_water(s, &cam, time);
+        if (build_water(s, &cam, eye, fovy, time)) {
+            build_bands(s, pl, eye, time);
+            draw_water(s, &cam, time, 1);
+        }
         t2 = dgk_gfx_tris;
         s->mat_tris[HB_M_COUNT] = (int)(t1 - t0);
         s->mat_tris[HB_M_COUNT + 1] = (int)(t2 - t1);
@@ -1256,10 +1696,11 @@ static void harb_frame(tctx *t, int f)
         int draws = (int)(dgk_gfx_draws - draws0), tris = (int)(dgk_gfx_tris - tris0);
         if (s->log) {
             int *m = s->mat_tris;
-            dgk_log("HB-FRAME %d tris=%d draws=%d (bump %d %d %d lit %d %d %d %d %d %d props %d far %d models %d water %d)",
+            dgk_log("HB-FRAME %d tris=%d draws=%d (bump %d %d %d lit %d %d %d %d %d %d props %d far %d models %d water %d "
+                    "bands %d foam %d)",
                     f, tris, draws, m[HB_M_ASHLAR], m[HB_M_RUBBLE], m[HB_M_CONTAINER], m[HB_M_PAVING], m[HB_M_ASPHALT],
                     m[HB_M_GRASS], m[HB_M_FACADE], m[HB_M_ROOF], m[HB_M_SHED], m[HB_M_PROPS], m[HB_M_FAR],
-                    m[HB_M_COUNT], m[HB_M_COUNT + 1]);
+                    m[HB_M_COUNT], m[HB_M_COUNT + 1], m[HB_M_COUNT + 2], m[HB_M_FOAM]);
         }
         memset(s->mat_tris, 0, sizeof s->mat_tris);
         if (gb.phase == GB_PHASE_TIMED) {

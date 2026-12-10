@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 #define HB_PACK         "GHARB.PAK"
-#define HB_VERSION      1
+#define HB_VERSION      2
 #define HB_FRAMES       950             /* the story: 38 s at 25 frames a second */
 #define HB_FPS          25.0f
 
@@ -66,6 +66,7 @@ static const float hb_fish_x[HB_FISH] = { -60.0f, -41.0f, -22.0f, -3.0f, 17.0f, 
 #define HB_SEC_TEXTURES HB_FOURCC('H', 'B', 'T', 'X')   /* hb_tex[ntex], then their levels */
 #define HB_SEC_CUBE     HB_FOURCC('H', 'B', 'C', 'U')   /* the reflection: 6 faces of HB_CUBE x HB_CUBE RGB */
 #define HB_SEC_MODELS   HB_FOURCC('H', 'B', 'M', 'O')   /* hb_model[HB_MODELS] */
+#define HB_SEC_SHORE    HB_FOURCC('H', 'B', 'S', 'H')   /* hb_shore[]: the walls the water meets */
 
 /* A vertex, as GLBENCH's r_vtx (rmesh.h): 44 bytes. In the dot3 batches the colour is the sun's way in the
  * surface's tangent space (128 + 127 x the component: x along uv0's u, y along its v, z out of the surface), scaled
@@ -86,7 +87,9 @@ enum {
     HB_T_CLOUD, HB_T_GLOW,
     HB_N_ASHLAR, HB_N_RUBBLE, HB_N_CORR, HB_N_WATER,        /* normal maps */
     HB_T_SPARK,                 /* the sparkle's threshold: grey noise */
-    HB_T_SPHERE,                /* the reflection as a sphere map (no cube maps: the Quadro2) */
+    HB_T_SPHERE,                /* the boats' reflection as a sphere map (no cube maps: the Quadro2) */
+    HB_T_HEMI,                  /* the water's reflection without cube maps: the sky's hemisphere (below) */
+    HB_T_FOAM,                  /* foam along the walls and the hulls (DXT5) */
     HB_T_COUNT
 };
 enum { HB_FMT_DXT1, HB_FMT_DXT5, HB_FMT_RGB };
@@ -99,7 +102,12 @@ typedef struct hb_tex {
     uint8_t pad;
     uint32_t offset, size;      /* its levels' bytes, from the section's start */
 } hb_tex;
-#define HB_CUBE         128
+#define HB_CUBE         256
+/* The hemisphere map: the world's directions d round the up axis as a paraboloid's, s = d.x / (1 + d.y) and
+ * t = d.z / (1 + d.y), the square's edge at HB_HEMI_R (a little below the horizon); the texture's (0.5 + 0.5 s /
+ * HB_HEMI_R, 0.5 + 0.5 t / HB_HEMI_R). */
+#define HB_HEMI         512
+#define HB_HEMI_R       1.12f
 
 /* What a batch is drawn with.
  *   bumped (dot3)    unit 0 the normal map DOT3_RGB with the colour (the sun's way), unit 1 the base texture times
@@ -114,6 +122,7 @@ enum {
     HB_M_FAR,                   /* vertex-lit, HB_T_GRASS: the land past the town */
     HB_M_SKY,                   /* the dome: colours only */
     HB_M_CLOUDS,                /* HB_T_CLOUD, alpha blended */
+    HB_M_FOAM,                  /* foam where the water meets the walls: HB_T_FOAM, alpha blended, over the water */
     HB_M_COUNT
 };
 #define HB_M_BUMP_LAST  HB_M_CONTAINER
@@ -147,18 +156,37 @@ typedef struct hb_batch {
 } hb_batch;
 
 /* The models the test places each frame (lit by GL's lights, the boats' paint glossy): vertices in the model's
- * frame (x forward, y up, z to the right), the colour's alpha its gloss. Vertices and indices in HBVX and HBIX. */
+ * frame (x forward, y up, z to the right), the colour's alpha its gloss; the props atlas's alpha cuts out (rails).
+ * Vertices and indices in HBVX and HBIX. HB_MOD_SAIL is a sloop under sail, HB_MOD_SLOOP one moored, its sail
+ * furled. */
 enum {
     HB_MOD_FERRY, HB_MOD_TUG, HB_MOD_FISH0, HB_MOD_FISH1, HB_MOD_FISH2, HB_MOD_SAIL, HB_MOD_SHIP, HB_MOD_CARGO,
-    HB_MOD_TROLLEY, HB_MOD_STRADDLE, HB_MOD_BUOY_R, HB_MOD_BUOY_G, HB_MODELS
+    HB_MOD_TROLLEY, HB_MOD_STRADDLE, HB_MOD_BUOY_R, HB_MOD_BUOY_G, HB_MOD_SLOOP,
+    HB_MOD_COUNT,               /* then each one's far model (its level of detail from lod_dist on) */
+    HB_MODELS = 2 * HB_MOD_COUNT
 };
+#define HB_MOD_FAR(m)   (HB_MOD_COUNT + (m))
 typedef struct hb_model {
     uint32_t first_vertex, nverts, first_index, nindices;
     float radius;               /* about its origin: for culling */
     float half_len;             /* forward of its origin */
     float draft;                /* its keel under the water (the origin's depth afloat) */
-    float reserved[5];
+    /* its waterline, for the foam and the darker water round it: half its length and its beam, its middle's x, the
+     * transom's share of the beam (a buoy: wl_half_beam its radius, wl_half_len 0); wl_half_beam 0: not afloat */
+    float wl_half_len, wl_half_beam, wl_mid, wl_transom;
+    float wl_top;               /* its sides' height over the water (their reflection's) */
+    uint32_t wl_rgb;            /* their colour as the water mirrors it, lit (0xRRGGBB) */
+    float lod_dist;             /* HB_MOD_FAR(it) drawn from this far on (0: it alone, its far model empty) */
 } hb_model;
+
+/* A wall the water meets (the quays, the breakwater, the lighthouse's head): the test darkens the water where the
+ * wall's reflection lies, from its foot toward the eye as far as the mirror puts the wall's top. */
+typedef struct hb_shore {
+    float a[2], b[2];           /* its foot at the water, x and z, a to b */
+    float out[2];               /* the way into the water */
+    float top;                  /* its top over the water */
+    uint32_t rgb;               /* its face as the water mirrors it, lit (0xRRGGBB) */
+} hb_shore;
 
 /* The props atlas's gull frames (u0 v0 u1 v1): three wing beats. */
 #define HB_GULL_U0      0.625f

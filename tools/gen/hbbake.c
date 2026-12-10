@@ -510,39 +510,105 @@ void sky_colour(const float *d, float *out, int with_clouds)
 }
 
 /* ---- Reflections -------------------------------------------------------------------------------------------- */
-static void reflected(const float *eye, const float *d, float *out)
+/* What the water and the paint reflect: the sky (its gradient, the clouds, the sun's glow but not its disc: the
+ * sparkle draws the sun on the water) over a thin band of the skyline (the hills and the upper town, the land past
+ * ENV_NEAR metres of the basin's middle, its rise a little squashed, hazed); below the horizon the sea's own deep
+ * colour. Nothing near: a reflection baked at one point can't put the boats or the quays where the eye sees them
+ * (the test darkens the water along them instead). */
+#define ENV_NEAR 190.0f
+#define ENV_SQUASH 1.35f                /* the band's rise: its directions traced this much steeper */
+void env_colour(const float *eye, const float *d, float *out)
 {
-    int tri = -1;
-    float t = trace(eye, d, 2500.0f, 1, &tri);
-    static const float haze[3] = { 0.74f, 0.85f, 0.96f };
-    if (t > 0) {
-        const float *q = occ_tris + tri * 9;
-        float e1[3], e2[3], n[3], p[3], al[3], f, light[3], h;
-        uint32_t c = occ_col[tri];
-        int k;
-        v3(e1, q[3] - q[0], q[4] - q[1], q[5] - q[2]);
-        v3(e2, q[6] - q[0], q[7] - q[1], q[8] - q[2]);
-        cross3(n, e1, e2);
-        norm3(n);
-        if (dot3(n, d) > 0)
-            v3(n, -n[0], -n[1], -n[2]);
+    static const float zen[3] = { 0.20f, 0.44f, 0.84f }, hor[3] = { 0.74f, 0.85f, 0.96f },
+                       sea[3] = { 0.10f, 0.27f, 0.32f };
+    float el = d[1], s = dot3(d, SUN), t, g;
+    int k;
+    if (el < 0) {                       /* below the horizon: the sea, the haze at the horizon */
+        float q = clampf(-el * 6.0f, 0, 1);
         for (k = 0; k < 3; k++)
-            p[k] = eye[k] + d[k] * t;
-        al[0] = ((c >> 16) & 255) / 255.0f, al[1] = ((c >> 8) & 255) / 255.0f, al[2] = (c & 255) / 255.0f;
-        f = facing(dot3(n, SUN));
-        if (f > 0 && ray_blocked(p, SUN, 600.0f))
-            f = 0;
-        light[0] = HB_AMB_R * (0.8f + 0.2f * n[1]) + HB_SUN_R * f;
-        light[1] = HB_AMB_G * (0.8f + 0.2f * n[1]) + HB_SUN_G * f;
-        light[2] = HB_AMB_B * (0.8f + 0.2f * n[1]) + HB_SUN_B * f;
-        h = clampf((t - 250.0f) / 2200.0f, 0, 0.7f);
+            out[k] = lerpf(hor[k] * 0.92f, sea[k], q);
+        return;
+    }
+    t = powf(el, 0.55f);
+    for (k = 0; k < 3; k++)
+        out[k] = lerpf(hor[k], zen[k], t);
+    g = s > 0 ? powf(s, 12.0f) : 0;
+    out[0] += 0.18f * g, out[1] += 0.16f * g, out[2] += 0.10f * g;
+    for (k = 0; k < nclouds; k++) {     /* the clouds, as sky_colour has them */
+        const cloud *c = &clouds[k];
+        float az = atan2f(d[0], -d[2]), e = asinf(clampf(el, -1, 1)), da = az - c->az, u, v, rgb[3], a;
+        while (da > HB_PI) da -= 2 * HB_PI;
+        while (da < -HB_PI) da += 2 * HB_PI;
+        u = da * cosf(e) / c->w + 0.5f;
+        v = 0.5f - (e - c->el) / c->h;
+        if (u < 0 || u > 1 || v < 0 || v > 1)
+            continue;
+        a = cloud_tex((int)(c->seed & 3), u, v, rgb);
+        out[0] = lerpf(out[0], rgb[0], a);
+        out[1] = lerpf(out[1], rgb[1], a);
+        out[2] = lerpf(out[2], rgb[2], a);
+    }
+    if (el < 0.30f) {                   /* the skyline: the far land, traced from the eye */
+        float dd[3], hz = sqrtf(d[0] * d[0] + d[2] * d[2]), e2 = asinf(clampf(el, 0, 1)) * ENV_SQUASH, o[3];
+        int tri = -1;
+        float hit;
+        v3(dd, d[0] / hz * cosf(e2), sinf(e2), d[2] / hz * cosf(e2));
+        v3(o, eye[0] + dd[0] * ENV_NEAR, eye[1] + dd[1] * ENV_NEAR, eye[2] + dd[2] * ENV_NEAR);
+        hit = trace(o, dd, 2600.0f, 1, &tri);
+        if (hit > 0) {
+            const float *q = occ_tris + tri * 9;
+            float e1[3], e2v[3], n[3], p[3], al[3], f, light[3], h;
+            uint32_t c = occ_col[tri];
+            v3(e1, q[3] - q[0], q[4] - q[1], q[5] - q[2]);
+            v3(e2v, q[6] - q[0], q[7] - q[1], q[8] - q[2]);
+            cross3(n, e1, e2v);
+            norm3(n);
+            if (dot3(n, dd) > 0)
+                v3(n, -n[0], -n[1], -n[2]);
+            for (k = 0; k < 3; k++)
+                p[k] = o[k] + dd[k] * hit;
+            al[0] = ((c >> 16) & 255) / 255.0f, al[1] = ((c >> 8) & 255) / 255.0f, al[2] = (c & 255) / 255.0f;
+            f = facing(dot3(n, SUN));
+            if (f > 0 && ray_blocked(p, SUN, 600.0f))
+                f = 0;
+            light[0] = HB_AMB_R * (0.8f + 0.2f * n[1]) + HB_SUN_R * f;
+            light[1] = HB_AMB_G * (0.8f + 0.2f * n[1]) + HB_SUN_G * f;
+            light[2] = HB_AMB_B * (0.8f + 0.2f * n[1]) + HB_SUN_B * f;
+            /* the haze of the distance, and a reflection's own loss: the land a little darker and bluer */
+            h = clampf(0.18f + (hit + ENV_NEAR) / 2600.0f, 0, 0.75f);
+            for (k = 0; k < 3; k++)
+                out[k] = lerpf(clampf(al[k] * light[k] * 0.92f, 0, 1), hor[k] * 0.96f, h);
+        }
+    }
+}
+
+/* env_colour over a texel: 2 x 2 samples (crisp, not blurred), d(sx, sy) the direction at a point of it */
+static void env_texel(const float *eye, void (*dir)(float sx, float sy, const void *ctx, float *d), const void *ctx,
+                      float sx, float sy, float px, float *out)
+{
+    static const float j[4][2] = { { -0.25f, -0.25f }, { 0.25f, -0.25f }, { -0.25f, 0.25f }, { 0.25f, 0.25f } };
+    int i, k;
+    out[0] = out[1] = out[2] = 0;
+    for (i = 0; i < 4; i++) {
+        float d[3], c[3];
+        dir(sx + j[i][0] * px, sy + j[i][1] * px, ctx, d);
+        norm3(d);
+        env_colour(eye, d, c);
         for (k = 0; k < 3; k++)
-            out[k] = lerpf(clampf(al[k] * light[k], 0, 1), haze[k], h);
-    } else if (d[1] < 0) {
-        float s = clampf(-d[1] * 4, 0, 1);
-        out[0] = lerpf(haze[0], 0.10f, s), out[1] = lerpf(haze[1], 0.34f, s), out[2] = lerpf(haze[2], 0.42f, s);
-    } else
-        sky_colour(d, out, 1);
+            out[k] += 0.25f * c[k];
+    }
+}
+
+static void cube_dir(float sc, float tc, const void *ctx, float *d)
+{
+    switch (*(const int *)ctx) {        /* GL's faces: +x -x +y -y +z -z */
+    case 0: v3(d, 1, -tc, -sc); break;
+    case 1: v3(d, -1, -tc, sc); break;
+    case 2: v3(d, sc, 1, tc); break;
+    case 3: v3(d, sc, -1, -tc); break;
+    case 4: v3(d, sc, -tc, 1); break;
+    default: v3(d, -sc, -tc, -1); break;
+    }
 }
 
 void bake_cube(uint8_t *faces, int n, const float *eye)
@@ -551,48 +617,48 @@ void bake_cube(uint8_t *faces, int n, const float *eye)
     for (f = 0; f < 6; f++)
         for (y = 0; y < n; y++)
             for (x = 0; x < n; x++) {
-                float sc = 2.0f * (x + 0.5f) / n - 1.0f, tc = 2.0f * (y + 0.5f) / n - 1.0f, d[3], out[3];
-                switch (f) {            /* GL's faces: +x -x +y -y +z -z */
-                case 0: v3(d, 1, -tc, -sc); break;
-                case 1: v3(d, -1, -tc, sc); break;
-                case 2: v3(d, sc, 1, tc); break;
-                case 3: v3(d, sc, -1, -tc); break;
-                case 4: v3(d, sc, -tc, 1); break;
-                default: v3(d, -sc, -tc, -1); break;
-                }
-                norm3(d);
-                reflected(eye, d, out);
+                float out[3];
+                env_texel(eye, cube_dir, &f, 2.0f * (x + 0.5f) / n - 1.0f, 2.0f * (y + 0.5f) / n - 1.0f, 2.0f / n, out);
                 for (k = 0; k < 3; k++)
                     faces[(((size_t)f * n + y) * n + x) * 3 + k] = (uint8_t)(clampf(out[k], 0, 1) * 255.0f + 0.5f);
             }
-    {   /* softened a little, within each face (a 1-2-1 filter twice): the water's reflections aren't a mirror's */
-        uint8_t *tmp = (uint8_t *)malloc((size_t)n * n * 3);
-        int pass;
-        for (f = 0; f < 6; f++)
-            for (pass = 0; pass < 2; pass++) {
-                uint8_t *face = faces + (size_t)f * n * n * 3;
-                for (y = 0; y < n; y++)
-                    for (x = 0; x < n; x++)
-                        for (k = 0; k < 3; k++) {
-                            int x0 = x > 0 ? x - 1 : x, x1 = x < n - 1 ? x + 1 : x;
-                            tmp[((size_t)y * n + x) * 3 + k] = (uint8_t)((face[((size_t)y * n + x0) * 3 + k] +
-                                2 * face[((size_t)y * n + x) * 3 + k] + face[((size_t)y * n + x1) * 3 + k] + 2) / 4);
-                        }
-                for (y = 0; y < n; y++)
-                    for (x = 0; x < n; x++)
-                        for (k = 0; k < 3; k++) {
-                            int y0 = y > 0 ? y - 1 : y, y1 = y < n - 1 ? y + 1 : y;
-                            face[((size_t)y * n + x) * 3 + k] = (uint8_t)((tmp[((size_t)y0 * n + x) * 3 + k] +
-                                2 * tmp[((size_t)y * n + x) * 3 + k] + tmp[((size_t)y1 * n + x) * 3 + k] + 2) / 4);
-                        }
-            }
-        free(tmp);
-    }
     printf("harbgen: the cube map (%d x %d a face) baked\n", n, n);
+    fflush(stdout);
+}
+
+/* The hemisphere map (the water's reflection without cube maps): the world's directions round the up axis as a
+ * paraboloid's (s = x / (1 + y), t = z / (1 + y), over HB_HEMI_R: a little below the horizon inside the square),
+ * the test computing each water vertex's coordinates from its reflected ray (gharb.h). */
+static void hemi_dir(float s, float t, const void *ctx, float *d)
+{
+    float r2;
+    (void)ctx;
+    s *= HB_HEMI_R, t *= HB_HEMI_R;
+    r2 = s * s + t * t;
+    v3(d, 2 * s / (1 + r2), (1 - r2) / (1 + r2), 2 * t / (1 + r2));
+}
+
+void bake_hemi(gimage *im, int n, const float *eye)
+{
+    int x, y, k;
+    im->w = im->h = n;
+    im->bpp = 3;
+    im->flags = HB_IMG_CLAMP | HB_IMG_MIPMAP;
+    im->fmt = HB_FMT_RGB;
+    im->px = (uint8_t *)malloc((size_t)n * n * 3);
+    for (y = 0; y < n; y++)
+        for (x = 0; x < n; x++) {
+            float out[3];
+            env_texel(eye, hemi_dir, NULL, 2.0f * (x + 0.5f) / n - 1.0f, 2.0f * (y + 0.5f) / n - 1.0f, 2.0f / n, out);
+            for (k = 0; k < 3; k++)
+                im->px[((size_t)y * n + x) * 3 + k] = (uint8_t)(clampf(out[k], 0, 1) * 255.0f + 0.5f);
+        }
+    printf("harbgen: the hemisphere map (%d x %d) baked\n", n, n);
+    fflush(stdout);
 }
 
 /* GL_SPHERE_MAP's eye-space reflection at each texel, for a camera looking north over the basin and pitched 12
- * degrees down (the story's usual view) */
+ * degrees down (the story's usual view): the boats' paint without cube maps (the Quadro2) */
 void bake_sphere(gimage *im, int n, const float *eye)
 {
     float pitch = 12.0f * HB_PI / 180.0f, fwd[3], up[3], right[3] = { 1, 0, 0 };
@@ -616,12 +682,11 @@ void bake_sphere(gimage *im, int n, const float *eye)
             for (k = 0; k < 3; k++)
                 d[k] = right[k] * re[0] + up[k] * re[1] - fwd[k] * re[2];
             norm3(d);
-            reflected(eye, d, out);
+            env_colour(eye, d, out);
             /* toward the rim (grazing reflections, where a sphere map crowds the whole view behind into a thin
-               ring and a triangle's coordinates jump across it) only the sky's haze at the horizon: the far water
-               a calm pale sheet, as the cube map's is */
+               ring and a triangle's coordinates jump across it) only the sky's haze at the horizon */
             {
-                float q = smooth01((r2 - 0.55f) / 0.40f), hz[3], dh[3];
+                float q = smooth01((r2 - 0.62f) / 0.36f), hz[3], dh[3];
                 v3(dh, d[0], fmaxf(d[1], 0.0f) * 0.3f, d[2]);
                 norm3(dh);
                 sky_colour(dh, hz, 0);
@@ -631,22 +696,5 @@ void bake_sphere(gimage *im, int n, const float *eye)
             for (k = 0; k < 3; k++)
                 im->px[((size_t)y * n + x) * 3 + k] = (uint8_t)(clampf(out[k], 0, 1) * 255.0f + 0.5f);
         }
-    {   /* softened (a 1-2-1 filter, three times) */
-        uint8_t *tmp = (uint8_t *)malloc((size_t)n * n * 3);
-        int pass;
-        for (pass = 0; pass < 6; pass++) {
-            int vert = pass & 1;
-            for (y = 0; y < n; y++)
-                for (x = 0; x < n; x++)
-                    for (k = 0; k < 3; k++) {
-                        int a = vert ? (y > 0 ? y - 1 : y) : (x > 0 ? x - 1 : x), b = vert ? (y < n - 1 ? y + 1 : y) : (x < n - 1 ? x + 1 : x);
-                        const uint8_t *pa = vert ? im->px + ((size_t)a * n + x) * 3 : im->px + ((size_t)y * n + a) * 3;
-                        const uint8_t *pb = vert ? im->px + ((size_t)b * n + x) * 3 : im->px + ((size_t)y * n + b) * 3;
-                        tmp[((size_t)y * n + x) * 3 + k] = (uint8_t)((pa[k] + 2 * im->px[((size_t)y * n + x) * 3 + k] + pb[k] + 2) / 4);
-                    }
-            memcpy(im->px, tmp, (size_t)n * n * 3);
-        }
-        free(tmp);
-    }
     printf("harbgen: the sphere map (%d x %d) baked\n", n, n);
 }

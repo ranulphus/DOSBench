@@ -20,7 +20,7 @@
 
 /* The cells: what the test culls. The first PAGED have lightmap pages. */
 enum { C_TOWN_W, C_TOWN_E, C_QUAY_W, C_QUAY_E, C_TERM_N, C_TERM_S, C_BREAK, PAGED,
-       C_CRANE0 = PAGED, C_FAR_N = C_CRANE0 + HB_CRANES, C_FAR_W, C_FAR_E, C_SKY, ALLCELLS };
+       C_CRANE0 = PAGED, C_FAR_N = C_CRANE0 + HB_CRANES, C_FAR_W, C_FAR_E, C_SHORE, C_SKY, ALLCELLS };
 
 #define APRON_Z0  (-80.0f)              /* the apron's north edge: the hill and the town start here */
 #define TOWN_X0   (-270.0f)
@@ -1433,6 +1433,131 @@ static void make_clouds(void)
     }
 }
 
+/* ---- Where the water meets the walls and the coast --------------------------------------------------------- */
+/* Along a wall's foot from a to b at the water (out: the way into the water): foam for foam metres (HB_M_FOAM,
+ * HB_T_FOAM at 5 m a tile, its alpha from foam_a at the wall to none), in runs of at most 40 m; and, for a wall
+ * (top over the water, its face's albedo), its record for the test, which darkens the water where the wall's
+ * reflection lies (gharb.h's hb_shore). */
+static hb_shore walls[128];
+static int nwalls;
+
+static void shore_vtx(gbatch *b, const float *p, uint32_t rgb, uint8_t alpha, float u, float v)
+{
+    float up[3] = { 0, 1, 0 }, q[3];
+    int i;
+    v3(q, p[0], 0.02f, p[2]);
+    i = gv(b, q, up, rgb, u, v);
+    b->v[i].alpha = alpha;
+}
+
+static void shore(const float *a, const float *b, const float *out, float top, float foam, float foam_a, int tex)
+{
+    gbatch *bf = gb_get(C_SHORE, HB_M_FOAM, HB_LOD_ALL);
+    float d[3], len, u0 = (a[0] * 0.37f + a[2] * 0.61f) / 5.0f;
+    int n, k;
+    v3(d, b[0] - a[0], 0, b[2] - a[2]);
+    len = norm3(d);
+    n = (int)ceilf(len / 40.0f);
+    for (k = 0; k < n; k++) {
+        float f0 = len * k / n, f1 = len * (k + 1) / n, p0[3], p1[3], i0[3], i1[3], o0[3], o1[3];
+        int j, base;
+        for (j = 0; j < 3; j += 2) {
+            p0[j] = a[j] + d[j] * f0, p1[j] = a[j] + d[j] * f1;
+            i0[j] = p0[j] - out[j] * 0.06f, i1[j] = p1[j] - out[j] * 0.06f;
+            o0[j] = p0[j] + out[j] * foam, o1[j] = p1[j] + out[j] * foam;
+        }
+        p0[1] = p1[1] = i0[1] = i1[1] = o0[1] = o1[1] = 0;
+        base = bf->nv;
+        shore_vtx(bf, i0, 0xFFFFFFu, (uint8_t)(foam_a * 255.0f), u0 + f0 / 5.0f, 0);
+        shore_vtx(bf, i1, 0xFFFFFFu, (uint8_t)(foam_a * 255.0f), u0 + f1 / 5.0f, 0);
+        shore_vtx(bf, o1, 0xFFFFFFu, 0, u0 + f1 / 5.0f, foam / 5.0f);
+        shore_vtx(bf, o0, 0xFFFFFFu, 0, u0 + f0 / 5.0f, foam / 5.0f);
+        gtri(bf, base, base + 1, base + 2);
+        gtri(bf, base, base + 2, base + 3);
+    }
+    if (top > 0 && nwalls < (int)(sizeof walls / sizeof walls[0])) {
+        static const float sun[3] = { HB_SUN_X, HB_SUN_Y, HB_SUN_Z };
+        hb_shore *w = &walls[nwalls++];
+        float f = fmaxf(0.0f, dot3(out, sun)), amb[3] = { HB_AMB_R, HB_AMB_G, HB_AMB_B }, sl[3] = { HB_SUN_R, HB_SUN_G, HB_SUN_B };
+        uint32_t c = 0;
+        int ch;
+        w->a[0] = a[0], w->a[1] = a[2], w->b[0] = b[0], w->b[1] = b[2];
+        w->out[0] = out[0], w->out[1] = out[2];
+        w->top = top;
+        for (ch = 0; ch < 3; ch++)     /* (its foot in the shade of the water's edge: a little darker) */
+            c |= (uint32_t)clampf(albedo[tex][ch] * (amb[ch] * 0.85f + sl[ch] * f) * 0.85f * 255.0f + 0.5f, 0, 255)
+                 << (16 - 8 * ch);
+        w->rgb = c;
+    }
+}
+
+/* the natural coast past the harbour's walls: where the ground meets the sea at x (searching south from the land) */
+static float coast_at(float x)
+{
+    float z = coast_z(x) - 12.0f;
+    while (z < coast_z(x) + 40.0f && ground_h(x, z) > 0)
+        z += 0.5f;
+    return z;
+}
+
+static void build_shore(void)
+{
+    static const float S[3] = { 0, 0, 1 }, N[3] = { 0, 0, -1 }, E[3] = { 1, 0, 0 }, W[3] = { -1, 0, 0 };
+    float a[3], b[3], o[3];
+    int k;
+    /* the town quay, the west quay, the terminal's quay and its south end */
+    v3(a, -205.0f, 0, HB_NQUAY_Z), v3(b, HB_EQUAY_X, 0, HB_NQUAY_Z);
+    shore(a, b, S, HB_QUAY_Y, 1.0f, 0.85f, HB_T_ASHLAR);
+    v3(a, -205.0f, 0, WQUAY_Z1 + 6.0f), v3(b, -205.0f, 0, HB_NQUAY_Z);
+    shore(a, b, E, HB_QUAY_Y, 1.0f, 0.85f, HB_T_ASHLAR);
+    v3(a, HB_EQUAY_X, 0, HB_NQUAY_Z), v3(b, HB_EQUAY_X, 0, HB_EQUAY_Z1);
+    shore(a, b, W, HB_QUAY_Y, 1.0f, 0.85f, HB_T_ASHLAR);
+    v3(a, HB_EQUAY_X, 0, HB_EQUAY_Z1), v3(b, TERM_X1 + 8.0f, 0, HB_EQUAY_Z1);
+    shore(a, b, S, HB_QUAY_Y, 1.3f, 0.9f, HB_T_ASHLAR);
+    /* the breakwater: its inner faces (the basin's side), the revetment's line in the sea (the swell breaking) */
+    for (k = 0; k < 3; k++) {
+        const float *pa = bw_pts[k], *pb = bw_pts[k + 1];
+        float d[3], up[3] = { 0, 1, 0 }, n[3], ext1 = k == 2 ? 0 : 2.6f;
+        v3(d, pb[0] - pa[0], 0, pb[1] - pa[1]);
+        norm3(d);
+        cross3(n, d, up);
+        n[0] = -n[0], n[2] = -n[2];
+        if (n[2] > 0)
+            n[0] = -n[0], n[2] = -n[2];
+        v3(a, pa[0] + n[0] * BW_HALF, 0, pa[1] + n[2] * BW_HALF);
+        v3(b, pb[0] + n[0] * BW_HALF + d[0] * ext1, 0, pb[1] + n[2] * BW_HALF + d[2] * ext1);
+        shore(a, b, n, HB_BW_Y, 1.0f, 0.85f, HB_T_ASHLAR);
+        v3(o, -n[0], 0, -n[2]);
+        v3(a, pa[0] - n[0] * (BW_HALF + 5.25f), 0, pa[1] - n[2] * (BW_HALF + 5.25f));
+        v3(b, pb[0] - n[0] * (BW_HALF + 5.25f) + d[0] * ext1, 0, pb[1] - n[2] * (BW_HALF + 5.25f) + d[2] * ext1);
+        shore(a, b, o, HB_BW_Y, 2.8f, 1.0f, HB_T_ASHLAR);
+    }
+    for (k = 0; k < 12; k++) {          /* round the head */
+        float a0 = 2 * HB_PI * k / 12, a1 = 2 * HB_PI * (k + 1) / 12, am = 0.5f * (a0 + a1);
+        v3(a, HB_LIGHT_X + 9.0f * cosf(a0), 0, HB_LIGHT_Z + 9.0f * sinf(a0));
+        v3(b, HB_LIGHT_X + 9.0f * cosf(a1), 0, HB_LIGHT_Z + 9.0f * sinf(a1));
+        v3(o, cosf(am), 0, sinf(am));
+        shore(a, b, o, HB_BW_Y, 1.5f, 0.95f, HB_T_ASHLAR);
+    }
+    /* the pontoon's sides and end: a narrow line */
+    v3(a, HB_PONTOON_X + 1.5f, 0, HB_NQUAY_Z), v3(b, HB_PONTOON_X + 1.5f, 0, 14.0f);
+    shore(a, b, E, 0.65f, 0.5f, 0.6f, HB_T_ASPHALT);
+    v3(a, HB_PONTOON_X - 1.5f, 0, HB_NQUAY_Z), v3(b, HB_PONTOON_X - 1.5f, 0, 14.0f);
+    shore(a, b, W, 0.65f, 0.5f, 0.6f, HB_T_ASPHALT);
+    v3(a, HB_PONTOON_X - 1.5f, 0, 14.0f), v3(b, HB_PONTOON_X + 1.5f, 0, 14.0f);
+    shore(a, b, S, 0.65f, 0.5f, 0.6f, HB_T_ASPHALT);
+    /* the coast west and east: surf on the rocks */
+    for (k = 0; k < 16; k++) {
+        float x0 = -205.0f - 30.0f * k, x1 = x0 - 30.0f;
+        v3(a, x1, 0, coast_at(x1)), v3(b, x0, 0, coast_at(x0));
+        shore(a, b, S, 0, 3.2f, 1.0f, HB_T_GRASS);
+        x0 = TERM_X1 + 8.0f + 30.0f * k, x1 = x0 + 30.0f;
+        v3(a, x0, 0, coast_at(x0)), v3(b, x1, 0, coast_at(x1));
+        shore(a, b, S, 0, 3.2f, 1.0f, HB_T_GRASS);
+    }
+    (void)N;
+}
+
 /* ---- The static models' shadows: the moored ship ---------------------------------------------------------- */
 static void model_occluders(int id, float x, float z, float yaw_fwd_x, float yaw_fwd_z, float y0)
 {
@@ -1570,7 +1695,7 @@ static int write_pack(const char *path, const uint8_t *cube)
     h.fog_rgb[0] = 0.74f, h.fog_rgb[1] = 0.85f, h.fog_rgb[2] = 0.96f;
     h.fog_start = 380.0f;
     h.fog_end = 3200.0f;
-    h.sea_rgb[0] = 0.05f, h.sea_rgb[1] = 0.33f, h.sea_rgb[2] = 0.38f;
+    h.sea_rgb[0] = 0.055f, h.sea_rgb[1] = 0.205f, h.sea_rgb[2] = 0.225f;    /* deep blue-green, straight down */
     h.sea_far_rgb[0] = 0.07f, h.sea_far_rgb[1] = 0.28f, h.sea_far_rgb[2] = 0.46f;
     pakw_section(w, HB_SEC_HEAD, &h, sizeof h);
     pakw_section(w, HB_SEC_CELLS, cells, (uint32_t)sizeof cells);
@@ -1615,6 +1740,8 @@ static int write_pack(const char *path, const uint8_t *cube)
     }
     pakw_section(w, HB_SEC_CUBE, cube, 6 * HB_CUBE * HB_CUBE * 3);
     pakw_section(w, HB_SEC_MODELS, models, (uint32_t)sizeof models);
+    pakw_section(w, HB_SEC_SHORE, walls, (uint32_t)(nwalls * sizeof walls[0]));
+    printf("harbgen: %d walls along the water\n", nwalls);
     printf("harbgen: %d cells, %d batches, %lu vertices, %lu triangles\n", ALLCELLS, nb, (unsigned long)nv,
            (unsigned long)(ni / 3));
     for (i = 0; i < (size_t)nb; i++)
@@ -1622,8 +1749,9 @@ static int write_pack(const char *path, const uint8_t *cube)
             printf("harbgen:   batch %lu: material %d, %u vertices, %u triangles\n", (unsigned long)i, bt[i].material,
                    bt[i].nverts, bt[i].nindices / 3);
     for (c = 0; c < HB_MODELS; c++)
-        printf("harbgen:   model %d: %u vertices, %u triangles, radius %.1f\n", c, models[c].nverts,
-               models[c].nindices / 3, models[c].radius);
+        printf("harbgen:   model %d: %u vertices, %u triangles, radius %.1f, waterline %.1f x %.1f at %.1f (transom %.2f)\n",
+               c, models[c].nverts, models[c].nindices / 3, models[c].radius, models[c].wl_half_len,
+               models[c].wl_half_beam, models[c].wl_mid, models[c].wl_transom);
     free(bt);
     free(vx);
     free(ix);
@@ -1685,6 +1813,7 @@ int main(int argc, char **argv)
     for (k = 0; k < HB_CRANES; k++)
         crane(k);
     build_sky();
+    build_shore();
     build_models(models);
     model_occluders(HB_MOD_SHIP, HB_SHIP_X, HB_SHIP_Z, 0, -1, -models[HB_MOD_SHIP].draft);
     model_occluders(HB_MOD_CARGO, HB_SHIP_X, HB_SHIP_Z, 0, -1, -models[HB_MOD_SHIP].draft);
@@ -1702,6 +1831,7 @@ int main(int argc, char **argv)
     bake_bump_vectors();
     v3(eye, 0.0f, 2.0f, 40.0f);
     bake_cube(cube, HB_CUBE, eye);
+    bake_hemi(&images[HB_T_HEMI], HB_HEMI, eye);
     bake_sphere(&images[HB_T_SPHERE], 256, eye);
     if (getenv("HARBGEN_DUMP")) {       /* (every image as a PPM there: for looking at them) */
         for (k = 0; k < nimages; k++) {

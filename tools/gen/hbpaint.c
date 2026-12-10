@@ -75,7 +75,7 @@ static void normals_from(gimage *im, const float *h, float k)
 }
 
 /* ---- A 5x7 font for the signs and the containers' names ------------------------------------------------- */
-static const uint8_t font[26][7] = {
+static const uint8_t font[36][7] = {
     { 14, 17, 17, 31, 17, 17, 17 }, { 30, 17, 17, 30, 17, 17, 30 }, { 14, 17, 16, 16, 16, 17, 14 },
     { 30, 17, 17, 17, 17, 17, 30 }, { 31, 16, 16, 30, 16, 16, 31 }, { 31, 16, 16, 30, 16, 16, 16 },
     { 14, 17, 16, 23, 17, 17, 15 }, { 17, 17, 17, 31, 17, 17, 17 }, { 14, 4, 4, 4, 4, 4, 14 },
@@ -85,6 +85,10 @@ static const uint8_t font[26][7] = {
     { 15, 16, 16, 14, 1, 1, 30 }, { 31, 4, 4, 4, 4, 4, 4 }, { 17, 17, 17, 17, 17, 17, 14 },
     { 17, 17, 17, 17, 17, 10, 4 }, { 17, 17, 17, 21, 21, 21, 10 }, { 17, 17, 10, 4, 10, 17, 17 },
     { 17, 17, 10, 4, 4, 4, 4 }, { 31, 1, 2, 4, 8, 16, 31 },
+    /* 0 to 9 */
+    { 14, 17, 19, 21, 25, 17, 14 }, { 4, 12, 4, 4, 4, 4, 14 }, { 14, 17, 1, 2, 4, 8, 31 }, { 31, 2, 4, 2, 1, 17, 14 },
+    { 2, 6, 10, 18, 31, 2, 2 }, { 31, 16, 30, 1, 1, 17, 14 }, { 6, 8, 16, 30, 17, 17, 14 }, { 31, 1, 2, 4, 8, 8, 8 },
+    { 14, 17, 17, 14, 17, 17, 14 }, { 14, 17, 17, 15, 1, 2, 12 },
 };
 
 /* text centred at (cx, cy), each font pixel s x s texels */
@@ -92,8 +96,8 @@ static void text(gimage *im, const char *s, int cx, int cy, int sc, const float 
 {
     int n = (int)strlen(s), w = n * 6 * sc - sc, x0 = cx - w / 2, y0 = cy - 7 * sc / 2, i, r, b, dx, dy;
     for (i = 0; i < n; i++) {
-        int ch = s[i] - 'A';
-        if (ch < 0 || ch >= 26)
+        int ch = s[i] >= '0' && s[i] <= '9' ? 26 + s[i] - '0' : s[i] - 'A';
+        if (ch < 0 || ch >= 36)
             continue;
         for (r = 0; r < 7; r++)
             for (b = 0; b < 5; b++)
@@ -629,6 +633,11 @@ static const int prop_rect[PR_COUNT][4] = {    /* x, y, w, h in texels */
     [PR_FUNNEL] = { 384, 64, 64, 64 }, [PR_HAZARD] = { 448, 64, 64, 64 },
     [PR_WINDOWS] = { 0, 128, 256, 64 }, [PR_PORTHOLES] = { 256, 128, 128, 64 }, [PR_RAIL] = { 384, 128, 128, 64 },
     [PR_AWNING0] = { 0, 192, 128, 64 }, [PR_AWNING1] = { 128, 192, 128, 64 }, [PR_AWNING2] = { 256, 192, 128, 64 },
+    [PR_PLATE] = { 384, 192, 128, 64 }, [PR_SHIPNAME] = { 0, 256, 512, 32 }, [PR_FERRYNAME] = { 0, 288, 256, 32 },
+    [PR_STERNNAME] = { 256, 288, 256, 32 }, [PR_NAME0] = { 0, 320, 128, 16 }, [PR_NAME1] = { 128, 320, 128, 16 },
+    [PR_NAME2] = { 256, 320, 128, 16 }, [PR_DRAUGHT] = { 448, 320, 64, 128 }, [PR_WHEEL] = { 0, 336, 128, 32 },
+    [PR_DOOR] = { 128, 336, 32, 64 }, [PR_BRIDGE] = { 160, 336, 128, 32 }, [PR_HATCH] = { 288, 336, 128, 64 },
+    [PR_NET] = { 0, 368, 64, 64 }, [PR_FUNNEL2] = { 64, 368, 64, 64 },
 };
 
 void props_uv(int what, float uv[4])
@@ -681,6 +690,154 @@ static void gull(gimage *im, int ox, int oy, int beat)
             }
             put(im, ox + x, oy + y, c, a);
         }
+}
+
+/* The boats' regions of the atlas (hbmodel.c). */
+static void cut_text(gimage *im, int what, const char *txt, int sc, const float *ink)
+{
+    const int *r = prop_rect[what];
+    float c[3] = { 1, 1, 1 };
+    rect(im, r[0], r[1], r[0] + r[2], r[1] + r[3], c, 0);
+    text(im, txt, r[0] + r[2] / 2, r[1] + r[3] / 2, sc, ink);
+}
+
+static void paint_boat_regions(gimage *im)
+{
+    static const float white[3] = { 0.97f, 0.97f, 0.96f }, black[3] = { 0.08f, 0.08f, 0.09f };
+    float c[3];
+    int x, y, k;
+    /* the ship's plating: light grey (the paint's colour multiplies it), plates' seams and butts, weld beads, a
+       little mottling, rust weeping from a few of the seams */
+    {
+        const int *r = prop_rect[PR_PLATE];
+        for (y = 0; y < r[3]; y++)
+            for (x = 0; x < r[2]; x++) {
+                float g = fbm((r[0] + x) / 10.0f, (r[1] + y) / 10.0f, 51, 231u, 3), k2 = 0.86f + 0.10f * g;
+                int seam = (y % 21) == 0 || ((x + (y / 21) * 37) % 43) == 0;
+                if (seam)
+                    k2 *= 0.80f;
+                else if ((y % 21) == 1)
+                    k2 *= 1.05f;
+                v3(c, k2, k2, k2);
+                if (!seam && hashf((uint32_t)((x + (y / 21) * 37) / 5), 232) > 0.93f && (y % 21) < 15) {
+                    float rr = 1.0f - (y % 21) / 15.0f;
+                    c[0] = lerpf(c[0], 0.62f, 0.35f * rr), c[1] = lerpf(c[1], 0.42f, 0.35f * rr), c[2] = lerpf(c[2], 0.30f, 0.35f * rr);
+                }
+                put(im, r[0] + x, r[1] + y, c, 1);
+            }
+    }
+    /* names, cut out: white on the hulls */
+    cut_text(im, PR_SHIPNAME, "MERIDIAN STAR", 3, white);
+    cut_text(im, PR_STERNNAME, "MERIDIAN STAR", 2, white);
+    cut_text(im, PR_FERRYNAME, "STELLA MARIS", 3, black);
+    cut_text(im, PR_NAME0, "ANNA PA 21", 2, white);
+    cut_text(im, PR_NAME1, "SAN PIETRO", 2, white);
+    cut_text(im, PR_NAME2, "MARIA PA 7", 2, black);
+    /* draught marks: metres up the stem, each numbered, ticks between (cut out) */
+    {
+        const int *r = prop_rect[PR_DRAUGHT];
+        static const char *const m[4] = { "14M", "12M", "10M", "8M" };
+        c[0] = c[1] = c[2] = 1;
+        rect(im, r[0], r[1], r[0] + r[2], r[1] + r[3], c, 0);
+        for (k = 0; k < 4; k++) {
+            int y0 = r[1] + k * 32;
+            text(im, m[k], r[0] + 32, y0 + 9, 2, white);
+            rect(im, r[0] + 22, y0 + 22, r[0] + 42, y0 + 24, white, 1);
+        }
+    }
+    /* a small wheelhouse's windows: four panes in white frames, a little rake to the light */
+    {
+        const int *r = prop_rect[PR_WHEEL];
+        for (y = 0; y < r[3]; y++)
+            for (x = 0; x < r[2]; x++) {
+                int xx = x % 32, yy = y;
+                if (yy > 6 && yy < 27 && xx > 3 && xx < 29) {
+                    float t = (yy - 6) / 21.0f;
+                    v3(c, lerpf(0.38f, 0.10f, t), lerpf(0.48f, 0.15f, t), lerpf(0.56f, 0.20f, t));
+                    if (xx == 4 + (yy - 7) / 3 || xx == 5 + (yy - 7) / 3)
+                        v3(c, 0.62f, 0.70f, 0.74f);     /* (a sky glint across the glass) */
+                } else
+                    memcpy(c, white, 12);
+                put(im, r[0] + x, r[1] + y, c, 1);
+            }
+    }
+    /* a door: white, a porthole, its frame and handle */
+    {
+        const int *r = prop_rect[PR_DOOR];
+        for (y = 0; y < r[3]; y++)
+            for (x = 0; x < r[2]; x++) {
+                float dx = x - 16.0f, dy = y - 18.0f;
+                if (x < 3 || x > 28 || y < 3)
+                    v3(c, 0.55f, 0.57f, 0.58f);
+                else if (dx * dx + dy * dy < 36)
+                    v3(c, 0.16f, 0.22f, 0.28f);
+                else if (dx * dx + dy * dy < 56)
+                    v3(c, 0.45f, 0.46f, 0.48f);
+                else if (x > 22 && x < 26 && y > 34 && y < 38)
+                    v3(c, 0.25f, 0.25f, 0.27f);
+                else
+                    v3(c, 0.90f, 0.90f, 0.88f);
+                put(im, r[0] + x, r[1] + y, c, 1);
+            }
+    }
+    /* a bridge's glass: one dark band with mullions, white over and under */
+    {
+        const int *r = prop_rect[PR_BRIDGE];
+        for (y = 0; y < r[3]; y++)
+            for (x = 0; x < r[2]; x++) {
+                if (y > 7 && y < 25 && x % 16 > 1) {
+                    float t = (y - 7) / 18.0f;
+                    v3(c, lerpf(0.30f, 0.08f, t), lerpf(0.38f, 0.12f, t), lerpf(0.46f, 0.17f, t));
+                } else
+                    memcpy(c, white, 12);
+                put(im, r[0] + x, r[1] + y, c, 1);
+            }
+    }
+    /* hatch covers: steel panels with raised stiffeners across, painted (the vertex colour) */
+    {
+        const int *r = prop_rect[PR_HATCH];
+        for (y = 0; y < r[3]; y++)
+            for (x = 0; x < r[2]; x++) {
+                float g = fbm(x / 8.0f, y / 8.0f, 16, 233u, 2), k2 = 0.84f + 0.08f * g;
+                if (x % 16 < 2)
+                    k2 = 0.98f;
+                else if (x % 16 == 2)
+                    k2 *= 0.75f;
+                if (y < 2 || y > r[3] - 3)
+                    k2 = 0.62f;
+                v3(c, k2, k2, k2);
+                put(im, r[0] + x, r[1] + y, c, 1);
+            }
+    }
+    /* a net: a dark mesh with lighter knots, floats of orange here and there along its top */
+    {
+        const int *r = prop_rect[PR_NET];
+        for (y = 0; y < r[3]; y++)
+            for (x = 0; x < r[2]; x++) {
+                float g = fbm(x / 6.0f, y / 6.0f, 11, 234u, 3);
+                int knot = (x % 6 == 0) || ((y + x / 3) % 6 == 0);
+                v3(c, 0.16f + 0.10f * g, 0.30f + 0.12f * g, 0.32f + 0.10f * g);
+                if (knot)
+                    c[0] *= 1.5f, c[1] *= 1.4f, c[2] *= 1.3f;
+                if (y < 6 && (x % 16) < 5)
+                    v3(c, 0.95f, 0.45f, 0.12f);
+                put(im, r[0] + x, r[1] + y, c, 1);
+            }
+    }
+    /* the ship's funnel: black top, a white band with a blue star line, the rest the line's red */
+    {
+        const int *r = prop_rect[PR_FUNNEL2];
+        for (y = 0; y < r[3]; y++)
+            for (x = 0; x < r[2]; x++) {
+                if (y < 8) v3(c, 0.10f, 0.10f, 0.11f);
+                else if (y < 22) v3(c, 0.95f, 0.95f, 0.94f);
+                else if (y < 28) v3(c, 0.12f, 0.24f, 0.55f);
+                else v3(c, 0.74f, 0.16f, 0.13f);
+                if (y >= 10 && y < 20 && abs(x % 16 - 8) + abs(y - 15) < 4)
+                    v3(c, 0.12f, 0.24f, 0.55f);
+                put(im, r[0] + x, r[1] + y, c, 1);
+            }
+    }
 }
 
 static void paint_props(void)
@@ -812,6 +969,7 @@ static void paint_props(void)
     }
     for (k = 0; k < 3; k++)
         gull(im, 320 + 64 * k, 448, k);
+    paint_boat_regions(im);
 }
 
 /* ---- Sky, sun, water ---------------------------------------------------------------------------------------- */
@@ -872,35 +1030,89 @@ static void paint_glow(void)
         }
 }
 
-/* The waves: a tiling height of crossing swells and chop (whole periods across the tile), mostly gentle with
- * steeper facets that catch the sun. */
+/* The ripples: a tiling height of wavelets (whole periods across the tile) in many directions, most running with a
+ * light breeze, their crests sharper than their troughs, over a ridged noise (the crossing chop's crests), and a
+ * little fine roughness; the normal map scaled to a slope of about 0.22 (the facets that move the Fresnel term per
+ * pixel and catch the sun). The sparkle's threshold: 1 (never) but at sparse seeds, each its own (a glint where
+ * the facet there turns to the half-way vector), its levels keeping the seeds (IMG_MINMIP): far off they gather. */
 static void paint_water(void)
 {
-    const int N = 256;
+    const int N = 256, NW = 28;
     gimage *nm = img(HB_N_WATER, N, N, 3, HB_IMG_MIPMAP | IMG_NORMAL, HB_FMT_RGB);
-    gimage *sp = img(HB_T_SPARK, 128, 128, 3, HB_IMG_MIPMAP, HB_FMT_RGB);
+    gimage *sp = img(HB_T_SPARK, 128, 128, 3, HB_IMG_MIPMAP | IMG_MINMIP, HB_FMT_RGB);
     float *h = (float *)malloc(sizeof(float) * N * N);
-    static const int waves[8][2] = { { 3, 1 }, { -2, 3 }, { 5, -2 }, { 1, 6 }, { -7, 4 }, { 9, 3 }, { 4, -11 }, { -13, -6 } };
+    int wv[28][2];
+    float wa[28], wp[28];
+    double ss = 0;
     int x, y, k;
+    for (k = 0; k < NW; k++) {          /* each wavelet: a whole wave vector 3 to 18 across, mostly up the tile */
+        float ang = (hashf((uint32_t)k, 221) - 0.5f) * (k % 4 == 3 ? 5.6f : 2.2f) + 1.35f;
+        float mag = 3.0f + 15.0f * powf(hashf((uint32_t)k, 222), 1.4f);
+        wv[k][0] = (int)lrintf(mag * cosf(ang));
+        wv[k][1] = (int)lrintf(mag * sinf(ang));
+        if (!wv[k][0] && !wv[k][1])
+            wv[k][1] = 3;
+        wa[k] = (0.6f + 0.8f * hashf((uint32_t)k, 223)) / sqrtf((float)(wv[k][0] * wv[k][0] + wv[k][1] * wv[k][1]));
+        wp[k] = 6.2832f * hashf((uint32_t)k, 224);
+    }
     for (y = 0; y < N; y++)
         for (x = 0; x < N; x++) {
-            float v = 0, u = (float)x / N, w = (float)y / N;
-            for (k = 0; k < 8; k++) {
-                float ph = 2 * HB_PI * (waves[k][0] * u + waves[k][1] * w) + 7.1f * k, a = 1.0f / (1 + k * 0.7f);
-                float s = sinf(ph);
-                v += a * (s > 0 ? s * s : -0.6f * s * s) * 0.9f;        /* (crests sharper than troughs) */
+            float v = 0, u = (float)x / N, w = (float)y / N, r;
+            for (k = 0; k < NW; k++) {
+                float ph = 2 * HB_PI * (wv[k][0] * u + wv[k][1] * w) + wp[k];
+                v += wa[k] * (expf(0.9f * sinf(ph)) - 1.2f);    /* (crests sharper than troughs) */
             }
-            v += 0.5f * fbm(u * 16, w * 16, 16, 190u, 3);
+            r = 1.0f - fabsf(2.0f * fbm(u * 8, w * 8, 8, 191u, 3) - 1.0f);       /* the ridges */
+            v += 0.11f * r * r;
+            v += 0.012f * (fbm(u * 32, w * 32, 32, 190u, 2) - 0.5f);
             h[y * N + x] = v;
         }
-    normals_from(nm, h, 3.2f);
+    for (y = 0; y < N; y++)                 /* (the slopes' spread, to scale the map to the one wanted) */
+        for (x = 0; x < N; x++) {
+            float dx = 0.5f * (h[y * N + (x + 1) % N] - h[y * N + (x + N - 1) % N]);
+            float dy = 0.5f * (h[((y + 1) % N) * N + x] - h[((y + N - 1) % N) * N + x]);
+            ss += dx * dx + dy * dy;
+        }
+    normals_from(nm, h, 0.22f / (float)sqrt(ss / (N * N)));
     free(h);
     for (y = 0; y < 128; y++)
         for (x = 0; x < 128; x++) {
-            float g = vnoise(x / 3.0f, y / 3.0f, 43, 200u) * 0.6f + 0.4f * hashf((uint32_t)(y * 128 + x), 201), c[3];
-            float t = 0.83f + 0.15f * g;
+            float c[3], t = 1.0f;
+            uint32_t q = (uint32_t)((y >> 1) * 64 + (x >> 1));      /* (seeds of 2 x 2 texels, about one in 11) */
+            if (hashf(q, 202) < 0.09f)
+                t = 0.80f + 0.14f * hashf(q, 203);
             v3(c, t, t, t);
             put(sp, x, y, c, 1);
+        }
+}
+
+/* Foam: a lace of bubbles' edges (a tiling Voronoi's borders) over drifting patches, white, alpha its cover (about
+ * half); tiles both ways (the bands' vertices fade it out from the wall). */
+static void paint_foam(void)
+{
+    const int N = 128, G = 9;
+    gimage *im = img(HB_T_FOAM, N, N, 4, HB_IMG_MIPMAP, HB_FMT_DXT5);
+    int x, y;
+    for (y = 0; y < N; y++)
+        for (x = 0; x < N; x++) {
+            float f1 = 1e9f, f2 = 1e9f, cs = (float)N / G, lace, patch, a, c[3];
+            int i, j;
+            for (j = -1; j <= 1; j++)
+                for (i = -1; i <= 1; i++) {
+                    int gx = (int)(x / cs) + i, gy = (int)(y / cs) + j, wx = (gx + G) % G, wy = (gy + G) % G;
+                    float px = (gx + 0.1f + 0.8f * hashf((uint32_t)(wy * G + wx), 211)) * cs;
+                    float py = (gy + 0.1f + 0.8f * hashf((uint32_t)(wy * G + wx), 212)) * cs;
+                    float d = sqrtf((x - px) * (x - px) + (y - py) * (y - py));
+                    if (d < f1)
+                        f2 = f1, f1 = d;
+                    else if (d < f2)
+                        f2 = d;
+                }
+            lace = 1.0f - smooth01((f2 - f1) / 4.5f);
+            patch = fbm((float)x / N * 4, (float)y / N * 4, 4, 213u, 3);
+            a = clampf(0.30f + 0.75f * lace + 1.5f * (patch - 0.5f), 0, 1);
+            v3(c, 0.97f, 0.985f, 0.99f);
+            put(im, x, y, c, a);
         }
 }
 
@@ -920,6 +1132,7 @@ void paint_textures(void)
     paint_clouds();
     paint_glow();
     paint_water();
+    paint_foam();
 }
 
 float tex_albedo(int tex, float *rgb)

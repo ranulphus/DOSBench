@@ -139,9 +139,15 @@ static uint8_t *half(const uint8_t *src, int w, int h, int bpp, int flags)
             int sx = x * 2, sy = y * 2, sx1 = sx + 1 < w ? sx + 1 : sx, sy1 = sy + 1 < h ? sy + 1 : sy;
             uint8_t *o = dst + ((size_t)y * nw + x) * bpp;
             for (k = 0; k < bpp; k++) {
-                int s = src[((size_t)sy * w + sx) * bpp + k] + src[((size_t)sy * w + sx1) * bpp + k] +
-                        src[((size_t)sy1 * w + sx) * bpp + k] + src[((size_t)sy1 * w + sx1) * bpp + k];
-                o[k] = (uint8_t)((s + 2) / 4);
+                int a = src[((size_t)sy * w + sx) * bpp + k], b = src[((size_t)sy * w + sx1) * bpp + k],
+                    c = src[((size_t)sy1 * w + sx) * bpp + k], d = src[((size_t)sy1 * w + sx1) * bpp + k];
+                if (flags & IMG_MINMIP) {       /* (half way to the least: the sparkle's seeds kept far off) */
+                    int m = a < b ? a : b;
+                    m = m < c ? m : c;
+                    m = m < d ? m : d;
+                    o[k] = (uint8_t)((m + (a + b + c + d + 2) / 4 + 1) / 2);
+                } else
+                    o[k] = (uint8_t)((a + b + c + d + 2) / 4);
             }
             if ((flags & HB_IMG_CUTOUT) && bpp == 4)
                 o[3] = o[3] >= 128 ? 255 : 0;

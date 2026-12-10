@@ -101,8 +101,21 @@ typedef struct hull_spec {
     uint32_t bottom, boot, top, deck, rail;    /* rail: the topmost band, under the sheer (0: the topsides') */
     uint8_t gloss;
     int stations, sides;        /* rings along, points up each side */
+    /* (0 by default:) */
+    float bulwark;              /* the deck this far under the sheer, the topsides' inside a bulwark */
+    float bow_flare;            /* more flare forward (from the middle to the stem) */
+    float boot_h;               /* the boot-top's height over the waterline (0: g_hull's own) */
+    const float *side_uvr;      /* the sides' texture (an atlas rectangle a station's quad), else the white */
+    uint32_t inner;             /* the bulwark's inside (0: the rail's colour) */
+    float rail_h;               /* the rail's band under the sheer (0: 6% of the depth) */
+    int coarse;                 /* a far model's: no rows of its own at the paint's lines */
 } hull_spec;
 void g_hull(gbatch *b, const hull_spec *h, const float *deck_uvr);
+/* the hull's half-breadth at xn (-1 stern .. 1 bow) and height y (for what goes on its side: names, marks) */
+float hull_z(const hull_spec *h, float xn, float y);
+/* the deck's height at xn */
+float hull_deck(const hull_spec *h, float xn);
+void hull_waterline(const hull_spec *h, float *half_len, float *mid, float *half_beam, float *transom);
 
 /* Everything added between occ_begin and occ_end also casts shadows and shows in the reflection, as one object
  * (hbbake's tracer), in the colour occ_rgb holds (an albedo; 0: the vertex colours). */
@@ -135,6 +148,7 @@ void charts_pack(int ncells);
 
 /* ---- Textures ------------------------------------------------------------------------------------------- */
 #define IMG_NORMAL 64                   /* gimage.flags (harbgen's own): a normal map, its levels renormalised */
+#define IMG_MINMIP 128                  /* its levels half way between the mean and the least of each 2 x 2 */
 typedef struct gimage {
     int w, h, bpp, flags, fmt;  /* fmt: HB_FMT_* it is stored as */
     uint8_t *px;                /* RGB or RGBA, rows top first */
@@ -150,7 +164,11 @@ enum { SH_DOORS, SH_SIGN_FISH, SH_SIGN_HARBOUR, SH_SIGN_FERRY, SH_PLAIN, SH_SIGN
 void shed_uv(int cell, float uv[4]);
 enum { PR_WHITE, PR_METAL, PR_RUST, PR_RUBBER, PR_WOOD, PR_ROPE, PR_LEAVES, PR_BARK, PR_PINE, PR_GLASS,
        PR_WINDOWS, PR_PORTHOLES, PR_DECK, PR_AWNING0, PR_AWNING1, PR_AWNING2, PR_LANTERN, PR_SAIL, PR_FUNNEL,
-       PR_CRANE, PR_HAZARD, PR_RAIL, PR_COUNT };
+       PR_CRANE, PR_HAZARD, PR_RAIL,
+       /* the boats' (hbmodel.c): the ship's plating, names (cut out), draught marks (cut out), small wheelhouses'
+          windows, a door, a bridge's glass, hatch covers, a net, the ship's funnel, its name at the stern */
+       PR_PLATE, PR_SHIPNAME, PR_FERRYNAME, PR_NAME0, PR_NAME1, PR_NAME2, PR_DRAUGHT, PR_WHEEL, PR_DOOR, PR_BRIDGE,
+       PR_HATCH, PR_NET, PR_FUNNEL2, PR_STERNNAME, PR_COUNT };
 void props_uv(int what, float uv[4]);
 /* The container liveries: 8 cells, each a 40-foot side. */
 void container_uv(int livery, float uv[4]);
@@ -174,7 +192,10 @@ float sun_visible(const float *p, const float *n, int rays);
 int  ray_blocked(const float *o, const float *d, float maxd);
 /* The reflection seen from the water's middle: the sky, the clouds, the sun and the harbour's skyline. */
 void bake_cube(uint8_t *faces, int n, const float *eye);   /* 6 x n x n RGB, GL's face order */
-void bake_sphere(gimage *out, int n, const float *eye);    /* n x n RGB */
+void bake_sphere(gimage *out, int n, const float *eye);    /* n x n RGB, the boats' without cube maps */
+void bake_hemi(gimage *out, int n, const float *eye);      /* n x n RGB: the water's without cube maps */
+/* What the water and the paint reflect in direction d (unit) from eye: the sky, a thin band of the far skyline. */
+void env_colour(const float *eye, const float *d, float *out);
 /* The sky's colour in direction d (unit), with the sun and the clouds (harbgen's list). */
 void sky_colour(const float *d, float *out, int with_clouds);
 
