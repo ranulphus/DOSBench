@@ -7,7 +7,7 @@
   session.py selftest        (make tests-host)
 
 A session expands its matrix (docs/running.md) into jobs, numbered as --dry-run lists them, and runs each
-through RetroGPU's tools/bench/run.py (Duke Nukem 3D through DOS-GL's tools/duke3d/bench.sh), one at a time. It
+through RetroGPU's tools/bench/run.py (Duke Nukem 3D through DOS-Ports' tools/duke3d/bench.sh), one at a time. It
 stops at the first job that crashed, hung, timed out or was never picked up, or whose log shows a fault (a fault
 can leave a PC unfit for the next job: bench A went down after a run of them, 2026-12-09). Each job's output
 becomes DOSBench records: BENCHGL's and the games' own T lines, and GLQuake's TD.TXT, Duke's DUKE-TIMED and
@@ -65,19 +65,19 @@ def V():
 
 
 def binaries(cpurate=None):
-    """Where each file a job sends comes from: DOSBench's BENCHGL, DOS-GL's ports (DUKE_BUILD for Duke), Fifth
+    """Where each file a job sends comes from: DOSBench's BENCHGL, DOS-Ports' builds (DUKE_BUILD for Duke), Fifth
     Wheel's build, CPURATE (--cpurate, $CPURATE, else DOS-GL's build)."""
-    gl = V()["DOSGL"]
+    gl, ports = V()["DOSGL"], V()["DOSPORTS"]
     fw = V().get("FIFTHWHEEL") or os.path.expanduser("~/FifthWheel")
-    duke = os.environ.get("DUKE_BUILD", os.path.join(gl, "build", "duke3d"))
+    duke = os.environ.get("DUKE_BUILD", os.path.join(ports, "build", "duke3d"))
     return {"BENCHGL.EXE": os.path.join(ROOT, "build", "dos", "BENCHGL.EXE"),
             "CPURATE.EXE": cpurate or os.environ.get("CPURATE") or os.path.join(gl, "build", "exe", "CPURATE.EXE"),
-            "QDOSDGL.EXE": os.path.join(gl, "build", "quake", "QDOSDGL.EXE"),
-            "Q2DGL.EXE": os.path.join(gl, "build", "quake", "Q2DGL.EXE"),
-            "GAMEX86.DXE": os.path.join(gl, "build", "quake", "GAMEX86.DXE"),
-            "DOSLFN.COM": os.path.join(gl, "build", "quake", "DOSLFN.COM"),
-            "PRBOOMP.EXE": os.path.join(gl, "build", "doom", "PRBOOMP.EXE"),
-            "PRBOOM.WAD": os.path.join(gl, "build", "doom", "PRBOOM.WAD"),
+            "QDOSDGL.EXE": os.path.join(ports, "build", "quake", "QDOSDGL.EXE"),
+            "Q2DGL.EXE": os.path.join(ports, "build", "quake", "Q2DGL.EXE"),
+            "GAMEX86.DXE": os.path.join(ports, "build", "quake", "GAMEX86.DXE"),
+            "DOSLFN.COM": os.path.join(ports, "build", "quake", "DOSLFN.COM"),
+            "PRBOOMP.EXE": os.path.join(ports, "build", "doom", "PRBOOMP.EXE"),
+            "PRBOOM.WAD": os.path.join(ports, "build", "doom", "PRBOOM.WAD"),
             "FWHEEL.EXE": os.path.join(fw, "build", "dos", "FWHEEL.EXE"),
             "WORLD.PAK": os.path.join(fw, "build", "data", "WORLD.PAK"),
             "WORLDHI.PAK": os.path.join(fw, "build", "data", "WORLDHI.PAK"),
@@ -179,7 +179,7 @@ def plan(job, m, pc, pcname, session, stage):
         denv.update({k: job[k.lower()] for k in ("LABEL", "EXTRA") if job.get(k.lower())})
         tag = "gl%d" % bpp + ("-" + job["label"] if job.get("label") else "")
         return {"kind": kind, "name": "duke3d-demo%d-%s" % (job["demo"], tag), "env": env, "denv": denv,
-                "cmd": [os.path.join(V()["DOSGL"], "tools", "duke3d", "bench.sh"), pcname, str(job["demo"])],
+                "cmd": [os.path.join(V()["DOSPORTS"], "tools", "duke3d", "bench.sh"), pcname, str(job["demo"])],
                 "files": ["DUKEDGL.EXE"], "rsp": {}}
     if kind == "cpurate":
         files, cmds = ["CPURATE.EXE"], ["C:\\TEST\\CPURATE.EXE > C:\\OUT\\CPURATE.TXT", "SERSAY HX-DONE 0"]

@@ -4,6 +4,8 @@
 # Loop A harness, on its main as it is (no pins). GLBENCH also needs the dgk
 # kit's checkout (docs/glosbench.md).
 RETROGPU     ?= $(HOME)/RetroGPU
+# The game ports (Quake, Quake 2, Half-Life, PrBoom-plus, Duke, ClassiCube): DOS-Ports' checkout beside RetroGPU.
+DOSPORTS     ?= $(HOME)/DOS-Ports
 DGK          ?= $(HOME)/dgk
 FIFTHWHEEL   ?= $(HOME)/FifthWheel
 WATCOM       ?= $(HOME)/.local/opt/watcom-20260901

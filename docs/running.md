@@ -160,11 +160,11 @@ Output: `out/loopa/<card>/` (`serial.log`, `files/RESULTS.TXT`,
 
 The game tests (`docs/tests.md`, group `game`) need DOS-GL's Quake and
 Half-Life builds (`make quake`, `make halflife` in DOS-GL) and the game
-fixtures (DOS-GL's `tools/quake/fixtures.py`; Quake 2's demos are id's own,
+fixtures (DOS-Ports' `tools/quake/fixtures.py`; Quake 2's demos are id's own,
 in its `pak0.pak`; `tools/halflife/fixtures.py` and
 `DEMO=hlbench1 MAP=c0a0` / `DEMO=hlbench2 MAP=c1a2 tools/halflife/run.sh
 record` for the Half-Life demos). Half-Life runs on a 128 MB PC. The
-PrBoom-plus tests (`PBD*`) need DOS-GL's `tools/doom/build.sh` and the
+PrBoom-plus tests (`PBD*`) need DOS-Ports' doom build (`make doom`) and the
 owner's IWADs (`tools/doom/fixtures.py`); the IWADs' own demos play, so
 nothing is recorded.
 

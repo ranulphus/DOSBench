@@ -80,12 +80,13 @@ def make_vars():
                 if "?=" in line and m.group(1) in vals and m.group(1) != "HOME":
                     continue
                 vals[m.group(1)] = val
-    for k in ("RETROGPU", "FIFTHWHEEL", "ECHOES"):
+    for k in ("RETROGPU", "DOSPORTS", "FIFTHWHEEL", "ECHOES"):
         if os.environ.get(k):
             vals[k] = os.environ[k]
     vals.setdefault("RETROGPU", os.path.join(vals["HOME"], "RetroGPU"))
     vals["MGA_GLIDE"] = vals["RETROGPU"]
     vals["DOSGL"] = os.path.join(vals["RETROGPU"], "gl")
+    vals.setdefault("DOSPORTS", os.path.join(vals["HOME"], "DOS-Ports"))  # (the game ports' builds and lists, 2026-12-10)
     return vals
 
 
@@ -481,28 +482,28 @@ def games_job(card, key, tests, a):
     """One Loop A job: every selected test of one game in turn, from its D: disk.
     Each game command is bracketed by HX-START/HX-DONE so the job runs on
     through the loading between them."""
-    dosgl = VARS["DOSGL"]
+    ports = VARS["DOSPORTS"]
     # The dev container mounts this repository and the fixture cache, not
-    # DOS-GL: stage DOS-GL's game builds and games list here.
+    # DOS-Ports: stage its game builds and games list here.
     hl = key == "halflife"
     tool = "halflife" if hl else "quake"
     q = rsp_dir = os.path.join(ROOT, "build", "games", tool, card)   # per card: jobs may run side by side
     os.makedirs(q, exist_ok=True)
     for f in (("HLDGL.EXE", "EXTRAS.PK3", "DOSLFN.COM") if hl else
               ("QDOSDGL.EXE", "Q2DGL.EXE", "GAMEX86.DXE", "DOSLFN.COM")):
-        src = os.path.join(dosgl, "build", tool, f)
+        src = os.path.join(ports, "build", tool, f)
         if not os.path.exists(src):
-            raise SystemExit("run.py: no %s (DOS-GL: make %s)" % (src, tool))
+            raise SystemExit("run.py: no %s (DOS-Ports: make %s)" % (src, tool))
         shutil.copyfile(src, os.path.join(q, f))
     gfile = os.path.join(q, "games.json")
-    shutil.copyfile(os.path.join(dosgl, "tools", tool, "games.json"), gfile)
+    shutil.copyfile(os.path.join(ports, "tools", tool, "games.json"), gfile)
     game = json.load(open(gfile))[key]
     out = os.path.join(ROOT, "out", "games", card, key)
     files, cmds, extra = [], ["D:", "CD \\" + game["cwd"]], []
     for exe in sorted(set(t["exe"] for t in tests.values())):
         files.append("%s=D:/%s/%s" % (os.path.join(q, exe), game["dir"], exe))
     if hl:
-        # Half-Life (DOS-GL's tools/halflife): Xash3D's extra data, long file
+        # Half-Life (DOS-Ports' tools/halflife): Xash3D's extra data, long file
         # names, a 128 MB PC; demos recorded by DOS-GL's run.sh record
         files += ["%s=D:/HL/VALVE/EXTRAS.PK3" % os.path.join(q, "EXTRAS.PK3"),
                   "%s=D:/HL/DOSLFN.COM" % os.path.join(q, "DOSLFN.COM")]
@@ -511,7 +512,7 @@ def games_job(card, key, tests, a):
         for demo in sorted(set(t["demo"] for t in tests.values() if t.get("demo"))):
             src = os.path.join(CACHE, "fixtures", "games", "hldemos", demo.upper() + ".DEM")
             if not os.path.exists(src):
-                raise SystemExit("run.py: no %s (DOS-GL: DEMO=%s tools/halflife/run.sh record)" % (src, demo))
+                raise SystemExit("run.py: no %s (DOS-Ports: DEMO=%s tools/halflife/run.sh record)" % (src, demo))
             files.append("%s=D:/HL/VALVE/%s.DEM" % (src, demo.upper()))
     if key == "quake2":
         files += ["%s=D:/QUAKE2/BASEQ2/GAMEX86.DXE" % os.path.join(q, "GAMEX86.DXE"),
@@ -520,7 +521,7 @@ def games_job(card, key, tests, a):
         for demo in sorted(set(t["demo"] for t in tests.values() if t.get("demo"))):
             src = os.path.join(CACHE, "fixtures", "games", "q2demos", demo.upper() + ".DM2")
             if not os.path.exists(src):
-                raise SystemExit("run.py: no %s (DOS-GL: tools/quake/q2record.sh %s)" % (src, demo))
+                raise SystemExit("run.py: no %s (DOS-Ports: tools/quake/q2record.sh %s)" % (src, demo))
             files.append("%s=D:/QUAKE2/BASEQ2/DEMOS/%s.DM2" % (src, demo.upper()))
     for tid, t in tests.items():
         rsp = os.path.join(rsp_dir, tid + ".RSP")       # DOS command lines stop at 126 characters
@@ -601,21 +602,21 @@ def fw_job(card, tests, a, key="fifthwheel"):
 
 
 def doom_job(card, tests, a):
-    """PrBoom-plus's tests (DOS-GL's tools/doom: the local fork built on SDL3
-    and DOS-GL): the owner's IWADs on D: (DOS-GL's tools/doom/games.json),
+    """PrBoom-plus's tests (DOS-Ports' doom: the local fork built on SDL3
+    and DOS-GL): the owner's IWADs on D: (DOS-Ports' tools/doom/games.json),
     PRBOOMP.EXE and PRBOOM.WAD beside them. Each test runs from a response
     file; the game writes its own HX-START/HX-DONE (DOOM_SERIAL), its H and T
     lines (-dosbench) and its frame as L<ID>.PPM, with 8.3 names (LFN=n)."""
-    dosgl = VARS["DOSGL"]
+    ports = VARS["DOSPORTS"]
     q = rsp_dir = os.path.join(ROOT, "build", "games", "doom", card)   # per card: jobs may run side by side
     os.makedirs(q, exist_ok=True)
     for f in ("PRBOOMP.EXE", "PRBOOM.WAD"):
-        src = os.path.join(dosgl, "build", "doom", f)
+        src = os.path.join(ports, "build", "doom", f)
         if not os.path.exists(src):
-            raise SystemExit("run.py: no %s (DOS-GL: tools/doom/build.sh)" % src)
+            raise SystemExit("run.py: no %s (DOS-Ports: make doom)" % src)
         shutil.copyfile(src, os.path.join(q, f))
     gfile = os.path.join(q, "games.json")
-    shutil.copyfile(os.path.join(dosgl, "tools", "doom", "games.json"), gfile)
+    shutil.copyfile(os.path.join(ports, "tools", "doom", "games.json"), gfile)
     game = json.load(open(gfile))["doom"]
     out = os.path.join(ROOT, "out", "games", card, "doom")
     files = ["%s=D:/%s/%s" % (os.path.join(q, f), game["dir"], f) for f in ("PRBOOMP.EXE", "PRBOOM.WAD")]
@@ -804,10 +805,10 @@ QUAKES = [("quake", "QUAKE", "QUAKE", "Quake (retail) in GLQuake on DOS-GL",
            "Q2DGL.EXE")]
 
 
-def quake_disk(dosgl, stage):
+def quake_disk(ports, stage):
     """mkwinvm --d-dir/--d-file arguments putting the Quakes on D:, or [] when
-    DOS-GL's builds or the fixtures are missing."""
-    q = os.path.join(dosgl, "build", "quake")
+    DOS-Ports' builds or the fixtures are missing."""
+    q = os.path.join(ports, "build", "quake")
     fix = os.path.join(CACHE, "fixtures", "games")
     need = [os.path.join(q, f) for f in ("QDOSDGL.EXE", "Q2DGL.EXE", "GAMEX86.DXE", "DOSLFN.COM")]
     need += [os.path.join(fix, g) for g, *_ in QUAKES]
@@ -854,10 +855,10 @@ def cmd_winvm(a):
         p = os.path.join(dosgl, "build/exe/%s.EXE" % f)
         if os.path.exists(p):
             files.append("%s=/DOSGL/%s.EXE" % (p, f))
-    cc = os.path.join(dosgl, "build/cc/CCDOS.EXE")
+    cc = os.path.join(VARS["DOSPORTS"], "build/cc/CCDOS.EXE")
     if os.path.exists(cc):
         files += ["%s=/CC/CCDOS.EXE" % cc,
-                  "%s=/CC/TEXPACKS/DEFAULT.ZIP" % os.path.join(dosgl, "build/cc/default.zip")]
+                  "%s=/CC/TEXPACKS/DEFAULT.ZIP" % os.path.join(VARS["DOSPORTS"], "build/cc/default.zip")]
     # The dev container mounts RetroGPU and this repository only: stage the rest here.
     stage = os.path.join(ROOT, "build", "winvm")
     shutil.rmtree(stage, ignore_errors=True)
@@ -871,7 +872,7 @@ def cmd_winvm(a):
             src = copy
         staged.append("%s=%s" % (src, dst))
     files = staged
-    quake = quake_disk(dosgl, stage) if a.games else []
+    quake = quake_disk(VARS["DOSPORTS"], stage) if a.games else []
     notes = os.path.join(ROOT, "build", "winvm-notes.txt")
     open(notes, "w").write(WINVM_NOTES + (QUAKE_NOTES if quake else ""))
     out = os.path.join(ROOT, "dist", name + "-vm.zip")
