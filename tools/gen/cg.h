@@ -124,6 +124,7 @@ float ring_height(float x, float z);
 void  ground_albedo(int i, int j, float *alb);
 void  rock_albedo(float y, float x, float z, float *alb);
 void  river_ribbon(void);               /* the water's surface into the core cells */
+void  sandbars(void);                   /* pale lenses of sand on it at the bends */
 
 /* ---- Light (cgbake.c) -------------------------------------------------------------------------------- */
 void  bake_grid(float *light, float *sun_y);  /* per sample: light rgb, and the height above which the sun shines */

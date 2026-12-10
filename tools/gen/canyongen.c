@@ -521,6 +521,7 @@ int main(int argc, char **argv)
     bake_grid(light, sun_y);
     terrain_meshes(light);
     river_ribbon();
+    sandbars();
     plants_place();
     {   /* the cut-outs' colours: the light where they stand */
         int k, j;

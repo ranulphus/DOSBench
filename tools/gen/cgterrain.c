@@ -622,7 +622,7 @@ void ground_albedo(int i, int j, float *alb)
 {
     size_t q = IDX(i, j);
     float x = gx(i), z = gx(j), n1 = fbm(x / 60, z / 60, 3, 31u), y = hgt[q];
-    static const float SAND[3] = { 1.00f, 0.80f, 0.58f }, SAND2[3] = { 0.98f, 0.70f, 0.48f };
+    static const float SAND[3] = { 1.00f, 0.80f, 0.58f }, SAND2[3] = { 0.99f, 0.75f, 0.53f };
     static const float BENCH[3] = { 0.96f, 0.62f, 0.44f }, FLOOD[3] = { 0.62f, 0.80f, 0.36f };
     static const float BANK[3] = { 0.46f, 0.72f, 0.30f }, BED[3] = { 0.42f, 0.52f, 0.40f }, ROAD[3] = { 1.00f, 0.88f, 0.70f };
     static const float SCREE[3] = { 0.94f, 0.60f, 0.42f };
@@ -1164,22 +1164,9 @@ static void strip_tri(int cell, int lod, const knot *ka, int ia, int ca, const k
 }
 
 /* stitch two columns (knots sorted by d) into triangles */
-static int stitch_same, stitch_all;
-
 static void stitch(int cell, int lod, const column *A, int ca, const column *B, int cb_, int *map)
 {
     int i = 0, j = 0, same = A->nseg > 0 && B->nseg > 0;   /* (the strip's columns: by rank; the mesas' rays: by d) */
-    stitch_same += same, stitch_all++;
-    if (getenv("CG_STITCH") && !same && A->nseg) {
-        int q;
-        printf("stitch differs:");
-        for (q = 0; q < A->nseg; q++)
-            printf(" %d", A->segid[q]);
-        printf(" |");
-        for (q = 0; q < B->nseg; q++)
-            printf(" %d", B->segid[q]);
-        printf("\n");
-    }
     while (i < A->nk - 1 || j < B->nk - 1) {
         int adv_a;
         if (i >= A->nk - 1)
@@ -1261,9 +1248,8 @@ static void strip_build(void)
         for (k = 0; k < nbatches; k++)
             if (batches[k].cell >= STRIP0 && batches[k].cell < STRIP0 + NSTRIP && batches[k].lod == lod)
                 ntri0 += batches[k].ni / 3;
-        printf("canyongen: the canyon's strip, %s: %d segments, %d triangles (%d of %d column pairs alike)\n",
-               lod == GC_LOD_NEAR ? "near" : "far", nseg, ntri0, stitch_same, stitch_all);
-        stitch_same = stitch_all = 0;
+        printf("canyongen: the canyon's strip, %s: %d segments, %d triangles\n", lod == GC_LOD_NEAR ? "near" : "far", nseg,
+               ntri0);
     }
     free(map);
     /* the mask the land's mesh is cut by: well inside the strip's edge (1), and round that edge (2: small triangles,
@@ -1389,7 +1375,7 @@ void terrain_meshes(const float *light)
     mesh_h = hflat;
     err = (float *)malloc((size_t)G * G * sizeof *err);
     for (lod = GC_LOD_NEAR; lod <= GC_LOD_FAR; lod++) {
-        float maxe = lod == GC_LOD_NEAR ? 3.0f : 20.0f, wc = lod == GC_LOD_NEAR ? 5.0f : 2.0f;
+        float maxe = lod == GC_LOD_NEAR ? 3.0f : 20.0f, wc = lod == GC_LOD_NEAR ? 3.0f : 1.5f;
         band_leg = lod == GC_LOD_NEAR ? 16 : 32;
         rtin_errors(err, hflat, c, wc, TS, TS / GC_CHUNKS);
         rtin_extract(err, TS, maxe);
@@ -1521,7 +1507,7 @@ void ring_build(void)
         }
     err = (float *)malloc((size_t)RG * RG * sizeof *err);
     rtin_errors(err, rhf, c, 0.0f, RTS, RTS / 4);
-    rtin_extract(err, RTS, 60.0f);
+    rtin_extract(err, RTS, 90.0f);
     printf("canyongen: ring: %d triangles before the core's are cut\n", ntris);
     for (t = 0; t < ntris; t++) {
         int q[3] = { tris[t].a, tris[t].b, tris[t].c }, v[3], k, cell, mat, cls;
@@ -1627,6 +1613,56 @@ void river_ribbon(void)
                     ctri(bt, a, c2, b2);
                     ctri(bt, a, d2, c2);
                 }
+            }
+        }
+    }
+}
+
+/* Sandbars: pale lenses of sand on the water at the insides of the river's bends, lit where they lie */
+void sandbars(void)
+{
+    float s;
+    int k = 0;
+    for (s = 900; s < 2400; s += 70.0f, k++) {
+        float x, z, dx, dz, xa, za, dxa, dza, turn, len = 20.0f + 8.0f * hashf(2101u, (uint32_t)k), wid = 4.0f + 2.0f * hashf(2102u, (uint32_t)k);
+        float cx, cz, side, up[3] = { 0, 1, 0 };
+        int lod, j;
+        gc_river_at(s, &x, &z, &dx, &dz);
+        gc_river_at(s + 30, &xa, &za, &dxa, &dza);
+        turn = dx * dza - dz * dxa;     /* > 0: bending right (south): its inside is to the right */
+        if (fabsf(turn) < 0.08f || !in_core(x, z, 40))
+            continue;
+        side = turn > 0 ? -1.0f : 1.0f; /* (left positive) */
+        cx = x + dz * side * 5.0f, cz = z - dx * side * 5.0f;
+        for (lod = GC_LOD_NEAR; lod <= GC_LOD_FAR; lod++) {
+            cbatch *b = cb_get(canyon_cell(cx, cz), GC_M_GROUND, lod);
+            int mid, first, n = lod == GC_LOD_NEAR ? 8 : 5;
+            float p[3], alb[3], lt[3];
+            v3(p, cx, GC_WATER_Y + 0.35f, cz);
+            v3(alb, 1.00f, 0.86f, 0.66f);
+            light_bilinear(cx, cz, lt);
+            for (j = 0; j < 3; j++)
+                alb[j] *= lt[j] * 0.95f;
+            gc_fit(alb);
+            mid = cv(b, p, up, alb, cx / GROUND_P, cz / GROUND_P);
+            b->v[mid].lit = 1;
+            first = b->nv;
+            for (j = 0; j < n; j++) {
+                float a = 2 * CG_PI * j / n, along = cosf(a) * len * 0.5f, across = sinf(a) * wid * 0.5f;
+                v3(p, cx + dx * along + dz * across, GC_WATER_Y + 0.12f, cz + dz * along - dx * across);
+                b->v[cv(b, p, up, alb, p[0] / GROUND_P, p[2] / GROUND_P)].lit = 1;
+            }
+            for (j = 0; j < n; j++) {
+                int a2 = first + j, c2 = first + (j + 1) % n;
+                float e1[3], e2[3], nn[3];
+                int m;
+                for (m = 0; m < 3; m++)
+                    e1[m] = b->v[a2].p[m] - b->v[mid].p[m], e2[m] = b->v[c2].p[m] - b->v[mid].p[m];
+                cross3(nn, e1, e2);
+                if (nn[1] > 0)
+                    ctri(b, mid, a2, c2);
+                else
+                    ctri(b, mid, c2, a2);
             }
         }
     }

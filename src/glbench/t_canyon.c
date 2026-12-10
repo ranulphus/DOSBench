@@ -371,7 +371,7 @@ static void camera(float t, float *eye, float *at, float *fovy)
 {
     static const chase low = { 12.0f, 3.2f, 2.0f, 8.0f, 58.0f, 0 }, dive = { 17.0f, 8.0f, 4.0f, 14.0f, 64.0f, 0 };
     static const chase gorge = { 11.0f, 2.6f, -2.0f, 10.0f, 62.0f, 0 }, ranch = { 13.0f, 4.0f, 11.0f, 14.0f, 64.0f, -14.0f };
-    static const chase climb0 = { 13.0f, 3.5f, 3.0f, 12.0f, 60.0f, 0 }, pano = { 56.0f, 34.0f, 92.0f, 40.0f, 62.0f, -38.0f };
+    static const chase climb0 = { 13.0f, 3.5f, 3.0f, 12.0f, 60.0f, 0 }, pano = { 44.0f, 27.0f, 74.0f, 36.0f, 60.0f, -30.0f };
     chase c;
     if (t < GC_T_RIM - 1.0f)
         c = low;
@@ -1266,15 +1266,6 @@ static void canyon_frame(tctx *t, int f)
     uint32_t draws0 = dgk_gfx_draws, tris0 = dgk_gfx_tris, tsky, tland;
     r_cam cam;
     camera(time, s->eye, at, &fovy);
-    if (getenv("GCANY_VIEW")) {         /* (a look at the craft from round it, to check the models: never timed) */
-        float p[3], fw[3], u[3], sp, a = (float)atof(getenv("GCANY_VIEW")), r[3];
-        gc_plane_at(time, p, fw, u, &sp);
-        cross3(r, fw, u);
-        v3(s->eye, p[0] + (fw[0] * cosf(a) + r[0] * sinf(a)) * 9 + u[0] * 2.5f, p[1] + (fw[1] * cosf(a) + r[1] * sinf(a)) * 9 + u[1] * 2.5f,
-           p[2] + (fw[2] * cosf(a) + r[2] * sinf(a)) * 9 + u[2] * 2.5f);
-        memcpy(at, p, sizeof at);
-        fovy = 50;
-    }
     s->skip_plateau = s->eye[1] < -18.0f;
     r_cam_persp(&cam, fovy, (float)gb.w / (float)gb.h, ZNEAR, ZFAR);
     r_cam_look(&cam, s->eye, at, up);
@@ -1289,11 +1280,7 @@ static void canyon_frame(tctx *t, int f)
     r_texenv(0, GL_MODULATE);
     draw_sky(s, &cam, pl);
     tsky = dgk_gfx_tris - tris0;
-    if (getenv("GCANY_WIRE"))           /* (the land's triangles as lines, to see where they go: never timed) */
-        glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
     draw_land(s, &cam, pl, time);
-    if (getenv("GCANY_WIRE"))
-        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     tland = dgk_gfx_tris - tris0 - tsky;
     /* what moves: the craft, the train, the hawks (opaque, lit on the CPU) */
     r_cam_load(&cam, NULL);
