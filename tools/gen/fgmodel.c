@@ -46,6 +46,7 @@ typedef struct tube_opt {
     float ao0, ao1;                     /* occlusion at its ends */
     float vscale;                       /* v a metre */
     float flare;                        /* a trunk's root flare at its foot (0 none) */
+    float tint;                         /* its colour's brightness (0: 1) */
 } tube_opt;
 
 /* from a to b bending through c (a quadratic), radius ra to rb */
@@ -84,7 +85,10 @@ static void tube(fmesh *m, const float *a, const float *c, const float *b, float
                 q[j] = p[j] + n[j] * r;
             }
             uu = o->col * 0.25f + 0.004f + 0.242f * (float)k / o->sides;
-            vi = fm_v(m, q, n, rgba_of(1, 1, 1, o->ao0 + (o->ao1 - o->ao0) * t), uu, v0 + len * o->vscale);
+            {
+                float tn = o->tint > 0 ? o->tint : 1.0f;
+                vi = fm_v(m, q, n, rgba_of(tn, tn * 0.92f, tn * 0.86f, o->ao0 + (o->ao1 - o->ao0) * t), uu, v0 + len * o->vscale);
+            }
             fm_aux(m, vi, 0, o->sway0 + (o->sway1 - o->sway0) * t, o->phase, o->moss * (1 - t));
         }
     }
@@ -173,7 +177,7 @@ static void spruce(int lod)
     rng r = { 1001u + (uint32_t)lod };
     const float H = SPRUCE_H, *cell = fa_cells[GF_FA_SPRUCE];
     float a[3] = { 0, -0.3f, 0 }, b[3] = { 0, H, 0 }, c[3] = { 0, H * 0.5f, 0 };
-    tube_opt to = { 8, 12, 0, 0, 0.010f, 0, 0.0f, 0.45f, 1.0f, 0.25f, 0.45f };
+    tube_opt to = { 8, 12, 0, 0, 0.010f, 0, 0.0f, 0.45f, 1.0f, 0.25f, 0.45f, 0 };
     float y, crown_c[3] = { 0, H * 0.45f, 0 };
     int tier = 0;
     if (lod == 2) {                             /* two crossed cards of the whole tree */
@@ -204,7 +208,7 @@ static void spruce(int lod)
             v3(mid, out[0] * len * 0.5f, y - droop * len * 0.25f, out[2] * len * 0.5f);
             v3(tip, out[0] * len, y - droop * len * 0.3f + 0.15f * len * (1 - t), out[2] * len);
             if (!lod && t < 0.6f) {
-                tube_opt bo = { 3, 1, 0, 0.004f, 0.022f, ph, 0, 0.5f, 0.8f, 1.0f, 0 };
+                tube_opt bo = { 3, 1, 0, 0.004f, 0.022f, ph, 0, 0.5f, 0.8f, 1.0f, 0, 0 };
                 float bt[3];
                 for (j = 0; j < 3; j++)
                     bt[j] = mid[j] + (tip[j] - mid[j]) * 0.5f;
@@ -320,7 +324,9 @@ static void limb(grow *g, const float *a, const float *dir, float len, float r, 
     float sway1 = sway0 + (level == 0 ? 0.008f : 0.012f);
     tube_opt o = { level == 0 ? 8 : level == 1 ? 5 : 3, level == 0 ? 7 : level == 1 ? 3 : 1,
                    g->col, sway0, sway1, ph, level == 0 && !g->birch ? 0.6f : 0, level == 0 ? 0.45f : 0.8f, 1.0f,
-                   level == 0 ? 0.25f : 0.5f, level == 0 ? 0.35f : 0 };
+                   level == 0 ? 0.25f : 0.5f, level == 0 ? 0.35f : 0, 0 };
+    if (g->birch && level >= 1)                 /* (a birch's twigs are dark: no white threads from above) */
+        o.tint = level == 1 ? 0.55f : 0.32f;
     if (g->lod == 1) {
         o.sides = o.sides > 4 ? o.sides - 2 : 3;
         o.segs = o.segs > 2 ? o.segs / 2 : 1;
@@ -594,7 +600,7 @@ void rock_shape(fmesh *m, const float *c, const float *rad, float yaw, int detai
             int j;
             for (j = 0; j < 3; j++)
                 e1[j] = pos[tri[i][1]][j] - pos[tri[i][0]][j], e2[j] = pos[tri[i][2]][j] - pos[tri[i][0]][j];
-            cross3(fn, e2, e1);
+            cross3(fn, e1, e2);             /* (outward: the icosahedron's triangles run anticlockwise from outside) */
             for (j = 0; j < 3; j++)
                 nrm[tri[i][0]][j] += fn[j], nrm[tri[i][1]][j] += fn[j], nrm[tri[i][2]][j] += fn[j];
         }
@@ -602,10 +608,10 @@ void rock_shape(fmesh *m, const float *c, const float *rad, float yaw, int detai
             float tint = 1.05f + 0.22f * hashf(seed, 7);
             for (i = 0; i < nt; i++) {
                 float e1[3], e2[3], fn[3];
-                int j, q, order[3] = { 0, 2, 1 };
+                int j, q, order[3] = { 0, 1, 2 };
                 for (j = 0; j < 3; j++)
                     e1[j] = pos[tri[i][1]][j] - pos[tri[i][0]][j], e2[j] = pos[tri[i][2]][j] - pos[tri[i][0]][j];
-                cross3(fn, e2, e1);
+                cross3(fn, e1, e2);
                 if (norm3(fn) < 1e-7f)
                     continue;
                 for (q = 0; q < 3; q++) {
@@ -634,7 +640,7 @@ void rock_shape(fmesh *m, const float *c, const float *rad, float yaw, int detai
                 fm_aux(m, vi, 0, wet, 0, moss);
             }
             for (i = 0; i < nt; i++)
-                fm_tri(m, base + tri[i][0], base + tri[i][2], base + tri[i][1]);
+                fm_tri(m, base + tri[i][0], base + tri[i][1], base + tri[i][2]);
         }
         free(pos);
         free(nrm);
@@ -646,7 +652,7 @@ void log_add(fmesh *m, const float *a, const float *b, float r, uint32_t seed)
 {
     float c[3], d[3];
     int j;
-    tube_opt o = { 8, 3, 1, 0, 0, 0, 0.85f, 0.55f, 0.75f, 0.5f, 0 };
+    tube_opt o = { 8, 3, 1, 0, 0, 0, 0.85f, 0.55f, 0.75f, 0.5f, 0, 0 };
     for (j = 0; j < 3; j++)
         c[j] = (a[j] + b[j]) * 0.5f + (j == 1 ? 0.05f : 0), d[j] = b[j] - a[j];
     tube(m, a, c, b, r, r * 0.8f, &o, hashf(seed, 3));
@@ -1030,7 +1036,7 @@ static void ivy_climb(fmesh *leafy, const float *foot, const float *n, const flo
             int vi;
             for (j = 0; j < 3; j++)
                 p[j] = cc[j] + u[j] * ww * 0.5f * su + v[j] * (top * hh - 0.08f);
-            vi = fm_v(leafy, p, nrm, leaf_tint(r, 0.92f, 0.94f, 0.88f) | 0xFFu, su < 0 ? cell[0] : cell[2],
+            vi = fm_v(leafy, p, nrm, leaf_tint(r, 0.78f, 0.82f, 0.86f) | 0xFFu, su < 0 ? cell[0] : cell[2],
                       top > 0 ? cell[1] : cell[3]);
             fm_aux(leafy, vi, 0, 0, 0, 0);
         }
@@ -1115,7 +1121,7 @@ void chapel_add(fmesh *m, fmesh *wood, fmesh *leafy, float cx, float cy, float c
     {                                           /* the roof's timbers, fallen in: leaning from the north wall's top */
         static const float tb[3][6] = { { -3.5f, 3.3f, -2.9f, -1.2f, 0.15f, 1.6f }, { -0.5f, 3.4f, -2.9f, 1.4f, 0.12f, 1.2f },
                                         { 3.8f, 0.2f, 2.4f, 5.6f, 0.2f, -0.6f } };
-        tube_opt o = { 5, 1, 3, 0, 0, 0, 0.2f, 0.7f, 0.9f, 0.5f, 0 };
+        tube_opt o = { 5, 1, 3, 0, 0, 0, 0.2f, 0.7f, 0.9f, 0.5f, 0, 0 };
         for (k = 0; k < 3; k++) {
             float a[3], b[3], c[3];
             int j;
@@ -1188,7 +1194,7 @@ void bridge_add(fmesh *m, const float *a, const float *b, float width)
 {
     float ax[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, len, h[3], across[3];
     int k, j, n;
-    tube_opt beam = { 7, 3, 0, 0, 0, 0, 0.3f, 0.6f, 0.6f, 0.5f, 0 };
+    tube_opt beam = { 7, 3, 0, 0, 0, 0, 0.3f, 0.6f, 0.6f, 0.5f, 0, 0 };
     len = norm3(ax);
     v3(h, ax[0], 0, ax[2]);
     norm3(h);
@@ -1226,7 +1232,7 @@ void bridge_add(fmesh *m, const float *a, const float *b, float width)
             rc[j] = (r0[j] + r1[j]) * 0.5f - (j == 1 ? 0.03f : 0);
         }
         {
-            tube_opt rail = { 5, 2, 1, 0, 0, 0, 0, 0.9f, 1.0f, 0.5f, 0 };
+            tube_opt rail = { 5, 2, 1, 0, 0, 0, 0, 0.9f, 1.0f, 0.5f, 0, 0 };
             tube(m, r0, rc, r1, 0.05f, 0.05f, &rail, 0);
         }
     }
@@ -1292,7 +1298,7 @@ void stile_add(fmesh *m, const float *at, float yaw, float h)
     for (side = -1; side <= 1; side += 2) {     /* a step ladder each side of the wall */
         for (k = 0; k < 2; k++) {               /* the two stringers, leaning */
             float b[3], t[3], c[3];
-            tube_opt o = { 4, 1, 3, 0, 0, 0, 0, 0.8f, 1.0f, 0.5f, 0 };
+            tube_opt o = { 4, 1, 3, 0, 0, 0, 0, 0.8f, 1.0f, 0.5f, 0, 0 };
             for (j = 0; j < 3; j++) {
                 b[j] = at[j] + across[j] * side * 1.25f + ax[j] * (k ? 0.35f : -0.35f) + (j == 1 ? -0.2f : 0);
                 t[j] = at[j] + across[j] * side * 0.32f + ax[j] * (k ? 0.35f : -0.35f) + (j == 1 ? h + 0.35f : 0);

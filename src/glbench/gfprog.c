@@ -482,9 +482,8 @@ static const char vp_mist[] =
     "MIN d.xy, d, 1.0;\n"
     "MAX d.xy, d, 0.0;\n"
     "MUL d.x, d.x, d.y;\n"
-    "MUL d.x, d.x, ic.w;\n"
-    "MOV t.w, 1.0;\n"
-    "MUL result.color, t, d.x;\n"
+    "MUL t.w, d.x, ic.w;\n"
+    "MOV result.color, t;\n"
     "MOV result.texcoord[0], iu;\n"
     "END\n";
 
@@ -760,7 +759,8 @@ static const char fp_leaf_lite[] =
 /* the stream, clear and shallow: two ripple maps at different scales (laid flat, drawn out along the flow,
  * scrolling with it) make its normal; Fresnel decides how much it reflects (the sky and the banks, a paraboloid map,
  * by the reflected ray) and how much of the bed shows through; its own tea-brown body thicker where it is deeper
- * (the vertex red); the sun's glint where the shadow lets it; white water and foam (the vertex alpha); the mist.
+ * (the vertex red: also fading it out at its shores); the sun's glint where the shadow lets it; white water and
+ * foam (the vertex alpha); the mist.
  * Premultiplied (blended ONE, ONE_MINUS_SRC_ALPHA): the colour carries its own alpha */
 static const char fp_water[] =
     "!!ARBfp1.0\n"
@@ -786,6 +786,8 @@ static const char fp_water[] =
     "DP3 e.x, ve, ve;\n"
     "RSQ e.x, e.x;\n"
     "MUL v.xyz, ve, e.x;\n"
+    "MAD_SAT r.w, e.x, 12.0, -0.3;\n"
+    "MAD r.w, r.w, -0.4, 1.0;\n"
     "DP3_SAT e.y, n, v;\n"
     "MUL e.z, e.y, 2.0;\n"
     "MAD r.xyz, n, e.z, -v;\n"
@@ -799,12 +801,13 @@ static const char fp_water[] =
     "MUL e.y, e.x, e.x;\n"
     "MUL e.y, e.y, e.y;\n"
     "MUL e.x, e.x, e.y;\n"
-    "MAD e.x, e.x, 0.92, 0.07;\n"
+    "MAD e.x, e.x, 0.92, 0.06;\n"
+    "MUL e.x, e.x, r.w;\n"
     FP_SHADE1
     "DP3_SAT e.z, r, sun;\n"
     "POW e.z, e.z, ex.x;\n"
     "MUL e.z, e.z, l.z;\n"
-    "MAD e.w, foam.x, 0.30, 0.07;\n"
+    "MAD e.w, foam.x, 0.20, 0.04;\n"
     "SUB e.y, 1.0, e.x;\n"
     "MUL e.w, e.w, e.y;\n"
     "MAD l.x, l.z, 0.6, 0.4;\n"
@@ -822,6 +825,10 @@ static const char fp_water[] =
     "MOV l.w, 1.0;\n"
     "LRP col, e.y, l, col;\n"
     "MUL l.xyz, mist, col.w;\n"
+    "ADD_SAT l.w, foam.x, -0.16;\n"
+    "MUL_SAT l.w, l.w, 1.6;\n"
+    "MUL col, col, l.w;\n"
+    "MUL l.xyz, l, l.w;\n"
     "LRP result.color.xyz, ve.w, l, col;\n"
     "MOV_SAT result.color.w, col.w;\n"
     "END\n";
@@ -854,7 +861,7 @@ static const char fp_water_lite[] =
     "MUL e.y, e.x, e.x;\n"
     "MUL e.y, e.y, e.y;\n"
     "MUL e.x, e.x, e.y;\n"
-    "MAD e.x, e.x, 0.96, 0.03;\n"
+    "MAD e.x, e.x, 0.85, 0.045;\n"
     "MAD e.w, foam.x, 0.30, 0.07;\n"
     "SUB e.y, 1.0, e.x;\n"
     "MUL e.w, e.w, e.y;\n"
@@ -865,6 +872,9 @@ static const char fp_water_lite[] =
     "MUL e.y, r1.x, foam.w;\n"
     "MUL_SAT e.y, e.y, 2.0;\n"
     "LRP col, e.y, { 0.62, 0.66, 0.68, 1.0 }, col;\n"
+    "ADD_SAT e.z, foam.x, -0.16;\n"
+    "MUL_SAT e.z, e.z, 1.6;\n"
+    "MUL col, col, e.z;\n"
     "MUL r.xyz, mist, col.w;\n"
     "LRP result.color.xyz, ve.w, r, col;\n"
     "MOV_SAT result.color.w, col.w;\n"
@@ -1031,10 +1041,10 @@ static const char fp_shaft[] =
     "PARAM sk = program.env[8];\n"
     FP_TAPS
     "TEMP s0, s1, s2, s3, q, l;\n"
-    "MAD s0, o0, 3.0, sc;\n"
-    "MAD s1, o1, 3.0, sc;\n"
-    "MAD s2, o2, 3.0, sc;\n"
-    "MAD s3, o3, 3.0, sc;\n"
+    "MAD s0, o0, 1.6, sc;\n"
+    "MAD s1, o1, 1.6, sc;\n"
+    "MAD s2, o2, 1.6, sc;\n"
+    "MAD s3, o3, 1.6, sc;\n"
     "TEX s0, s0, texture[0], 2D;\n"
     "TEX s1, s1, texture[0], 2D;\n"
     "TEX s2, s2, texture[0], 2D;\n"
@@ -1043,7 +1053,7 @@ static const char fp_shaft[] =
     "MOV q.y, s1.x;\n"
     "MOV q.z, s2.x;\n"
     "MOV q.w, s3.x;\n"
-    "MUL l.y, sk.x, 0.3;\n"
+    "MUL l.y, sk.x, 0.6;\n"
     "MAD l.x, sc.z, -l.y, sk.y;\n"
     "MAD_SAT q, q, l.y, l.x;\n"
     "DP4 l.z, q, sk.z;\n"
@@ -1108,9 +1118,10 @@ static const char fp_mist[] =
     "MAD l.x, sc.z, -sk.x, sk.y;\n"
     "MAD_SAT l.z, s0.x, sk.x, l.x;\n"
     "LRP l.z, sc.w, l.z, 1.0;\n"
-    "MAD l.z, l.z, 0.45, 0.65;\n"
     "MUL a.w, a.w, c.w;\n"
-    "MUL a.xyz, c, l.z;\n"
+    "MUL l.z, l.z, c.w;\n"
+    "MUL a.xyz, c, 0.8;\n"
+    "MAD a.xyz, { 0.62, 0.48, 0.28, 0.0 }, l.z, a;\n"
     "MUL result.color.xyz, a, a.w;\n"
     "MOV result.color.w, a.w;\n"
     "END\n";

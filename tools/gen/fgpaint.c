@@ -502,35 +502,35 @@ static void paint_stone(void)
         for (x = 0; x < 512; x++) {
             float u = x / 512.0f, v = y / 512.0f, f1, f2, g1, g2, edge, dome, n, g, mix, t, hue, *p;
             uint32_t id, id2, use;
-            worley_p(u * 6 + (fbm(u * 8, v * 8, 2, 8, 401) - 0.5f) * 0.5f, v * 10, 6, 10, 402, &f1, &f2, &id);
-            worley_p(u * 11 + (fbm(u * 8 + 3, v * 8, 2, 8, 403) - 0.5f) * 0.6f, v * 17, 11, 17, 404, &g1, &g2, &id2);
-            mix = smoothstepf(0.45f, 0.55f, fbm(u * 4, v * 4, 3, 4, 405));       /* small infill stones here */
+            worley_p(u * 4 + (fbm(u * 8, v * 8, 2, 8, 401) - 0.5f) * 0.4f, v * 7, 4, 7, 402, &f1, &f2, &id);
+            worley_p(u * 7 + (fbm(u * 8 + 3, v * 8, 2, 8, 403) - 0.5f) * 0.5f, v * 12, 7, 12, 404, &g1, &g2, &id2);
+            mix = smoothstepf(0.55f, 0.62f, fbm(u * 4, v * 4, 3, 4, 405));       /* smaller infill stones here */
             edge = mix > 0.5f ? g2 - g1 : f2 - f1;
             dome = mix > 0.5f ? clampf(1 - g1 * 1.2f, 0, 1) : clampf(1 - f1 * 1.1f, 0, 1);
             use = mix > 0.5f ? id2 : id;
             n = fbm(u * 64, v * 64, 3, 64, 406), g = fbm(u * 170, v * 170, 2, 170, 407);
             p = &c->c[(y * 1024 + x) * 4];
-            if (edge < 0.07f + 0.05f * n) {     /* mortar, a little recessed and dirty */
-                p[0] = 0.40f + 0.09f * n, p[1] = 0.39f + 0.08f * n, p[2] = 0.35f + 0.07f * n;
-                c->ht[y * 1024 + x] = -1.5f + n;
+            if (edge < 0.06f + 0.04f * n) {     /* mortar, a little recessed, near the stones' own tone */
+                p[0] = 0.42f + 0.05f * n, p[1] = 0.41f + 0.05f * n, p[2] = 0.37f + 0.04f * n;
+                c->ht[y * 1024 + x] = -1.0f + n;
                 continue;
             }
-            t = 0.62f + 0.55f * (float)(use & 255) / 255.0f, hue = (float)((use >> 8) & 255) / 255.0f;
-            {                                   /* each stone its own: blue-grey, grey, brown, buff, dark */
-                static const float pal[5][3] = { { 0.33f, 0.35f, 0.38f }, { 0.38f, 0.37f, 0.35f }, { 0.36f, 0.30f, 0.24f },
-                                                 { 0.44f, 0.40f, 0.31f }, { 0.24f, 0.23f, 0.22f } };
+            t = 0.86f + 0.22f * (float)(use & 255) / 255.0f, hue = (float)((use >> 8) & 255) / 255.0f;
+            {                                   /* each stone a shade of one weathered grey-buff */
+                static const float pal[5][3] = { { 0.40f, 0.39f, 0.37f }, { 0.43f, 0.41f, 0.37f }, { 0.38f, 0.37f, 0.35f },
+                                                 { 0.45f, 0.42f, 0.36f }, { 0.36f, 0.35f, 0.33f } };
                 const float *pc = pal[(use >> 16) % 5];
                 p[0] = (pc[0] + 0.03f * hue + 0.12f * n + 0.06f * g) * t;
                 p[1] = (pc[1] + 0.02f * hue + 0.11f * n + 0.06f * g) * t;
                 p[2] = (pc[2] + 0.10f * n + 0.06f * g) * t;
             }
             {                                   /* lichen: pale grey-green and orange crusts */
-                float li = smoothstepf(0.62f, 0.7f, fbm(u * 40, v * 40, 3, 40, 408)), lo = smoothstepf(0.7f, 0.76f, fbm(u * 55, v * 55, 2, 55, 409));
+                float li = smoothstepf(0.6f, 0.68f, fbm(u * 10, v * 10, 4, 10, 408)), lo = smoothstepf(0.68f, 0.74f, fbm(u * 14, v * 14, 3, 14, 409));
                 p[0] = lerpf(p[0], 0.58f, li * 0.35f), p[1] = lerpf(p[1], 0.60f, li * 0.35f), p[2] = lerpf(p[2], 0.50f, li * 0.35f);
                 p[0] = lerpf(p[0], 0.70f, lo * 0.45f), p[1] = lerpf(p[1], 0.48f, lo * 0.45f), p[2] = lerpf(p[2], 0.20f, lo * 0.45f);
             }
-            p[0] *= 0.78f + 0.22f * smoothstepf(0.07f, 0.2f, edge), p[1] *= 0.78f + 0.22f * smoothstepf(0.07f, 0.2f, edge);
-            p[2] *= 0.78f + 0.22f * smoothstepf(0.07f, 0.2f, edge);
+            p[0] *= 0.9f + 0.1f * smoothstepf(0.06f, 0.2f, edge), p[1] *= 0.9f + 0.1f * smoothstepf(0.06f, 0.2f, edge);
+            p[2] *= 0.9f + 0.1f * smoothstepf(0.06f, 0.2f, edge);
             c->ht[y * 1024 + x] = 2.4f * sqrtf(dome) + 1.2f * smoothstepf(0.07f, 0.16f, edge) + 0.8f * n + 0.25f * g;
         }
     (void)k4, (void)r, (void)row, (void)yb;
@@ -835,10 +835,12 @@ static void ivy_stem(cv *c, float x, float y, float ang, float len, int depth, i
         float sz = rng_range(r, 12, 20) * (1.0f - 0.3f * (oy + 256 - py) / 256.0f), g = rng_f(r), tone = 0.75f + 0.5f * g;
         float la = ang + (k & 1 ? 1.2f : -1.2f) + rng_range(r, -0.4f, 0.4f);
         int l;
-        col4(k4, 0.07f * tone + 0.02f, 0.19f * tone + 0.03f, 0.06f * tone + 0.01f, 1);
+        col4(k4, 0.045f * tone + 0.01f, 0.13f * tone + 0.02f, 0.085f * tone + 0.02f, 1);
         for (l = 0; l < 5; l++)
-            cv_leaf(c, px, py, la + (l - 2) * 0.62f, sz * (l == 2 ? 1.0f : 0.7f), sz * 0.55f, 2, k4, 0.82f, 0, 1.0f + k * 0.01f);
-        col4(k4, 0.30f * tone, 0.42f * tone, 0.24f * tone, 0.5f);
+            cv_leaf(c, px, py, la + (l - 2) * 0.62f, sz * (l == 2 ? 1.0f : 0.7f), sz * 0.55f, 2, k4, 0.8f, 0, 1.0f + k * 0.01f);
+        col4(k4, 0.40f, 0.52f, 0.50f, 0.55f);  /* (the glossy glint where the light catches it) */
+        cv_ellipse(c, px + cosf(la - 0.9f) * sz * 0.3f, py + sinf(la - 0.9f) * sz * 0.3f, sz * 0.22f, sz * 0.1f, la, k4, 0, 0);
+        col4(k4, 0.22f * tone, 0.32f * tone, 0.22f * tone, 0.45f);
         cv_line(c, px, py, px + cosf(la) * sz * 0.8f, py + sinf(la) * sz * 0.8f, 0.8f, k4, 0, 0);
     }
     if (depth < 2)
@@ -957,14 +959,14 @@ static void paint_skymap(void)
             p[1] = lerpf(0.88f, 0.66f, powf(d[1], 0.6f)) + glow * 0.85f;
             p[2] = lerpf(0.88f, 0.84f, powf(d[1], 0.6f)) + glow * 0.6f;
             /* the banks' trees: a ragged edge of crowns; near the horizon the mist */
-            edge = 0.30f + 0.16f * fbm(az * 6.0f + 20, 0.5f, 3, 0, 121) + 0.06f * sinf(az * 23.0f);
+            edge = 0.16f + 0.14f * fbm(az * 6.0f + 20, 0.5f, 3, 0, 121) + 0.05f * sinf(az * 23.0f);
             mist = clampf(el / 0.35f, 0, 1);
             if (el < edge) {
                 float g = fbm(az * 30, el * 30, 3, 0, 122);
                 float m = 1 - mist * 0.85f;     /* the low trunks are misty */
-                p[0] = lerpf(0.20f + 0.10f * g, 0.58f, m * 0.3f);
-                p[1] = lerpf(0.36f + 0.12f * g, 0.66f, m * 0.3f);
-                p[2] = lerpf(0.14f + 0.05f * g, 0.62f, m * 0.3f);
+                p[0] = lerpf(0.10f + 0.07f * g, 0.58f, m * 0.3f);
+                p[1] = lerpf(0.20f + 0.10f * g, 0.66f, m * 0.3f);
+                p[2] = lerpf(0.13f + 0.05f * g, 0.70f, m * 0.3f);
                 if (s > 0.5f)                   /* the sun through them */
                     p[0] += 0.25f * powf(s, 8), p[1] += 0.2f * powf(s, 8), p[2] += 0.12f * powf(s, 8);
             }
@@ -1062,8 +1064,8 @@ static void paint_pebble(void)
             float *p = &c->c[(y * 512 + x) * 4];
             p[0] = 0.50f + 0.10f * n + 0.08f * g, p[1] = 0.45f + 0.09f * n + 0.08f * g, p[2] = 0.35f + 0.07f * n + 0.06f * g;
         }
-    for (k = 0; k < 700; k++) {
-        float x0 = rng_f(&r) * 512, y0 = rng_f(&r) * 512, rx = rng_range(&r, 4, 16), ry = rx * rng_range(&r, 0.6f, 0.95f);
+    for (k = 0; k < 380; k++) {
+        float x0 = rng_f(&r) * 512, y0 = rng_f(&r) * 512, rx = rng_range(&r, 7, 26), ry = rx * rng_range(&r, 0.6f, 0.95f);
         float a = rng_f(&r) * FG_PI, pick = rng_f(&r), t = rng_range(&r, 0.75f, 1.15f), cr, cg, cb;
         int rep;
         if (pick < 0.35f)
@@ -1089,6 +1091,25 @@ static void paint_pebble(void)
         }
     }
     to_image(GF_T_PEBBLE, c, 3, GF_IMG_MIPMAP | GF_IMG_DXT);
+    cv_free(c);
+}
+
+/* lacy foam: a web of bright bubbles along cell edges, holes between, alpha 0 in them (tiling) */
+static void paint_foam(void)
+{
+    cv *c = cv_new(128, 128, 1, 1, 1, 1, 0);
+    int x, y;
+    for (y = 0; y < 128; y++)
+        for (x = 0; x < 128; x++) {
+            float u = x / 128.0f, v = y / 128.0f;
+            float blot = fbm(u * 4 + (fbm(u * 8, v * 8, 2, 8, 744) - 0.5f) * 0.8f, v * 4, 4, 4, 741);
+            float fine = fbm(u * 32, v * 32, 2, 32, 742), b1, b2;
+            float a = smoothstepf(0.46f, 0.66f, blot) * (0.55f + 0.6f * fine);
+            worley(u * 24, v * 24, 24, 743, &b1, &b2, NULL);   /* bubbles: holes in it */
+            a *= 0.55f + 0.45f * smoothstepf(0.15f, 0.35f, b1);
+            c->c[(y * 128 + x) * 4 + 3] = clampf(a, 0, 1);
+        }
+    to_image(GF_T_FOAM, c, 4, GF_IMG_MIPMAP);
     cv_free(c);
 }
 
@@ -1119,4 +1140,5 @@ void paint_textures(void)
     paint_streak();
     paint_cloud();
     paint_pebble();
+    paint_foam();
 }

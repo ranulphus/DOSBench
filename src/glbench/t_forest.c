@@ -52,7 +52,7 @@
 #define MAX_LIST 4096
 #define NMOTES 520
 #define MOTE_BOX 14.0f                  /* the motes' box round the eye */
-#define SHAFT_GAIN 0.55f                /* the light shafts' strength (their mist thins twice as fast with height) */
+#define SHAFT_GAIN 0.72f                /* the light shafts' strength (their mist thins twice as fast with height) */
 #define NSLICE 14                       /* their slices */
 #define NSPRAY 160                      /* spray at the falls */
 #define NBIRDS 6
@@ -1336,6 +1336,8 @@ static void main_pass(forest *s, view *v)
     bind(s, 0, s->tex[GF_T_STREAK]);
     bind(s, 1, s->shadow.tex);
     draw_static(s, v, v->pn, GF_M_FALL, 0);
+    bind(s, 0, s->tex[GF_T_FOAM]);                      /* foam on the pools and round the stones */
+    draw_static(s, v, v->pn, GF_M_FOAM, 0);
     use(s, GF_VP_MIST, GF_FP_MIST);                     /* mist banks low over the stream */
     bind(s, 0, s->tex[GF_T_CLOUD]);
     draw_static(s, v, v->pf, GF_M_MIST, 0);
