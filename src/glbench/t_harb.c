@@ -453,7 +453,7 @@ static void path_at(const float (*k)[3], int n, float u, float *out)
  * 7 m/s (its keys some 70 m apart, 0.105 of a key a second): at the mouth at 6 s, alongside at the end. */
 static const float ferry_keys[][3] = {
     { 240.0f, 0, 400.0f }, { 200.0f, 0, 330.0f }, { 150.0f, 0, 262.0f }, { 110.0f, 0, 200.0f }, { 66.0f, 0, 132.0f },
-    { 22.0f, 0, 72.0f }, { -36.0f, 0, 24.0f }, { -88.0f, 0, -10.0f }, { -116.0f, 0, -27.0f }, { -126.0f, 0, -31.5f },
+    { 12.0f, 0, 76.0f }, { -36.0f, 0, 24.0f }, { -88.0f, 0, -10.0f }, { -120.0f, 0, -22.0f }, { -140.0f, 0, -29.5f },
 };
 #define FERRY_KEYS ((int)(sizeof ferry_keys / sizeof ferry_keys[0]))
 
@@ -463,9 +463,9 @@ static float ferry_u(float t)
     return u > FERRY_KEYS - 1 ? FERRY_KEYS - 1 : u;
 }
 
-static void ferry_at(float t, float *pos, float *dir)
+static void track_at(float u, float *pos, float *dir)
 {
-    float a[3], b[3], u = ferry_u(t), l;
+    float a[3], b[3], l;
     path_at(ferry_keys, FERRY_KEYS, u, a);
     path_at(ferry_keys, FERRY_KEYS, u + 0.02f, b);
     memcpy(pos, a, 12);
@@ -475,6 +475,11 @@ static void ferry_at(float t, float *pos, float *dir)
         dir[0] /= l, dir[2] /= l;
     else
         v3(dir, -1, 0, 0);
+}
+
+static void ferry_at(float t, float *pos, float *dir)
+{
+    track_at(ferry_u(t), pos, dir);
 }
 
 /* ---- The camera ----------------------------------------------------------------------------------------------- */
@@ -591,6 +596,7 @@ static int sphere_visible(const float pl[6][4], const float *c, float r)
 
 /* ---- Setup ------------------------------------------------------------------------------------------------ */
 static void water_tables(void);
+static void clearance(harb *s);
 static int harb_setup(tctx *t)
 {
     harb *s;
@@ -619,6 +625,8 @@ static int harb_setup(tctx *t)
     if (!s->water.span || !s->spark.span || !s->spr.span || !s->band.span || !s->foam.span)
         return -1;
     water_tables();
+    if (getenv("GHARB_CLEAR") && atoi(getenv("GHARB_CLEAR")) > 0)
+        clearance(s);
     s->log = getenv("GHARB_LOG") && atoi(getenv("GHARB_LOG")) > 0;
     cam_fixed = getenv("GHARB_CAM") && sscanf(getenv("GHARB_CAM"), "%f,%f,%f,%f,%f,%f", &cam_put[0], &cam_put[1],
                                               &cam_put[2], &cam_put[3], &cam_put[4], &cam_put[5]) == 6;
@@ -920,6 +928,19 @@ static void draw_world(harb *s, const r_cam *cam)
 /* ---- The moving things ---------------------------------------------------------------------------------------- */
 static float bob(float t, float f, float ph) { return sinf(2 * PI_F * f * t + ph); }
 
+/* The tug: on a line 22 m off the ferry's way to port (a stand-off of some 9 m between the hulls), heading along it:
+ * waiting just inside the mouth, drifting slowly in, until the ferry draws level; then keeping station off the
+ * ferry's port side, level with its fore part, escorting it in. Its place along the way is the larger of its own
+ * drift's and the station's (a smooth maximum): it only ever moves forward. */
+#define TUG_STATION 22.0f
+static void tug_at(float t, float *pos, float *dir)
+{
+    float uw = 4.30f + 0.02f * t, us = ferry_u(t) + 0.07f, k = 0.03f, u = uw + k * logf(1.0f + expf((us - uw) / k));
+    track_at(u, pos, dir);
+    pos[0] += dir[2] * TUG_STATION;     /* (to port: -(-dir.z, dir.x)) */
+    pos[2] -= dir[0] * TUG_STATION;
+}
+
 /* Where a boat under way is at time t (and which way it heads): the ferry, the tug, the two sloops under sail. */
 enum { BOAT_FERRY, BOAT_TUG, BOAT_SAIL0, BOAT_SAIL1 };
 static void boat_at(const harb *s, int boat, float t, float *pos, float *dir)
@@ -929,10 +950,8 @@ static void boat_at(const harb *s, int boat, float t, float *pos, float *dir)
     case BOAT_FERRY:
         ferry_at(t, pos, dir);
         break;
-    case BOAT_TUG:                      /* up the basin past the ship, weaving a little */
-        v3(pos, 34.0f + 6.0f * sinf(t * 0.08f), 0, 126.0f - 3.1f * t);
-        v3(dir, 0.48f * cosf(t * 0.08f), 0, -3.1f);
-        norm3f(dir);
+    case BOAT_TUG:
+        tug_at(t, pos, dir);
         break;
     default: {                          /* close-hauled off the breakwater, westward */
         int k = boat - BOAT_SAIL0;
@@ -961,8 +980,8 @@ static int instances(harb *s, float t, const float *eye, inst *out)
         v3(q->pos, HB_SHIP_X, -s->models[HB_MOD_SHIP].m.draft, HB_SHIP_Z);
         v3(q->dir, 0, 0, -1);
     }
-    /* the tug, up the basin past the ship */
-    NEW(HB_MOD_TUG, BOAT_TUG, 0.7f);
+    /* the tug, waiting inside the mouth, then escorting the ferry in (tug_at) */
+    NEW(HB_MOD_TUG, BOAT_TUG, 0.15f + 0.75f * smooth01((t - 8.0f) / 3.0f));
     boat_at(s, BOAT_TUG, t, q->pos, q->dir);
     q->pos[1] = -s->models[HB_MOD_TUG].m.draft + 0.05f * bob(t, 0.2f, 0);
     q->pitch = 0.6f * bob(t, 0.16f, 0.5f);
@@ -1686,6 +1705,157 @@ static void draw_gulls(harb *s, const r_cam *cam, const float pl[6][4], float t,
         r_cull(1);
         glDisable(GL_ALPHA_TEST);
     }
+}
+
+/* ---- Clearance (GHARB_CLEAR=1: the host test's check) ------------------------------------------------------- */
+/* Over every frame of the story: each hull's plan at its widest (hb_model's plan: a rectangle as wide as the hull at
+ * its sheer, the whole of its length) where instances() puts it, against every other hull's and every wall the water
+ * meets (the pack's: the quays, the breakwater, the lighthouse's head, the pontoon). Logs the least clearance between
+ * two hulls and between a hull and a wall, where and when (HB-CLEAR; -1: they overlap); GHARB_CLEAR=2 also each
+ * frame's close calls (HB-CLEAR-AT). */
+static const char *const mod_name[HB_MOD_COUNT] = {
+    "ferry", "tug", "fish0", "fish1", "fish2", "sail", "ship", "cargo", "trolley", "straddle", "buoy_r", "buoy_g", "sloop",
+};
+
+static int hull_rect(const harb *s, const inst *q, float c[4][2])
+{
+    const float *pl = s->models[q->base].m.plan;
+    float fx = q->dir[0], fz = q->dir[2], l = sqrtf(fx * fx + fz * fz), lx[4], lz[4];
+    int k;
+    if (pl[2] <= 0 || l < 1e-6f)
+        return 0;
+    fx /= l, fz /= l;
+    lx[0] = pl[0], lz[0] = -pl[2], lx[1] = pl[1], lz[1] = -pl[2], lx[2] = pl[1], lz[2] = pl[2], lx[3] = pl[0], lz[3] = pl[2];
+    for (k = 0; k < 4; k++) {           /* (model x forward, z right: the world's at + fwd x + right z) */
+        c[k][0] = q->pos[0] + fx * lx[k] - fz * lz[k];
+        c[k][1] = q->pos[2] + fz * lx[k] + fx * lz[k];
+    }
+    return 1;
+}
+
+static float minf(float a, float b) { return a < b ? a : b; }    /* (DJGPP's math.h has no fminf at gnu99) */
+
+static float seg_point(const float *a, const float *b, const float *p)
+{
+    float dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz, t = l2 > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2 : 0;
+    t = clampf(t, 0, 1);
+    dx = a[0] + dx * t - p[0], dz = a[1] + dz * t - p[1];
+    return sqrtf(dx * dx + dz * dz);
+}
+
+static int seg_cross(const float *p, const float *q, const float *r, const float *t)
+{
+    float d1 = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    float d2 = (q[0] - p[0]) * (t[1] - p[1]) - (q[1] - p[1]) * (t[0] - p[0]);
+    float d3 = (t[0] - r[0]) * (p[1] - r[1]) - (t[1] - r[1]) * (p[0] - r[0]);
+    float d4 = (t[0] - r[0]) * (q[1] - r[1]) - (t[1] - r[1]) * (q[0] - r[0]);
+    return ((d1 > 0) != (d2 > 0)) && ((d3 > 0) != (d4 > 0));
+}
+
+/* whether p is inside the convex quad c (its corners either way round) */
+static int in_quad(const float c[4][2], const float *p)
+{
+    int k, pos = 0, neg = 0;
+    for (k = 0; k < 4; k++) {
+        const float *a = c[k], *b = c[(k + 1) & 3];
+        float cr = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        pos += cr > 0, neg += cr < 0;
+    }
+    return !(pos && neg);
+}
+
+/* the distance between two quads (convex), or -1 where they overlap */
+static float quad_dist(const float a[4][2], const float b[4][2])
+{
+    float d = 1e30f;
+    int i, j;
+    for (i = 0; i < 4; i++)
+        if (in_quad(b, a[i]) || in_quad(a, b[i]))
+            return -1.0f;
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++)
+            if (seg_cross(a[i], a[(i + 1) & 3], b[j], b[(j + 1) & 3]))
+                return -1.0f;
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++) {
+            d = minf(d, seg_point(b[j], b[(j + 1) & 3], a[i]));
+            d = minf(d, seg_point(a[j], a[(j + 1) & 3], b[i]));
+        }
+    return d;
+}
+
+/* A hull's clearance from a wall's face: -1 where the face crosses it or a corner lies just behind the face (within
+ * 3 m: the pontoon's, the breakwater's own width); else its corners' height out of the face where they lie along it,
+ * and the face's ends' distance to it. */
+static float wall_dist(const hb_shore *w, const float c[4][2])
+{
+    float dx = w->b[0] - w->a[0], dz = w->b[1] - w->a[1], len = sqrtf(dx * dx + dz * dz), d = 1e30f, e[2][2];
+    int k, j;
+    if (len < 1e-4f)
+        return d;
+    e[0][0] = w->a[0], e[0][1] = w->a[1], e[1][0] = w->b[0], e[1][1] = w->b[1];
+    for (k = 0; k < 4; k++)
+        if (seg_cross(c[k], c[(k + 1) & 3], e[0], e[1]))
+            return -1.0f;
+    dx /= len, dz /= len;
+    for (k = 0; k < 4; k++) {
+        float u = (c[k][0] - w->a[0]) * dx + (c[k][1] - w->a[1]) * dz;
+        float h = (c[k][0] - w->a[0]) * w->out[0] + (c[k][1] - w->a[1]) * w->out[1];
+        if (u >= 0 && u <= len && h > -3.0f)
+            d = minf(d, h < 0 ? -1.0f : h);
+    }
+    for (j = 0; j < 2; j++) {
+        if (in_quad(c, e[j]))
+            return -1.0f;
+        for (k = 0; k < 4; k++)
+            d = minf(d, seg_point(c[k], c[(k + 1) & 3], e[j]));
+    }
+    return d;
+}
+
+static void clearance(harb *s)
+{
+    float bmin = 1e30f, wmin = 1e30f, umin = 1e30f, uwmin = 1e30f, zero[3] = { 0, 0, 0 };
+    int f, bf = -1, wf = -1, ba = 0, bb = 0, wa = 0, ww = 0, uf = -1, ua = 0, ub = 0, uwf = -1, uwa = 0, overlaps = 0;
+    int verbose = atoi(getenv("GHARB_CLEAR")) > 1;
+    for (f = 0; f < HB_FRAMES; f++) {
+        float rect[MAX_INST][4][2];
+        int has[MAX_INST], n = instances(s, f / HB_FPS, zero, s->list), i, j;
+        for (i = 0; i < n; i++)
+            has[i] = hull_rect(s, &s->list[i], rect[i]);
+        for (i = 0; i < n; i++) {
+            if (!has[i])
+                continue;
+            for (j = i + 1; j < n; j++) {
+                float d;
+                if (!has[j])
+                    continue;
+                d = quad_dist((const float (*)[2])rect[i], (const float (*)[2])rect[j]);
+                overlaps += d < 0;
+                if (d < 3.0f && verbose)
+                    dgk_log("HB-CLEAR-AT %d %s,%s %.2f", f, mod_name[s->list[i].base], mod_name[s->list[j].base], d);
+                if (d < bmin)
+                    bmin = d, bf = f, ba = s->list[i].base, bb = s->list[j].base;
+                if ((s->list[i].boat >= 0 || s->list[j].boat >= 0) && d < umin)
+                    umin = d, uf = f, ua = s->list[i].base, ub = s->list[j].base;
+            }
+            for (j = 0; j < s->nshore; j++) {
+                float d = wall_dist(&s->shore[j], (const float (*)[2])rect[i]);
+                overlaps += d < 0;
+                if (d < 0.5f && verbose)
+                    dgk_log("HB-CLEAR-AT %d %s,wall%d %.2f", f, mod_name[s->list[i].base], j, d);
+                if (d < wmin)
+                    wmin = d, wf = f, wa = s->list[i].base, ww = j;
+                if (s->list[i].boat >= 0 && d < uwmin)
+                    uwmin = d, uwf = f, uwa = s->list[i].base;
+            }
+        }
+    }
+    s->ninst = 0;
+    /* (all the hulls; then a boat under way with another hull, and with a wall) */
+    dgk_log("HB-CLEAR hulls=%.2f frame=%d %s,%s walls=%.2f frame=%d %s,wall%d under_way=%.2f frame=%d %s,%s "
+            "under_way_walls=%.2f frame=%d %s overlaps=%d", bmin, bf, mod_name[ba], mod_name[bb], wmin, wf, mod_name[wa],
+            ww, umin, uf, mod_name[ua], mod_name[ub], uwmin, uwf, mod_name[uwa], overlaps);
 }
 
 static void harb_frame(tctx *t, int f)

@@ -27,6 +27,10 @@ c and d, and:
   l      GHARB_UNITS=2 (a two-unit card's way, the Quadro2's): the bump-mapped surfaces' lightmap a second pass
          (passes=2)
   m      GLBENCH_NOS3TC=1: the S3TC blocks decoded to 565 and 4444 at load, the picture as i's but for rounding
+  n      GHARB_CLEAR=1: over all 950 frames, every hull's plan (a rectangle as wide as the hull at its sheer) where
+         the story puts it against every other hull's and every wall the water meets: none overlap; a boat under
+         way keeps 5 m from any hull and 3 m from any wall, any two hulls 2 m apart, a moored one 0.3 m off its
+         wall (alongside, its fenders between)
 
 Standard library only; reads the records as tools/report.py does.
 """
@@ -219,6 +223,27 @@ def harb_paths(ta, mode):
           "l, m: two units and decoded S3TC drawn (%s, %s)" % (got["l"], got["m"]))
 
 
+# GHARB_CLEAR's limits, metres: a boat under way from any other hull and from any wall, any two hulls, any hull
+# from a wall (a boat moored alongside)
+CLEAR = {"under_way": 5.0, "under_way_walls": 3.0, "hulls": 2.0, "walls": 0.3}
+
+
+def harb_clear():
+    """GHARB's boats never touch: n, GHARB_CLEAR=1 (the test's own check over every frame of the story)."""
+    r, _ = run("n", ["--tests", "GHARB", "--frames", "1", "-fixed"], {"GLBENCH_TIER": "dx7", "GHARB_CLEAR": "1"})
+    well_formed("n", r, ["GHARB"], 1)
+    line = [l for l in open(os.path.join(OUT, "n", "log.txt")) if l.startswith("HB-CLEAR ")]
+    if not check(len(line) == 1, "n GHARB: one HB-CLEAR line (%d)" % len(line)):
+        return
+    print("glbench test: %s" % line[0].strip())
+    words = line[0].split()
+    got = {w.split("=")[0]: float(w.split("=")[1]) for w in words if "=" in w and w.split("=")[0] in CLEAR}
+    over = [w for w in words if w.startswith("overlaps=")]
+    check(over == ["overlaps=0"], "n GHARB: no hull overlaps another or a wall in any frame (%s)" % over)
+    for key, least in CLEAR.items():
+        check(got.get(key, -1.0) >= least, "n GHARB: clearance %s %s m, at least %s" % (key, got.get(key), least))
+
+
 def main():
     if not os.path.exists(EXE):
         sys.exit("glbench test: no %s (make glbench-host)" % EXE)
@@ -284,6 +309,7 @@ def main():
               (t.get("crc"), tg_d.get("crc")))
 
     harb_paths(ta, mode)
+    harb_clear()
 
     print("glbench test: %d checks, %d failures (records in %s)" % (checks, failures, os.path.relpath(OUT, ROOT)))
     return 1 if failures else 0

@@ -2227,9 +2227,11 @@ static int write_pack(const char *path, const uint8_t *cube)
             printf("harbgen:   batch %lu: material %d, %u vertices, %u triangles\n", (unsigned long)i, bt[i].material,
                    bt[i].nverts, bt[i].nindices / 3);
     for (c = 0; c < HB_MODELS; c++)
-        printf("harbgen:   model %d: %u vertices, %u triangles, radius %.1f, waterline %.1f x %.1f at %.1f (transom %.2f)\n",
+        printf("harbgen:   model %d: %u vertices, %u triangles, radius %.1f, waterline %.1f x %.1f at %.1f (transom %.2f), "
+               "plan %.1f to %.1f, %.1f each side\n",
                c, models[c].nverts, models[c].nindices / 3, models[c].radius, models[c].wl_half_len,
-               models[c].wl_half_beam, models[c].wl_mid, models[c].wl_transom);
+               models[c].wl_half_beam, models[c].wl_mid, models[c].wl_transom, models[c].plan[0], models[c].plan[1],
+               models[c].plan[2]);
     free(bt);
     free(vx);
     free(ix);

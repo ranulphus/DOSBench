@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 #define HB_PACK         "GHARB.PAK"
-#define HB_VERSION      2
+#define HB_VERSION      3
 #define HB_FRAMES       950             /* the story: 38 s at 25 frames a second */
 #define HB_FPS          25.0f
 
@@ -184,6 +184,9 @@ typedef struct hb_model {
     float wl_top;               /* its sides' height over the water (their reflection's) */
     uint32_t wl_rgb;            /* their colour as the water mirrors it, lit (0xRRGGBB) */
     float lod_dist;             /* HB_MOD_FAR(it) drawn from this far on (0: it alone, its far model empty) */
+    /* its hull's plan at its widest (the near model's hull, the flare and the bulb in it, its fenders not): from x
+     * plan[0] to plan[1], plan[2] either side; plan[2] 0: none (the clearance check, GHARB_CLEAR) */
+    float plan[3];
 } hb_model;
 
 /* A wall the water meets (the quays, the breakwater, the lighthouse's head): the test darkens the water where the

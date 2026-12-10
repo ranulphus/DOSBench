@@ -233,8 +233,11 @@ triangles within the DX7 budget, a lit frame, the S line), skipped below DX7
 (`why=needs_dx7:...`, `forced=`), then on its own held to DX7
 (`GLBENCH_TIER=dx7`: the same frame as at Mesa's dx9), by its sphere map
 (`GLBENCH_NOCUBE=1`, twice: its own frame, the same both times), on two units
-(`GHARB_UNITS=2`: `passes=2`) and with the S3TC blocks decoded
-(`GLBENCH_NOS3TC=1`).
+(`GHARB_UNITS=2`: `passes=2`), with the S3TC blocks decoded
+(`GLBENCH_NOS3TC=1`), and its boats' clearances (`GHARB_CLEAR=1`: no hull
+overlaps another or a wall in any frame; a boat under way keeps 5 m from any
+hull and 3 m from any wall, any two hulls 2 m apart, a moored one 0.3 m off
+its wall).
 Its frames in `out/glbench-test/a/` are the tests' OSMesa references. `tests/unit/test_glb.c` checks the
 256-vertex spans, the DXT1 encoder and the procedural images (the normal map
 among them).
@@ -418,8 +421,9 @@ bakes the reflections, `hbmodel.c` builds the boats and machines; and
   the bridge's wings, the funnel behind, the freefall lifeboat); the tug;
   sloops with cambered sails (under sail) or furled (moored). Each has a
   far model (100 to 250 triangles) from a distance of its own.
-- **Life**: the ferry crossing from the sea to its berth; a tug up the
-  basin; six fishing boats moored along the quay and three sloops at the
+- **Life**: the ferry crossing from the sea to its berth; the tug waiting
+  just inside the mouth, then escorting the ferry in, 22 m off its port
+  side (some 9 m of water between the hulls); six fishing boats moored along the quay and three sloops at the
   pontoon, bobbing (a pure function of the frame); two sloops under sail off
   the breakwater, heeled; the cranes' trolleys out over the ship and back;
   two straddle carriers along the yard's lanes; two buoys at the mouth;
@@ -520,9 +524,9 @@ bakes the reflections, `hbmodel.c` builds the boats and machines; and
   bumped surfaces' lightmap a second pass) adds about 2,800 triangles and 25
   draws a frame.
 - **Budget** (a Radeon 7000 or Quadro2 class card on a Pentium III): about
-  19,400 triangles and 153 draws a frame over the story (on cards without
+  19,300 triangles and 152 draws a frame over the story (on cards without
   `GL_DGL_hw_tnl` a mesh is drawn in its 256-vertex spans, as here on
-  OSMesa), at most about 25,700 and 213 (the ferry chase, 6-10 s: the town,
+  OSMesa), at most about 25,600 and 212 (the ferry chase, 6-10 s: the town,
   the terminal, the ferry and the tug in one view); the T line's
   `tris_frame` the average, its note `passes`, `refl`, `draws`, `draws_max`,
   `tris_max`. `GHARB_LOG=1` logs each frame's (`HB-FRAME`, by material).
@@ -534,7 +538,11 @@ bakes the reflections, `hbmodel.c` builds the boats and machines; and
   else the lightmap pass; S3TC where listed, else decoded. The DX9 tier
   draws it the same way. Without `GL_DGL_hw_tnl` (the Radeon 7000) the same
   picture, DOS-GL's CPU transforming. Test switches (never on a card's
-  records): `GLBENCH_NOCUBE=1`, `GHARB_UNITS=2`, `GLBENCH_NOS3TC=1`, and
+  records): `GLBENCH_NOCUBE=1`, `GHARB_UNITS=2`, `GLBENCH_NOS3TC=1`,
+  `GHARB_CLEAR=1` (at setup, over every frame of the story, each hull's plan
+  at its widest, a rectangle, where the story puts it against every other
+  hull's and every wall the water meets: the least clearances logged,
+  `HB-CLEAR`, and how many overlap; `=2` each close call too), and
   `GHARB_CAM=ex,ey,ez,ax,ay,az` (the camera put there: for looking at things
   while building them).
 

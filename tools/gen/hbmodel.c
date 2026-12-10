@@ -19,6 +19,8 @@ static float draft[HB_MODELS];
 static float wline[HB_MODELS][5];       /* half length, middle, half beam, transom share, sides' height */
 static uint32_t wrgb[HB_MODELS];        /* the sides' colour as the water mirrors it */
 static float lodd[HB_MODELS];           /* the far model from this far on */
+static float plan[HB_MODELS][3];        /* the hull's plan at its widest (gharb.h) */
+static int building_far;                /* (the far models' hulls leave the plan alone) */
 static gbatch *mb;                      /* the model being built */
 static uint8_t mg;                      /* the gloss of what is added now */
 
@@ -248,12 +250,29 @@ static void hull_decal(const hull_spec *h, int what, float x0, float x1, float y
         }
 }
 
+/* the plan of what was added from vertex from on (the hull, the bulb): its x extent, its widest either side */
+static void plan_scan(int id, int from)
+{
+    int i;
+    if (building_far)
+        return;
+    plan[id][0] = 1e9f, plan[id][1] = -1e9f, plan[id][2] = 0;
+    for (i = from; i < mb->nv; i++) {
+        const float *p = mb->v[i].p;
+        plan[id][0] = fminf(plan[id][0], p[0]);
+        plan[id][1] = fmaxf(plan[id][1], p[0]);
+        plan[id][2] = fmaxf(plan[id][2], fabsf(p[2]));
+    }
+}
+
 /* the hull, its waterline and its mirrored colour kept for the pack (the near model's) */
+static int hull_from;
 static void hull_of(int id, const hull_spec *h, const float *deck_uvr)
 {
     int f = mb->nv;
     g_hull(mb, h, deck_uvr);
-    (void)f;
+    hull_from = f;
+    plan_scan(id, f);
     if (id < HB_MOD_COUNT) {
         draft[id] = h->draft;
         hull_waterline(h, &wline[id][0], &wline[id][1], &wline[id][2], &wline[id][3]);
@@ -648,6 +667,7 @@ static float build_ship(int far)
     /* the bulbous bow, its top just breaking the water */
     mg = G_HULL;
     blob(61.0f, 5.0f, 0, 5.2f, 2.5f, 2.3f, far ? 6 : 8, far ? 3 : 4, 0x9E2A22u, PR_WHITE, 0.0f);
+    plan_scan(HB_MOD_SHIP, hull_from);  /* (the bulb in it) */
     mg = G_HOUSE;
     if (far) {
         box(-58, D, -10, -46, D + 18.0f, 10, 63 & ~4, 0xF4F4F2u, PR_WINDOWS);
@@ -816,6 +836,7 @@ static float build_buoy(int id, uint32_t rgb, int cone)
     wline[id][2] = 1.1f;
     wline[id][4] = 0.9f;
     wrgb[id] = rgb_scale(rgb, 0.6f);
+    plan[id][0] = -1.1f, plan[id][1] = 1.1f, plan[id][2] = 1.1f;
     v3(c, 0, 0, 0);
     g_prism(mb, c, 1.1f, -0.6f, 0.9f, 8, 0, rgb, uvp[PR_WHITE], 1);
     mg = G_HULL;
@@ -840,6 +861,7 @@ void build_models(hb_model *models)
         props_uv(k, uvp[k]);
     for (far = 0; far < 2; far++) {
         int o = far ? HB_MOD_COUNT : 0;
+        building_far = far;
         half[o + HB_MOD_FERRY] = build_ferry(far);
         half[o + HB_MOD_TUG] = build_tug(far);
         half[o + HB_MOD_FISH0] = build_fish(HB_MOD_FISH0, 0, 15.5f, far);
@@ -850,6 +872,7 @@ void build_models(hb_model *models)
         half[o + HB_MOD_SHIP] = build_ship(far);
         half[o + HB_MOD_CARGO] = build_cargo(far);
     }
+    building_far = 0;
     draft[HB_MOD_CARGO] = draft[HB_MOD_SHIP];
     half[HB_MOD_TROLLEY] = build_trolley();
     half[HB_MOD_STRADDLE] = build_straddle();
@@ -887,5 +910,7 @@ void build_models(hb_model *models)
         models[k].wl_top = wline[base][4];
         models[k].wl_rgb = wrgb[base];
         models[k].lod_dist = k < HB_MOD_COUNT ? lodd[k] : 0;
+        if (k < HB_MOD_COUNT)
+            memcpy(models[k].plan, plan[k], sizeof plan[k]);
     }
 }
