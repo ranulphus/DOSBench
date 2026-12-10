@@ -79,6 +79,7 @@
   {"id": "GB0SMK", "prog": "glbench", "group": "smoke", "tier": "base", "impl": "gbsmoke", "title": "Smoke test", "what": "a lit, textured, spinning torus, 300 frames: vertex buffers and two texture units where the card has them"},
   {"id": "GB0SM9", "prog": "glbench", "group": "smoke", "tier": "dx9", "impl": "gbprog", "title": "Smoke test, DX9 path", "what": "the same torus through ARB vertex and fragment programs into a render target, shown on a quad, 300 frames"},
 
+  {"id": "GCANY", "prog": "glbench", "group": "game", "tier": "base", "floor": "base", "impl": "gbcanyon", "weight": 1, "title": "Canyon", "what": "a desert canyon at midday, 875 frames: one texture unit over baked vertex light, banded strata, vertex-colour haze, blended cut-outs; behind a red biplane low over the desert, down into the canyon, under a natural bridge, between hoodoos, under a timber trestle as a train crosses, past a ranch, out over the mesas (GCANY.PAK)"},
   {"id": "GTOWN", "prog": "glbench", "group": "game", "tier": "dx6", "floor": "base", "impl": "gbtown", "weight": 1, "title": "Toy Town", "what": "a toy town at dusk in its farmland, 875 frames: two-unit lightmaps, baked vertex light, trees and people by distance, linear haze, a dusk sky, 14 vehicles; following a car round the square, the church, the rise to an overview of the fields (GTOWN.PAK)"},
 
   {"id": "GF1FLT", "prog": "glbench", "group": "feature", "tier": "base", "impl": "gbfill", "metric": "mpix_s", "unit": "Mpix/s", "title": "Flat fill", "what": "fill (S1FLAT): 8 screen-covering layers, flat colour"},

@@ -14,9 +14,14 @@ frames. OSMesa lists no GL_DGL_hw_tnl, so GLBENCH_FAKE_TNL=1 lets the tests that
   g      -samples 4 (OSMesa has none): the MSAA test skipped with why=needs_samples:asked_4_got_0
   h      GTOWN (the DX6 game test, GTOWN.PAK from build/data) held to the base tier by GLBENCH_TIER=base: its
          fallback (the lightmaps a second pass) drawn, the same frame as d's --tier base
+  i      GCANY (the base tier's game test, GCANY.PAK) its whole story: its triangles and draws a frame within the
+         budget a Pentium II and G200 can draw
+  j, k   GCANY held to DX7 (--tier dx7) and to DX9 (GLBENCH_TIER=dx9): the same frame as a's (one unit, one pass
+         at every tier)
 
 GTOWN in a and b: its record (group game, tier dx6, one pass, its draws and triangles a frame within budget), the
-same frame both times, a picture neither dark nor blank; the S line its score.
+same frame both times, a picture neither dark nor blank; the S line its score. GCANY likewise (group game, tier
+base), and at DX6 and the base tier (c, d) drawn as in a.
 
 Standard library only; reads the records as tools/report.py does.
 """
@@ -31,7 +36,7 @@ import registry  # noqa: E402
 import report  # noqa: E402
 
 EXE = os.path.join(ROOT, "build", "host", "glbench")
-DATA = os.path.join(ROOT, "build", "data")            # GTOWN.PAK (make build/data/GTOWN.PAK)
+DATA = os.path.join(ROOT, "build", "data")            # GTOWN.PAK, GCANY.PAK (make glbench-host makes them)
 OUT = os.path.join(ROOT, "out", "glbench-test")
 FRAMES = 6
 H_KEYS = ("run", "prog", "ver", "build", "tag", "api", "impl", "card", "mode", "vsync", "submit", "timer", "cpu_mhz",
@@ -161,6 +166,31 @@ def town(recs, by, mode):
     check(srec and srec[0].get("GTOWN") == t.get("fps"), "a: the S line scores GTOWN")
 
 
+def canyon(recs, by, mode):
+    """GCANY's record in a run of every test: one pass, a lit picture, the S line scores it."""
+    t = by.get(("GCANY", mode), {})
+    check(t.get("status") == "ok" and t.get("group") == "game" and t.get("tier") == "base" and t.get("passes") == 1.0,
+          "a GCANY: ok, group game, tier base, one pass (%s)" % {k: t.get(k) for k in ("status", "group", "passes")})
+    path = os.path.join(OUT, "a", "BGCANY.PPM")
+    if check(os.path.exists(path), "a GCANY: its frame saved"):
+        data = open(path, "rb").read()
+        body = data[data.index(b"255\n") + 4:]
+        lum = sum(body[::97]) / max(1, len(body[::97]))
+        check(70 <= lum <= 220, "a GCANY: its frame neither dark nor blank (mean %.0f)" % lum)
+    srec = [r for r in recs["S"] if "GCANY" in r]
+    check(srec and srec[0].get("GCANY") == t.get("fps"), "a: the S line scores GCANY")
+
+
+def canyon_budget(t):
+    """GCANY's whole story: triangles and draws a frame for a Pentium II and G200 (docs/glosbench.md)."""
+    check(t.get("status") == "ok" and t.get("frames") == 875.0, "i GCANY: the whole story drawn (%s frames)" %
+          t.get("frames"))
+    check(2000 <= t.get("tris_frame", 0) <= 3300 and t.get("tris_max", 99999) <= 5600,
+          "i GCANY: %s triangles a frame (max %s) within the budget" % (t.get("tris_frame"), t.get("tris_max")))
+    check(isinstance(t.get("draws"), float) and t["draws"] <= 60 and t.get("draws_max", 999) <= 80,
+          "i GCANY: draws a frame %s (max %s) within 60 (80)" % (t.get("draws"), t.get("draws_max")))
+
+
 def main():
     if not os.path.exists(EXE):
         sys.exit("glbench test: no %s (make glbench-host)" % EXE)
@@ -194,6 +224,7 @@ def main():
           "a GF5OCC: 256 queries, some quads seen")
     check(ta.get(("GF2HLT", mode), {}).get("tnl") == 0.0, "a GF2HLT: tnl=0 (drawn by GLBENCH_FAKE_TNL)")
     town(a, ta, mode)
+    canyon(a, ta, mode)
 
     card = a["H"][0].get("tier") if a["H"] else "?"
     c, _ = run("c", common, {"GLBENCH_TIER": "dx6"})
@@ -223,6 +254,17 @@ def main():
         check(t["status"] == "ok" and t.get("passes") == 2.0 and t.get("crc") == tg_d.get("crc"),
               "h: GTOWN at GLBENCH_TIER=base: the fallback, as --tier base drew it (crc %s, d's %s)" %
               (t.get("crc"), tg_d.get("crc")))
+
+    i, _ = run("i", ["--tests", "GCANY", "--frames", "875", "-fixed"])
+    ti = well_formed("i", i, ["GCANY"], 875)
+    for t in ti.values():
+        canyon_budget(t)
+    tc_a = ta.get(("GCANY", mode), {})
+    for name, args, env, tier in (("j", ["--tier", "dx7"], None, "dx7"), ("k", [], {"GLBENCH_TIER": "dx9"}, "dx9")):
+        r, _ = run(name, ["--tests", "GCANY", "--frames", str(FRAMES), "-fixed"] + args, env)
+        for t in well_formed(name, r, ["GCANY"]).values():
+            check(t["status"] == "ok" and t.get("crc") == tc_a.get("crc") and t.get("passes") == 1.0,
+                  "%s: GCANY at %s: the same frame as a's (crc %s, a's %s)" % (name, tier, t.get("crc"), tc_a.get("crc")))
 
     print("glbench test: %d checks, %d failures (records in %s)" % (checks, failures, os.path.relpath(OUT, ROOT)))
     return 1 if failures else 0
