@@ -346,18 +346,20 @@ static void paint_ground(void)
 
 static void paint_water(void)
 {
+    /* ripples in three crossing sets (the strongest across the flow, v), bent by noise, with soft glints on their
+     * crests and darker troughs: moving water, not stripes */
     const int W = 128;
     canvas c = cv_new(W, W, 0.8f, 0.9f, 0.9f, 1);
     int x, y;
     for (y = 0; y < W; y++)
         for (x = 0; x < W; x++) {
-            float u = x / (float)W, v = y / (float)W, n = tile_noise(u, v, 4, 3, 901u);
-            /* ripples across the flow (v), bent by the noise; glints on their crests */
-            float w = sinf((v * 9 + 0.8f * n + 0.15f * sinf(u * 2 * CG_PI * 2)) * 2 * CG_PI);
-            float k = 0.84f + 0.10f * n + 0.08f * w, rgb[3];
-            if (w > 0.86f && tile_noise(u, v, 8, 2, 902u) > 0.5f)
-                k = 1.08f;
-            rgb[0] = 0.86f * k, rgb[1] = 0.94f * k, rgb[2] = 0.92f * k;
+            float u = x / (float)W, v = y / (float)W, n = tile_noise(u, v, 4, 3, 901u), n2_ = tile_noise(u, v, 8, 2, 903u);
+            float w1 = sinf((v * 7 + 0.9f * n) * 2 * CG_PI), w2 = sinf((v * 5 + u * 3 + 0.7f * n2_) * 2 * CG_PI);
+            float w3 = sinf((v * 4 - u * 5 + 0.6f * n) * 2 * CG_PI), w = 0.5f * w1 + 0.3f * w2 + 0.2f * w3;
+            float k = 0.86f + 0.08f * n + 0.07f * w, rgb[3];
+            if (w > 0.62f && n2_ > 0.45f)
+                k += 0.12f * smooth01((w - 0.62f) / 0.25f);
+            rgb[0] = 0.88f * k, rgb[1] = 0.95f * k, rgb[2] = 0.93f * k;
             memcpy(px(&c, x, y), rgb, 12);
         }
     to_image(GC_T_WATER, &c, 3, GC_IMG_MIPMAP);
@@ -539,7 +541,8 @@ static void paint_wood(void)
 /* ---- The plants and the windmill's wheel (cut-outs) --------------------------------------------------------- */
 static const int prop_cells[PR_COUNT][4] = {
     { 0, 0, 64, 128 }, { 0, 128, 64, 64 }, { 64, 128, 64, 64 }, { 128, 0, 128, 128 }, { 64, 0, 64, 128 },
-    { 128, 128, 64, 64 }, { 192, 128, 64, 32 }, { 192, 160, 64, 32 },
+    { 128, 128, 64, 64 }, { 192, 128, 64, 32 }, { 192, 160, 64, 32 }, { 0, 192, 64, 64 }, { 64, 192, 64, 64 },
+    { 128, 192, 64, 64 }, { 192, 192, 64, 64 },
 };
 
 void props_uv(int what, float *uv)
@@ -551,7 +554,8 @@ void props_uv(int what, float *uv)
 
 void sprites_get(gc_sprite *out)
 {
-    static const int kind_cell[GC_IN_KINDS] = { PR_SAGUARO, PR_SAGE, PR_PEAR, PR_COTTONWOOD, PR_JOSHUA };
+    static const int kind_cell[GC_IN_KINDS] = { PR_SAGUARO, PR_SAGE, PR_PEAR, PR_COTTONWOOD, PR_JOSHUA, PR_SAGE2, PR_BARREL,
+                                                PR_SAGUARO2, PR_CLUMP };
     int k;
     for (k = 0; k < GC_IN_KINDS; k++) {
         const int *r = prop_cells[kind_cell[k]];
@@ -691,6 +695,82 @@ static void vane(canvas *c, const int *r)
     text(c, "W", r[0] + 40, r[1] + 12, 1.0f, 0x8A2A22u);
 }
 
+/* a cottonwood's clump of leaves: light and dark greens, lit from the top, ragged at its edge */
+static void clump(canvas *c, const int *r)
+{
+    int k;
+    for (k = 0; k < 34; k++) {
+        float a = hashf(1141u, (uint32_t)k) * 2 * CG_PI, rr = sqrtf(hashf(1142u, (uint32_t)k)) * 20;
+        float bx = r[0] + 32 + cosf(a) * rr * 1.1f, by = r[1] + 33 + sinf(a) * rr * 0.85f, sz = 6 + 5 * hashf(1143u, (uint32_t)k);
+        float lt = clampf(0.55f - (by - (r[1] + 33)) / 40.0f + 0.3f * hashf(1144u, (uint32_t)k), 0, 1);
+        blob_a(c, bx, by, sz, sz * 0.85f, rgb_mix(0x3A7E30u, 0xA6D85Eu, lt));
+    }
+}
+
+/* rabbitbrush: a round grey-green shrub with yellow flowers on top */
+static void sage2(canvas *c, const int *r)
+{
+    int k;
+    for (k = 0; k < 24; k++) {
+        float a = hashf(1151u, (uint32_t)k) * CG_PI, rr = 5 + 12 * hashf(1152u, (uint32_t)k);
+        float cx = r[0] + 32 + cosf(a) * rr * 1.05f, cy = r[1] + 46 - sinf(a) * rr * 0.85f;
+        blob_a(c, cx, cy, 6, 5, rgb_mix(0x8C9C70u, 0xA8B48Cu, hashf(1153u, (uint32_t)k)));
+    }
+    for (k = 0; k < 30; k++) {
+        float a = hashf(1154u, (uint32_t)k) * CG_PI, rr = 6 + 12 * hashf(1155u, (uint32_t)k);
+        blob_a(c, r[0] + 32 + cosf(a) * rr * 1.05f, r[1] + 44 - sinf(a) * rr * 0.9f, 2.4f, 2.0f,
+               rgb_mix(0xE8C030u, 0xF8E070u, hashf(1156u, (uint32_t)k)));
+    }
+    capsule_a(c, r[0] + 31, r[1] + 61, r[0] + 32, r[1] + 52, 1.5f, 0x6A5A44u);
+}
+
+/* a barrel cactus: a ribbed green barrel, a crown of red and yellow flowers */
+static void barrel(canvas *c, const int *r)
+{
+    int x, y, k;
+    blob_a(c, r[0] + 32, r[1] + 44, 15, 17, 0x4E9244u);
+    for (y = r[1] + 26; y < r[1] + 62; y++)
+        for (x = r[0] + 16; x < r[0] + 48; x++) {
+            float *p = px(c, x, y), dx = (x - (r[0] + 32)) / 15.0f, t;
+            if (p[3] < 0.5f)
+                continue;
+            t = fmodf(asinf(clampf(dx, -1, 1)) * 5.0f + 20, 1.0f);
+            {
+                float d[3];
+                col(t < 0.2f ? 0x2E6A34u : t > 0.8f ? 0x8AC86Au : 0x4E9244u, d);
+                put(c, x, y, d, 0.5f);
+            }
+        }
+    for (k = 0; k < 7; k++)
+        blob_a(c, r[0] + 22 + k * 3.3f, r[1] + 28 - 2.5f * sinf(k * 0.45f), 2.4f, 2.4f, k & 1 ? 0xE8C030u : 0xD83A3Au);
+}
+
+/* a young saguaro: one column, one small arm */
+static void saguaro2(canvas *c, const int *r)
+{
+    float cx = r[0] + 30, base = r[1] + 62;
+    int x, y;
+    capsule_a(c, cx, base, cx, r[1] + 10, 7, 0x4E9A48u);
+    capsule_a(c, cx + 6, r[1] + 40, cx + 15, r[1] + 40, 4, 0x4E9A48u);
+    capsule_a(c, cx + 15, r[1] + 42, cx + 15, r[1] + 24, 4, 0x4E9A48u);
+    for (y = r[1]; y < r[1] + 64; y++)
+        for (x = r[0]; x < r[0] + 64; x++) {
+            float *p = px(c, x, y), dx;
+            if (p[3] < 0.5f)
+                continue;
+            dx = fmodf(x - cx + 64, 3.2f);
+            if (dx < 0.9f) {
+                float d[3];
+                col(0x2E6A34u, d);
+                put(c, x, y, d, 0.45f);
+            } else if (dx > 2.4f) {
+                float l[3];
+                col(0x86C266u, l);
+                put(c, x, y, l, 0.3f);
+            }
+        }
+}
+
 static void paint_props(void)
 {
     canvas c = cv_new(256, 256, 0.5f, 0.5f, 0.4f, 0);
@@ -702,6 +782,10 @@ static void paint_props(void)
     wheel(&c, prop_cells[PR_WHEEL]);
     fence(&c, prop_cells[PR_FENCE]);
     vane(&c, prop_cells[PR_VANE]);
+    clump(&c, prop_cells[PR_CLUMP]);
+    sage2(&c, prop_cells[PR_SAGE2]);
+    barrel(&c, prop_cells[PR_BARREL]);
+    saguaro2(&c, prop_cells[PR_SAGUARO2]);
     cutout_finish(&c, 0, 0, 256, 256);
     to_image(GC_T_PROPS, &c, 4, GC_IMG_MIPMAP | GC_IMG_CUTOUT);
 }
@@ -746,7 +830,7 @@ static const int craft_cells[CR_COUNT][4] = {
     { 0, 0, 64, 64 }, { 64, 0, 64, 64 }, { 128, 0, 64, 64 }, { 192, 0, 32, 32 }, { 224, 0, 32, 64 },
     { 192, 32, 32, 32 }, { 192, 64, 16, 16 }, { 208, 64, 16, 16 }, { 0, 64, 64, 32 }, { 64, 64, 64, 64 },
     { 128, 64, 64, 64 }, { 0, 128, 64, 64 }, { 64, 128, 32, 32 }, { 96, 128, 64, 32 }, { 224, 64, 16, 16 },
-    { 240, 64, 16, 16 }, { 0, 96, 64, 32 },
+    { 240, 64, 16, 16 }, { 0, 96, 64, 32 }, { 160, 128, 32, 64 }, { 192, 128, 16, 16 },
 };
 
 void craft_uv(int what, float *uv)
@@ -811,31 +895,47 @@ static void paint_craft(void)
     r = craft_cells[CR_WOOD];
     rect(&c, r[0], r[1], r[0] + 16, r[1] + 16, 0xB08458u);
     rect(&c, r[0], r[1] + 7, r[0] + 16, r[1] + 8, 0x8A6440u);
-    r = craft_cells[CR_BOILER];         /* black with brass bands */
+    r = craft_cells[CR_BOILER];         /* a green boiler, polished brass bands */
     for (y = r[1]; y < r[1] + r[3]; y++)
         for (x = r[0]; x < r[0] + r[2]; x++) {
-            float rgb[3] = { 0.20f, 0.20f, 0.22f };
-            if ((x - r[0]) % 16 < 2)
-                rgb[0] = 0.86f, rgb[1] = 0.66f, rgb[2] = 0.26f;
+            float g = 0.85f + 0.3f * (1.0f - fabsf((y - r[1]) / 16.0f - 1.0f)), rgb[3] = { 0.14f * g, 0.52f * g, 0.26f * g };
+            if ((x - r[0]) % 16 < 3)
+                rgb[0] = 1.0f, rgb[1] = 0.80f, rgb[2] = 0.34f;
             memcpy(px(&c, x, y), rgb, 12);
         }
-    r = craft_cells[CR_CAB];            /* the cab: maroon with a window and lining */
-    rect(&c, r[0], r[1], r[0] + 64, r[1] + 64, 0x7A1E22u);
-    rect(&c, r[0] + 4, r[1] + 4, r[0] + 60, r[1] + 6, 0xD8B040u);
+    r = craft_cells[CR_CAB];            /* the cab: bright red, brass lining, a window */
+    rect(&c, r[0], r[1], r[0] + 64, r[1] + 64, 0xD42A1Eu);
+    rect(&c, r[0] + 3, r[1] + 3, r[0] + 61, r[1] + 6, 0xF0C850u);
+    rect(&c, r[0] + 3, r[1] + 56, r[0] + 61, r[1] + 59, 0xF0C850u);
     rect(&c, r[0] + 10, r[1] + 12, r[0] + 40, r[1] + 32, 0x2A3640u);
-    rect(&c, r[0] + 10, r[1] + 12, r[0] + 40, r[1] + 16, 0x6A8090u);
-    r = craft_cells[CR_COACH];          /* a coach: green below, yellow above with windows */
-    rect(&c, r[0], r[1], r[0] + 64, r[1] + 64, 0x2E6A3Au);
-    rect(&c, r[0], r[1] + 8, r[0] + 64, r[1] + 34, 0xE8C878u);
+    rect(&c, r[0] + 10, r[1] + 12, r[0] + 40, r[1] + 16, 0x7A90A0u);
+    r = craft_cells[CR_COACH];          /* a car: bright yellow, a red belt, windows */
+    rect(&c, r[0], r[1], r[0] + 64, r[1] + 64, 0xF2C030u);
+    rect(&c, r[0], r[1] + 40, r[0] + 64, r[1] + 46, 0xC8281Eu);
+    rect(&c, r[0], r[1] + 58, r[0] + 64, r[1] + 64, 0x7A2A1Eu);
     for (k = 0; k < 5; k++) {
-        rect(&c, r[0] + 3 + k * 12.5f, r[1] + 12, r[0] + 12 + k * 12.5f, r[1] + 28, 0x2A3640u);
-        rect(&c, r[0] + 3 + k * 12.5f, r[1] + 12, r[0] + 12 + k * 12.5f, r[1] + 15, 0x7A90A0u);
+        rect(&c, r[0] + 3 + k * 12.5f, r[1] + 12, r[0] + 12 + k * 12.5f, r[1] + 30, 0x2A3640u);
+        rect(&c, r[0] + 3 + k * 12.5f, r[1] + 12, r[0] + 12 + k * 12.5f, r[1] + 16, 0x8AA0B0u);
     }
-    rect(&c, r[0], r[1] + 34, r[0] + 64, r[1] + 36, 0xD8B040u);
+    rect(&c, r[0], r[1] + 4, r[0] + 64, r[1] + 7, 0xFFE8A0u);
     {
         int rr[4];
         memcpy(rr, craft_cells[CR_FREIGHT], sizeof rr);
-        boards(&c, rr, 0xA04A2Eu, 0x4A2014u, 1, 6, 1311u);
+        boards(&c, rr, 0x2E8A46u, 0x164A24u, 1, 6, 1311u);   /* (the tender: green boards) */
+    }
+    {
+        int rr[4];
+        memcpy(rr, craft_cells[CR_BARK], sizeof rr);
+        for (y = rr[1]; y < rr[1] + rr[3]; y++)
+            for (x = rr[0]; x < rr[0] + rr[2]; x++) {
+                float g = 0.72f + 0.3f * tile_noise((x - rr[0]) / 32.0f, (y - rr[1]) / 128.0f, 4, 2, 1321u);
+                float rgb[3] = { 0.52f * g, 0.46f * g, 0.38f * g };
+                if (((x - rr[0]) + (int)(3 * sinf(y * 0.3f))) % 6 == 0)
+                    rgb[0] *= 0.6f, rgb[1] *= 0.6f, rgb[2] *= 0.6f;
+                memcpy(px(&c, x, y), rgb, 12);
+            }
+        memcpy(rr, craft_cells[CR_BRASS], sizeof rr);
+        rect(&c, rr[0], rr[1], rr[0] + 16, rr[1] + 16, 0xF0C850u);
     }
     r = craft_cells[CR_WHEEL];          /* spoked, red, a black tyre */
     rect(&c, r[0], r[1], r[0] + 32, r[1] + 32, 0x1E1E1Eu);
@@ -869,31 +969,42 @@ static void paint_craft(void)
 /* ---- Soft things: a cumulus, a puff ---------------------------------------------------------------------------- */
 static void paint_cloud(void)
 {
+    /* billows heaped on a flat base, all well inside the picture; the alpha falls to exactly 0 more than 12 texels
+     * from every side (no rectangle may show round it at any angle, at any mipmap level the sky uses) */
     const int W = 128;
     canvas c = cv_new(W, W, 1, 1, 1, 0);
     int x, y, k;
     float *dens = (float *)calloc((size_t)W * W, sizeof *dens);
-    for (k = 0; k < 22; k++) {          /* round billows heaped on a flat base */
-        float bx = 64 + (hashf(1401u, (uint32_t)k) - 0.5f) * 80, rr = 12 + 14 * hashf(1402u, (uint32_t)k);
-        float by = 84 - rr * (0.4f + 0.6f * hashf(1403u, (uint32_t)k)) * (1 - fabsf(bx - 64) / 70.0f);
+    for (k = 0; k < 22; k++) {
+        float bx = 64 + (hashf(1401u, (uint32_t)k) - 0.5f) * 56, rr = 10 + 11 * hashf(1402u, (uint32_t)k);
+        float by = 80 - rr * (0.4f + 0.6f * hashf(1403u, (uint32_t)k)) * (1 - fabsf(bx - 64) / 60.0f);
         for (y = 0; y < W; y++)
             for (x = 0; x < W; x++) {
                 float d = sqrtf((x - bx) * (x - bx) + (y - by) * (y - by)) / rr;
-                if (d < 1 && y < 88)
+                if (d < 1 && y < 84)
                     dens[y * W + x] = fmaxf(dens[y * W + x], 1 - d * d);
             }
     }
     for (y = 0; y < W; y++)
         for (x = 0; x < W; x++) {
             float d = dens[y * W + x], n = tile_noise(x / (float)W, y / (float)W, 8, 3, 1411u), a, sh, *p = px(&c, x, y);
-            float base = clampf((88 - y) / 10.0f, 0, 1), edge = clampf(1 - fmaxf(fabsf((float)(x - 64)) - 50, 0) / 10, 0, 1);
-            a = clampf((d * 1.6f + (n - 0.5f) * 0.5f) * base * edge, 0, 1);
-            a = smooth01(a);
+            float win = smooth01((x - 12.0f) / 14.0f) * smooth01((W - 12.0f - x) / 14.0f) * smooth01((y - 12.0f) / 14.0f) *
+                        smooth01((84.0f - y) / 6.0f);
+            a = d > 0 ? clampf(d * 1.8f - 0.12f + (n - 0.5f) * 0.4f * d, 0, 1) : 0;
+            a = smooth01(a) * win * 0.96f;
+            if (a < 0.07f)              /* (no faint film: 4444 would keep it) */
+                a = 0;
             /* lit from above: white tops, blue-grey undersides */
-            sh = clampf((y - 40) / 50.0f, 0, 1);
-            p[0] = lerpf(1.0f, 0.70f, sh), p[1] = lerpf(1.0f, 0.76f, sh), p[2] = lerpf(1.0f, 0.88f, sh);
-            p[3] = a * 0.96f;
+            sh = clampf((y - 36) / 48.0f, 0, 1);
+            p[0] = lerpf(1.0f, 0.72f, sh), p[1] = lerpf(1.0f, 0.78f, sh), p[2] = lerpf(1.0f, 0.90f, sh);
+            p[3] = a;
         }
+    for (y = 0; y < W; y++)             /* (checked: the border band is empty) */
+        for (x = 0; x < W; x++)
+            if ((x < 12 || y < 12 || x >= W - 12 || y >= W - 12) && px(&c, x, y)[3] != 0) {
+                fprintf(stderr, "canyongen: the cloud's alpha reaches its border at %d %d\n", x, y);
+                exit(1);
+            }
     free(dens);
     to_image(GC_T_CLOUD, &c, 4, GC_IMG_MIPMAP | GC_IMG_CLAMP);
 }

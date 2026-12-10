@@ -120,11 +120,13 @@ uint32_t rgb_mix(uint32_t a, uint32_t b, float t)
 }
 
 /* ---- Batches -------------------------------------------------------------------------------------------- */
-cbatch *cb_get(int cell, int mat, int lod)
+cbatch *cb_get(int cell, int mat, int lod) { return cb_get_part(cell, mat, lod, 0); }
+
+cbatch *cb_get_part(int cell, int mat, int lod, int part)
 {
     int i;
     for (i = nbatches - 1; i >= 0; i--)
-        if (batches[i].cell == cell && batches[i].mat == mat && batches[i].lod == lod)
+        if (batches[i].cell == cell && batches[i].mat == mat && batches[i].lod == lod && batches[i].part == part)
             return &batches[i];
     if (nbatches == capb) {
         capb = capb ? capb * 2 : 256;
@@ -134,6 +136,7 @@ cbatch *cb_get(int cell, int mat, int lod)
     batches[nbatches].cell = cell;
     batches[nbatches].mat = mat;
     batches[nbatches].lod = lod;
+    batches[nbatches].part = part;
     return &batches[nbatches++];
 }
 

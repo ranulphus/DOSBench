@@ -18,7 +18,7 @@
 #include <stdint.h>
 
 #define GC_PACK         "GCANY.PAK"
-#define GC_VERSION      1
+#define GC_VERSION      2
 #define GC_FRAMES       875             /* the story: 35 s at 25 frames a second */
 #define GC_FPS          25.0f
 
@@ -105,6 +105,12 @@ float gc_plane_len(void);
 #define GC_T_ARCH       12.2f
 #define GC_T_TRESTLE    20.0f
 #define GC_T_TRAIN      20.2f           /* the train's middle is over the gorge then */
+/* The two fixed cameras by the river (t_canyon.c's watch: along the river from the place, left of its middle);
+ * the generator keeps trees out of their faces */
+#define GC_CAM_ARCH_ALONG       46.0f
+#define GC_CAM_ARCH_LEFT        15.0f
+#define GC_CAM_TRESTLE_ALONG    95.0f
+#define GC_CAM_TRESTLE_LEFT     (-10.0f)
 
 /* ---- The pack ------------------------------------------------------------------------------------------- */
 #define GC_FOURCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
@@ -158,28 +164,34 @@ enum {
     GC_M_CLOUD,                 /* GC_T_CLOUD on the dome, blended */
     GC_M_COUNT
 };
-enum { GC_LOD_ALL, GC_LOD_NEAR, GC_LOD_FAR };
+enum { GC_LOD_ALL, GC_LOD_NEAR, GC_LOD_FAR, GC_LOD_VFAR };     /* (VFAR: the mesas' cells only, past vfar_dist) */
 enum { GC_CELL_CORE, GC_CELL_RING, GC_CELL_SKY };
-/* Batch flags: the batch is the far ring's (its haze baked) */
-enum { GC_BF_HAZED = 1 };
+/* Batch flags: a canyon segment's interior below its rim on its south (or north) side: from outside the canyon,
+ * looking over that rim at a shallow angle, it is out of sight (the cell's rim lines) */
+enum { GC_BF_SOUTH = 2, GC_BF_NORTH = 4 };
 
 typedef struct gc_head {
     uint32_t version;
     uint32_t ncells, nbatches, nverts, nindices, nimages, ninsts, nquads, ntrack;
-    float lod_dist;             /* core chunks nearer than this (their nearest point) draw their near batches */
+    float lod_dist;             /* core cells nearer than this (their LOD box's nearest point) draw their near batches */
+    float vfar_dist;            /* mesas' cells further than this draw their very far ones */
     float track_step;
     float mill[4];              /* the windmill's wheel: its hub (x, y, z) and the way it faces (radians about y) */
-    uint32_t reserved[8];
+    uint32_t reserved[7];
 } gc_head;
 
-/* A cell: what the frustum culls; its batches are consecutive. hmax: its highest point (the canyon's cull). */
+/* A cell: what the frustum culls; its batches are consecutive. Its level of detail goes by the distance to its LOD
+ * box (a canyon segment's: the canyon itself, not the plateau either side of it). */
 typedef struct gc_cell {
     float min[3], max[3];
     uint8_t kind;               /* GC_CELL_* */
-    uint8_t canyon;             /* 1: the canyon reaches into it (else plateau, mesas); 2: a segment of the canyon's own
-                                   mesh along it (the test checks from inside the canyon whether the walls hide it) */
+    uint8_t canyon;             /* 1: the canyon reaches into it (else plateau); 2: a segment of the canyon's own mesh
+                                   along it (the test checks from inside the canyon whether the walls hide it); 3: a
+                                   mesa's own cell (three levels of detail) */
     uint16_t nbatch;
     uint32_t first_batch;
+    float lmin[3], lmax[3];
+    float rim[2][4];            /* a canyon segment's rims, south then north: x0 z0 x1 z1 (else zero) */
 } gc_cell;
 
 typedef struct gc_batch {
@@ -194,7 +206,7 @@ typedef struct gc_batch {
  * y up, z right; colours unlit, alpha 1 where it takes the sun's glint). */
 enum {
     GC_MOD_PLANE, GC_MOD_PLANE_FAR, GC_MOD_PROP, GC_MOD_LOCO, GC_MOD_CAR, GC_MOD_HAWK_BODY, GC_MOD_HAWK_WING,
-    GC_MOD_WHEEL, GC_MODELS
+    GC_MOD_WHEEL, GC_MOD_TRUNK, GC_MODELS
 };
 typedef struct gc_model {
     uint32_t first_vertex, nverts, first_index, nindices;
@@ -206,7 +218,8 @@ typedef struct gc_model {
 
 /* The cut-out plants, each a billboard turned to the camera about the vertical (lit at its middle by the baker:
  * sun and sky, 0..255), the tall cacti as a model near. */
-enum { GC_IN_SAGUARO, GC_IN_SAGE, GC_IN_PEAR, GC_IN_COTTONWOOD, GC_IN_JOSHUA, GC_IN_KINDS };
+enum { GC_IN_SAGUARO, GC_IN_SAGE, GC_IN_PEAR, GC_IN_COTTONWOOD, GC_IN_JOSHUA, GC_IN_SAGE2, GC_IN_BARREL,
+       GC_IN_SAGUARO2, GC_IN_CLUMP, GC_IN_KINDS };   /* (CLUMP: a near cottonwood's leaf clumps, on its trunk) */
 typedef struct gc_inst {
     float pos[3];               /* its foot */
     float size;                 /* its height (m) */

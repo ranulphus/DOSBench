@@ -23,6 +23,8 @@ static float gx(int i) { return -GC_HALF + i * GC_STEP; }
 /* ---- Lines and their distance fields ----------------------------------------------------------------------- */
 typedef struct line { float (*p)[2]; int n; } line;
 static line river_l, canyon_l;
+static float *cl_len;                   /* the canyon line's arc length at each of its samples (strip_span) */
+static float strip_s0, strip_s1;        /* the strip's span along the canyon's line (inside the core) */
 
 static void lines_build(void)
 {
@@ -204,6 +206,7 @@ static float outer_h(float x, float z, float d, const place_bumps *b, int *kind)
 typedef struct mesa {
     float x, z, r, h, cap, run, stretch, ang, lobes;
     uint32_t seed;
+    int outcrop;                        /* a low rock ledge on the plateau (meshed into its chunk) */
 } mesa;
 #define MAXMESA 96
 static mesa mesas[MAXMESA];
@@ -522,6 +525,156 @@ static void mesas_place(void)
     printf("canyongen: %d mesas and buttes\n", nmesas);
 }
 
+/* ---- The plateau's own forms: dry washes running to the rim, slickrock swells, low rock ledges ---------------- */
+typedef struct swell { float x, z, r, h; uint32_t seed; } swell;
+#define MAXSWELL 64
+static swell swells[MAXSWELL];
+static int nswells;
+static float *wash_d;                   /* the washes' carve at each core sample (metres down) */
+
+static float swell_h(const swell *w, float x, float z)
+{
+    float dx = x - w->x, dz = z - w->z, d = sqrtf(dx * dx + dz * dz), a = atan2f(dz, dx);
+    float re = w->r * (1 + 0.25f * (vnoise1(a * 1.6f + 10, w->seed) - 0.5f) * 2);
+    if (d >= re)
+        return 0;
+    d /= re;
+    return w->h * (1 - d * d) * (1 - d * d);
+}
+
+static int on_flight(float x, float z, float clear)
+{
+    int k;
+    for (k = 0; k < NPATH; k++)
+        if ((path[k][0] - x) * (path[k][0] - x) + (path[k][2] - z) * (path[k][2] - z) < clear * clear && path[k][1] < 60)
+            return 1;
+    return 0;
+}
+
+static void plateau_forms(void)
+{
+    rng r = { 5501u };
+    int k, tries;
+    /* low rock ledges: little mesas a few metres high, in loose groups about the approach and the climb's end */
+    for (tries = 0; tries < 400 && nmesas < MAXMESA - 2; tries++) {
+        float t = rng_f(&r) < 0.5f ? rng_range(&r, 0, 6) : rng_range(&r, 29, 35), p[3], f[3], u[3], sp, side, x, z;
+        mesa *m;
+        int j, ok = 1;
+        gc_plane_at(t, p, f, u, &sp);
+        side = rng_range(&r, 60, 380) * (rng_f(&r) < 0.5f ? -1 : 1);
+        x = p[0] - f[2] * side + rng_range(&r, -60, 60), z = p[2] + f[0] * side + rng_range(&r, -60, 60);
+        if (fabsf(x) > GC_HALF - 60 || fabsf(z) > GC_HALF - 60 || on_flight(x, z, 40))
+            continue;
+        for (j = 0; j < canyon_l.n; j += 6)
+            if ((canyon_l.p[j][0] - x) * (canyon_l.p[j][0] - x) + (canyon_l.p[j][1] - z) * (canyon_l.p[j][1] - z) < 300.0f * 300.0f)
+                ok = 0;
+        for (j = 0; j < nmesas && ok; j++) {
+            float dx = mesas[j].x - x, dz = mesas[j].z - z, sep = mesa_reach(&mesas[j]) + 40;
+            if (dx * dx + dz * dz < sep * sep)
+                ok = 0;
+        }
+        if (!ok || road_dist(x, z) < 30)
+            continue;
+        m = &mesas[nmesas++];
+        m->x = x, m->z = z, m->r = rng_range(&r, 9, 22), m->h = rng_range(&r, 2.2f, 4.5f);
+        m->cap = rng_range(&r, 0.55f, 0.75f), m->run = m->h * rng_range(&r, 1.5f, 2.5f);
+        m->stretch = rng_range(&r, 1.0f, 2.2f), m->ang = rng_range(&r, 0, CG_PI), m->lobes = 0.6f, m->seed = rng_u32(&r);
+        m->outcrop = 1;
+        if (nmesas >= MAXMESA - 2 || nmesas >= 30 + 10)
+            break;
+    }
+    /* slickrock: low swells of bare rock */
+    for (tries = 0; tries < 600 && nswells < MAXSWELL; tries++) {
+        float x = rng_range(&r, -GC_HALF + 40, GC_HALF - 40), z = rng_range(&r, -GC_HALF + 40, GC_HALF - 40);
+        swell *w = &swells[nswells];
+        int j, ok = 1;
+        for (j = 0; j < canyon_l.n && ok; j += 6)
+            if ((canyon_l.p[j][0] - x) * (canyon_l.p[j][0] - x) + (canyon_l.p[j][1] - z) * (canyon_l.p[j][1] - z) < 175.0f * 175.0f)
+                ok = 0;
+        if (!ok || on_flight(x, z, 45) || road_dist(x, z) < 40)
+            continue;
+        w->x = x, w->z = z, w->r = rng_range(&r, 14, 38), w->h = rng_range(&r, 1.2f, 3.2f), w->seed = rng_u32(&r);
+        {   /* (wholly on the plateau: no part of it over the canyon's walls) */
+            int a2, bad = 0;
+            for (a2 = 0; a2 < 8 && !bad; a2++) {
+                float px = x + cosf(a2 * CG_PI / 4) * w->r * 1.4f, pz = z + sinf(a2 * CG_PI / 4) * w->r * 1.4f, rd2 = 1e9f;
+                for (j = 0; j < canyon_l.n; j += 4) {
+                    float dd = (canyon_l.p[j][0] - px) * (canyon_l.p[j][0] - px) + (canyon_l.p[j][1] - pz) * (canyon_l.p[j][1] - pz);
+                    if (dd < rd2)
+                        rd2 = dd;
+                }
+                if (rd2 < 165.0f * 165.0f || bump2(px, pz, GC_S_RANCH, 300) > 0)
+                    bad = 1;
+            }
+            if (bad)
+                continue;
+        }
+        nswells++;
+    }
+    /* washes: shallow sandy channels from the rim out, oblique to the canyon, meandering, a branch each (the last
+     * two across the closing shot's foreground, north of the canyon past the climb) */
+    wash_d = (float *)calloc((size_t)G * G, sizeof *wash_d);
+    for (k = 0; k < 20; k++) {
+        float sline = k < 18 ? strip_s0 + 90.0f + k * (strip_s1 - strip_s0 - 180.0f) / 17.0f + rng_range(&r, -30, 30) : 0;
+        float side = (k & 1) ? 1.0f : -1.0f, x, z, ux, uz, len, a;
+        if (k >= 18) {                  /* (the canyon line's arc length nearest the flight at 33 s and 34.5 s) */
+            float p[3], f[3], u[3], sp, best = 1e30f;
+            int q;
+            gc_plane_at(k == 18 ? 33.0f : 34.6f, p, f, u, &sp);
+            for (q = 0; q < canyon_l.n; q++) {
+                float dd = (canyon_l.p[q][0] - p[0]) * (canyon_l.p[q][0] - p[0]) + (canyon_l.p[q][1] - p[2]) * (canyon_l.p[q][1] - p[2]);
+                if (dd < best)
+                    best = dd, sline = cl_len[q] + (k == 18 ? 40.0f : -30.0f);
+            }
+            side = 1.0f;
+        }
+        int ci = 0, b, steps;
+        /* the canyon line's sample at that arc length (cl_len) */
+        while (ci + 1 < canyon_l.n && cl_len[ci] < sline)
+            ci++;
+        if (ci <= 0 || ci + 1 >= canyon_l.n)
+            continue;
+        ux = canyon_l.p[ci + 1][0] - canyon_l.p[ci - 1][0], uz = canyon_l.p[ci + 1][1] - canyon_l.p[ci - 1][1];
+        len = sqrtf(ux * ux + uz * uz), ux /= len, uz /= len;
+        x = canyon_l.p[ci][0] + uz * side * 110, z = canyon_l.p[ci][1] - ux * side * 110;
+        a = atan2f(-ux * side, uz * side) + (rng_f(&r) < 0.5f ? 0.65f : -0.65f);   /* out from the canyon, oblique */
+        len = rng_range(&r, 260, 560);
+        for (b = 0; b < 2; b++) {
+            float bx = x, bz = z, ba = a, blen = b ? len * 0.4f : len, s0 = b ? len * 0.35f : 0;
+            if (b) {                    /* the branch: from a third of the way along, swinging off */
+                int q;
+                for (q = 0; q < (int)(s0 / 2); q++)
+                    ba = a + 0.25f * sinf(q * 0.02f + k), bx += cosf(ba) * 2, bz += sinf(ba) * 2;
+                ba += (rng_f(&r) < 0.5f ? 0.7f : -0.7f);
+            }
+            steps = (int)(blen / 2);
+            {
+                int q;
+                for (q = 0; q < steps; q++) {
+                    float t = (float)q / steps, along = s0 + q * 2, depth = (b ? 1.6f : 3.4f) * (1 - 0.7f * t), hw = (b ? 4.0f : 9.0f) * (1 - 0.5f * t);
+                    int i0, i1, j0, j1, i, j;
+                    ba += 0.05f * (vnoise1(along / 40.0f, 5600u + (uint32_t)(k * 2 + b)) - 0.5f);
+                    bx += cosf(ba) * 2, bz += sinf(ba) * 2;
+                    i0 = (int)((bx - hw - 2 + GC_HALF) / GC_STEP), i1 = (int)((bx + hw + 2 + GC_HALF) / GC_STEP) + 1;
+                    j0 = (int)((bz - hw - 2 + GC_HALF) / GC_STEP), j1 = (int)((bz + hw + 2 + GC_HALF) / GC_STEP) + 1;
+                    for (j = j0; j <= j1; j++)
+                        for (i = i0; i <= i1; i++) {
+                            float dx, dz, dd, c;
+                            if (i < 0 || j < 0 || i >= G || j >= G)
+                                continue;
+                            dx = gx(i) - bx, dz = gx(j) - bz, dd = sqrtf(dx * dx + dz * dz) / hw;
+                            if (dd >= 1)
+                                continue;
+                            c = depth * (1 - dd * dd) * (1 - dd * dd);
+                            if (c > wash_d[IDX(i, j)])
+                                wash_d[IDX(i, j)] = c;
+                        }
+                }
+            }
+        }
+    }
+}
+
 /* ---- The core heightfield -------------------------------------------------------------------------------- */
 void terrain_build(void)
 {
@@ -536,6 +689,7 @@ void terrain_build(void)
     line_field(&canyon_l, cd, G, -GC_HALF, GC_STEP, 440);
     mesas_place();
     road_build();
+    plateau_forms();
     hflat = (float *)malloc((size_t)G * G * sizeof *hflat);
     for (j = 0; j < G; j++)
         for (i = 0; i < G; i++) {
@@ -544,6 +698,21 @@ void terrain_build(void)
             hgt[q] = land(gx(i), gx(j), rd[q], cd[q], &k);
             hflat[q] = land_m(gx(i), gx(j), rd[q], cd[q], &k2, 0);
             gkind[q] = (uint8_t)k;
+            if (k == GK_SAND && k2 == GK_SAND) {    /* the plateau's own forms */
+                float sw = 0;
+                int w;
+                for (w = 0; w < nswells; w++) {
+                    float dx = gx(i) - swells[w].x, dz = gx(j) - swells[w].z;
+                    if (dx * dx + dz * dz < 2500.0f)
+                        sw = fmaxf(sw, swell_h(&swells[w], gx(i), gx(j)));
+                }
+                if (sw > 0.35f)
+                    gkind[q] = GK_SLICK;
+                hgt[q] += sw - wash_d[q];
+                hflat[q] += sw - wash_d[q];
+                if (wash_d[q] > 0.5f)
+                    gkind[q] = GK_WASH;
+            }
         }
     /* the road: a shallow cut along its line, its own kind */
     for (j = 0; j < G; j++)
@@ -623,9 +792,9 @@ void ground_albedo(int i, int j, float *alb)
     size_t q = IDX(i, j);
     float x = gx(i), z = gx(j), n1 = fbm(x / 60, z / 60, 3, 31u), y = hgt[q];
     static const float SAND[3] = { 1.00f, 0.80f, 0.58f }, SAND2[3] = { 0.99f, 0.75f, 0.53f };
-    static const float BENCH[3] = { 0.96f, 0.62f, 0.44f }, FLOOD[3] = { 0.62f, 0.80f, 0.36f };
-    static const float BANK[3] = { 0.46f, 0.72f, 0.30f }, BED[3] = { 0.42f, 0.52f, 0.40f }, ROAD[3] = { 1.00f, 0.88f, 0.70f };
-    static const float SCREE[3] = { 0.94f, 0.60f, 0.42f };
+    static const float BENCH[3] = { 0.96f, 0.62f, 0.44f }, FLOOD[3] = { 0.52f, 0.66f, 0.38f };
+    static const float BANK[3] = { 0.40f, 0.58f, 0.33f }, BED[3] = { 0.42f, 0.50f, 0.40f }, ROAD[3] = { 1.00f, 0.88f, 0.70f };
+    static const float SCREE[3] = { 0.94f, 0.60f, 0.42f }, WASH[3] = { 1.00f, 0.90f, 0.74f }, SLICK[3] = { 1.00f, 0.70f, 0.56f };
     const float *a = SAND;
     float m[3];
     int k;
@@ -636,9 +805,14 @@ void ground_albedo(int i, int j, float *alb)
     case GK_BED: a = BED; break;
     case GK_ROAD: a = ROAD; break;
     case GK_SCREE: case GK_ROCK: a = SCREE; break;
+    case GK_WASH: a = WASH; break;
+    case GK_SLICK: a = SLICK; break;
     default:
-        for (k = 0; k < 3; k++)
-            m[k] = lerpf(SAND[k], SAND2[k], smooth01((n1 - 0.35f) / 0.3f));
+        {   /* and patches of darker desert pavement */
+            float pav = 1.0f - 0.16f * smooth01((fbm(x / 150, z / 150, 3, 33u) - 0.56f) / 0.08f);
+            for (k = 0; k < 3; k++)
+                m[k] = lerpf(SAND[k], SAND2[k], smooth01((n1 - 0.35f) / 0.3f)) * (k == 2 ? pav * 0.97f : pav);
+        }
         a = m;
     }
     for (k = 0; k < 3; k++)
@@ -1040,12 +1214,12 @@ static void column_make(column *col, float s, float tol, float kl)
     for (k = lo + 1; k <= hi; k++)
         if (id[k] != id[k - 1] && k - 1 > lo)
             keep[k] = 1;
-    /* inside each piece */
+    /* inside each piece (the plateau's past the rims finer: its washes) */
     for (a = lo; a < hi;) {
         int b = a + 1;
         while (b < hi && !keep[b])
             b++;
-        dp(d, h, l, a, b, tol, kl, keep);
+        dp(d, h, l, a, b, (id[a] == 1 || id[a] == 2) && tol < 5.0f ? 2.0f : tol, kl, keep);
         a = b;
     }
     col->nk = 0;
@@ -1080,8 +1254,8 @@ static void column_make(column *col, float s, float tol, float kl)
     }
 }
 
-static float strip_s0, strip_s1;        /* the strip's span along the canyon's line (inside the core) */
 static int vmode;                       /* 0: the vertices' light from the grid; 1: the far ring's mesas (lit simply) */
+float seg_rims[NSTRIP_MAX][2][4];
 
 static int strip_vertex(cbatch *b, int *map, int key, const knot *q, int mat, int cls)
 {
@@ -1128,7 +1302,7 @@ static void strip_tri(int cell, int lod, const knot *ka, int ia, int ca, const k
                       int ic, int cc, int *map)
 {
     float e1[3], e2[3], n[3];
-    int mat, cls, kd, k, i, j;
+    int mat, cls, kd, k, i, j, part;
     const knot *q[3] = { ka, kb, kc };
     int col_[3] = { ca, cb_, cc }, kn[3] = { ia, ib, ic }, v[3];
     cbatch *b;
@@ -1149,9 +1323,16 @@ static void strip_tri(int cell, int lod, const knot *ka, int ia, int ca, const k
     if (kd == GK_BED || kd == GK_BANK)
         mat = GC_M_GROUND;
     cls = mat == GC_M_ROCK ? (fabsf(n[0]) > fabsf(n[2]) ? 1 : 0) : 2;
-    b = cb_get(cell, mat, lod);
+    part = 0;
+    {   /* the interior below the rims by side (the plateau past them, and the mesas' rays, part 0) */
+        if (cell >= STRIP0 && cell < STRIP0 + NSTRIP && lod == GC_LOD_FAR && !((ka->id == 1 || ka->id == 2) && (kb->id == 1 || kb->id == 2) &&
+                                                          (kc->id == 1 || kc->id == 2)))
+            part = ka->d + kb->d + kc->d > 0 ? GC_BF_NORTH : GC_BF_SOUTH;
+        b = cb_get_part(cell, mat, lod, part);
+    }
     for (k = 0; k < 3; k++)
-        v[k] = strip_vertex(b, map, ((col_[k] * MAXK + kn[k]) * 3 + cls), q[k], mat, cls);
+        v[k] = strip_vertex(b, map, (((col_[k] * MAXK + kn[k]) * 3 + cls) * 3 + (part == GC_BF_SOUTH ? 1 : part ? 2 : 0)), q[k],
+                            mat, cls);
     {   /* up-facing */
         float f1[3], f2[3], n2[3];
         for (k = 0; k < 3; k++)
@@ -1224,7 +1405,7 @@ static void strip_build(void)
 {
     int k, seg, lod, nseg;
     (void)k;
-    int *map = (int *)malloc((size_t)16 * MAXK * 3 * sizeof *map);
+    int *map = (int *)malloc((size_t)16 * MAXK * 9 * sizeof *map);
     nseg = (int)ceilf((strip_s1 - strip_s0) / SEG_LEN);
     if (nseg > NSTRIP)
         nseg = NSTRIP;
@@ -1234,16 +1415,29 @@ static void strip_build(void)
         static column cols[16];
         for (seg = 0; seg < nseg; seg++) {
             int c;
-            for (k = 0; k < 16 * MAXK * 3; k++)
+            for (k = 0; k < 16 * MAXK * 9; k++)
                 map[k] = -1;
             for (c = 0; c <= ncol_seg; c++) {
                 float s = strip_s0 + seg * SEG_LEN + c * SEG_LEN / ncol_seg;
-                /* the segment's end columns as fine as the near level's: the two levels meet without cracks */
+                /* the segment's end columns the same at both levels (the far level's): they meet without cracks */
                 int edge = c == 0 || c == ncol_seg;
-                column_make(&cols[c], s, edge ? 4.0f : tol, edge ? 1.5f : kl);
+                column_make(&cols[c], s, edge ? 8.0f : tol, edge ? 1.0f : kl);
             }
             for (c = 0; c < ncol_seg; c++)
                 stitch(STRIP0 + seg, lod, &cols[c], c, &cols[c + 1], c + 1, map);
+            if (lod == GC_LOD_NEAR) {   /* the rims at the segment's ends: each side's first knot of the plateau */
+                int e, sd;
+                for (e = 0; e < 2; e++) {
+                    const column *cl = &cols[e ? ncol_seg : 0];
+                    for (sd = 0; sd < 2; sd++) {
+                        int q2 = sd ? cl->nk - 1 : 0, step2 = sd ? -1 : 1;
+                        while (q2 + step2 >= 0 && q2 + step2 < cl->nk && (cl->k[q2 + step2].id == 1 || cl->k[q2 + step2].id == 2))
+                            q2 += step2;
+                        seg_rims[seg][sd][e * 2] = cl->k[q2].p[0];
+                        seg_rims[seg][sd][e * 2 + 1] = cl->k[q2].p[2];
+                    }
+                }
+            }
         }
         for (k = 0; k < nbatches; k++)
             if (batches[k].cell >= STRIP0 && batches[k].cell < STRIP0 + NSTRIP && batches[k].lod == lod)
@@ -1320,27 +1514,38 @@ static void ray_make(column *col, const mesa *m, float ang, float d1, float step
         }
 }
 
-static int ring_cell = RING0 + NRING_GROUND;
+static int ring_cell = RING0 + NRING_GROUND, mesa_cell = MESAC0;
 
 static void mesas_mesh(int core)
 {
     static column cols[64];
-    int *map = (int *)malloc((size_t)64 * MAXK * 3 * sizeof *map), i, k, ntri0 = 0;
+    int *map = (int *)malloc((size_t)64 * MAXK * 9 * sizeof *map), i, k, ntri0 = 0;
     for (i = 0; i < nmesas; i++) {
         const mesa *m = &mesas[i];
         float reach = mesa_reach(m) + 8.0f, circ = 2 * CG_PI * m->r * (m->stretch > 1 ? m->stretch : 1) * 1.2f;
         int in = fabsf(m->x) < GC_HALF - 40 && fabsf(m->z) < GC_HALF - 40, lod;
         if (in != core || (!core && sqrtf(m->x * m->x + m->z * m->z) > GC_FAR - 400))
             continue;
-        for (lod = core ? GC_LOD_NEAR : GC_LOD_ALL; lod <= (core ? GC_LOD_FAR : GC_LOD_ALL); lod++) {
+        if (m->outcrop)
+            reach = mesa_reach(m) + 3.0f, circ = 2 * CG_PI * m->r * m->stretch;
+        int own = core ? mesa_cell++ : -1;
+        if (own >= MESAC0 + NMESAC)
+            own = -1;
+        for (lod = core ? GC_LOD_NEAR : GC_LOD_ALL; lod <= (core ? (own >= 0 ? GC_LOD_VFAR : GC_LOD_FAR) : GC_LOD_ALL); lod++) {
             int nc = (int)(circ / (lod == GC_LOD_NEAR ? 18.0f : lod == GC_LOD_FAR ? 45.0f : 90.0f)), c, cell;
             int ncmax = lod == GC_LOD_NEAR ? 12 : lod == GC_LOD_FAR ? 7 : 6;
             float tol = lod == GC_LOD_NEAR ? 4.0f : lod == GC_LOD_FAR ? 14.0f : 30.0f, kl = lod == GC_LOD_NEAR ? 1.5f : 0.0f;
             nc = nc < (lod == GC_LOD_NEAR ? 10 : 6) ? (lod == GC_LOD_NEAR ? 10 : 6) : nc > ncmax ? ncmax : nc;
-            cell = core ? core_cell(m->x, m->z) : ring_cell++;
+            if (m->outcrop)
+                nc = lod == GC_LOD_NEAR ? 8 : 5, tol = lod == GC_LOD_NEAR ? 1.0f : 3.5f;
+            if (lod == GC_LOD_VFAR && m->outcrop)
+                continue;               /* (a low ledge past vfar_dist: nothing) */
+            if (lod == GC_LOD_VFAR)
+                nc = 5, tol = 40.0f, kl = 0;
+            cell = core ? (own >= 0 ? own : core_cell(m->x, m->z)) : ring_cell++;
             if (!core && ring_cell > RING0 + NRING)
                 continue;
-            for (k = 0; k < 64 * MAXK * 3; k++)
+            for (k = 0; k < 64 * MAXK * 9; k++)
                 map[k] = -1;
             for (c = 0; c < nc; c++)
                 ray_make(&cols[c], m, 2 * CG_PI * c / nc + m->ang, reach, core ? 1.0f : 4.0f, tol, kl, !core);
@@ -1500,7 +1705,7 @@ void ring_build(void)
             if (n[1] < 0.7f)
                 rock_albedo(rh[q], x, z, alb);
             else if (kd[q] == GK_BED || kd[q] == GK_BANK || kd[q] == GK_FLOOD)
-                v3(alb, 0.50f, 0.66f, 0.34f);
+                v3(alb, 0.52f, 0.60f, 0.40f);
             else
                 v3(alb, 1.0f, 0.76f, 0.54f);
             c[q] = (l[0] * 0.3f + l[1] * 0.5f + l[2] * 0.2f) * (alb[0] * 0.3f + alb[1] * 0.5f + alb[2] * 0.2f);
@@ -1539,7 +1744,7 @@ void ring_build(void)
                 u = (cls ? p[k][2] : p[k][0]) / ROCK_P, vv = -p[k][1] / ROCK_P;
             } else {
                 if (kd[q[k]] == GK_BED || kd[q[k]] == GK_BANK || kd[q[k]] == GK_FLOOD)
-                    v3(alb, 0.50f, 0.66f, 0.34f);
+                    v3(alb, 0.52f, 0.60f, 0.40f);
                 else if (kd[q[k]] == GK_SCREE || kd[q[k]] == GK_ROCK || kd[q[k]] == GK_BENCH)
                     v3(alb, 0.96f, 0.64f, 0.46f);
                 else
@@ -1573,59 +1778,78 @@ void ring_build(void)
 }
 
 /* ---- The river's surface ------------------------------------------------------------------------------------- */
+/* The river: five columns across near (the shallows by the banks lighter, a dark channel in the middle), three far;
+ * riffles where it bends and white water in patches where it runs fast (the shallows' colours towards white) */
 void river_ribbon(void)
 {
+    static const float across[5] = { -1.0f, -0.55f, 0.0f, 0.55f, 1.0f };
+    static const float SHALLOW[3] = { 0.50f, 0.62f, 0.48f }, MID[3] = { 0.30f, 0.54f, 0.50f }, DEEP[3] = { 0.15f, 0.38f, 0.42f };
+    static const float FOAM[3] = { 0.92f, 0.96f, 0.95f };
     int lod;
     for (lod = GC_LOD_NEAR; lod <= GC_LOD_FAR; lod++) {
-        float s, x, z, dx, dz, step = lod == GC_LOD_NEAR ? 8.0f : 24.0f;
+        float s, step = lod == GC_LOD_NEAR ? 8.0f : 24.0f;
+        int nc = lod == GC_LOD_NEAR ? 5 : 3;
         for (s = -48; s < 3200; s += step) {
-            float x1, z1, dx1, dz1, w0, w1, p[4][3], up[3] = { 0, 1, 0 }, alb[3] = { 0.30f, 0.62f, 0.52f };
-            float cxm, czm;
-            int cell, a, b2, c2, d2;
+            float x[2], z[2], dx[2], dz[2], w[2], foam[2], up[3] = { 0, 1, 0 };
+            int cell, e, c, v0;
             cbatch *bt;
-            gc_river_at(s, &x, &z, &dx, &dz);
-            gc_river_at(s + step, &x1, &z1, &dx1, &dz1);
-            cxm = 0.5f * (x + x1), czm = 0.5f * (z + z1);
-            if (!in_core(cxm, czm, 2))
+            for (e = 0; e < 2; e++) {
+                float xa, za, dxa, dza, turn;
+                gc_river_at(s + e * step, &x[e], &z[e], &dx[e], &dz[e]);
+                gc_river_at(s + e * step + 20, &xa, &za, &dxa, &dza);
+                turn = fabsf(dx[e] * dza - dz[e] * dxa);
+                w[e] = 6.5f + 1.5f * n2(x[e], z[e], 70, 71u) + 2.6f;
+                /* riffles at the bends, white water in patches (fbm along it) */
+                foam[e] = clampf((turn - 0.05f) * 4.0f, 0, 0.55f) + clampf((fbm(s + e * step, 0.5f, 2, 2201u) - 0.62f) * 5.0f, 0, 0.6f) *
+                                                                       (fbm((s + e * step) / 9.0f, 3.3f, 2, 2202u) > 0.5f ? 1 : 0.3f);
+            }
+            if (!in_core(0.5f * (x[0] + x[1]), 0.5f * (z[0] + z[1]), 2))
                 continue;
-            /* (a little wider than the bed: its edges go under the banks) */
-            w0 = 6.5f + 1.5f * n2(x, z, 70, 71u) + 2.6f, w1 = 6.5f + 1.5f * n2(x1, z1, 70, 71u) + 2.6f;
-            v3(p[0], x - dz * w0, GC_WATER_Y, z + dx * w0);     /* right bank (south) */
-            v3(p[1], x + dz * w0, GC_WATER_Y, z - dx * w0);
-            v3(p[2], x1 + dz1 * w1, GC_WATER_Y, z1 - dx1 * w1);
-            v3(p[3], x1 - dz1 * w1, GC_WATER_Y, z1 + dx1 * w1);
-            cell = canyon_cell(cxm, czm);
-            bt = cb_get(cell, GC_M_WATER, lod);
-            a = cv(bt, p[0], up, alb, 0, s / 20.0f);
-            b2 = cv(bt, p[1], up, alb, 1, s / 20.0f);
-            c2 = cv(bt, p[2], up, alb, 1, (s + step) / 20.0f);
-            d2 = cv(bt, p[3], up, alb, 0, (s + step) / 20.0f);
-            {
-                float e1[3], e2[3], n2_[3];
+            cell = canyon_cell(0.5f * (x[0] + x[1]), 0.5f * (z[0] + z[1]));
+            bt = cb_get_part(cell, GC_M_WATER, lod, GC_BF_SOUTH | GC_BF_NORTH);
+            v0 = bt->nv;
+            for (e = 0; e < 2; e++)
+                for (c = 0; c < nc; c++) {
+                    float a = nc == 5 ? across[c] : (c - 1.0f), p[3], alb[3], depth = 1 - fabsf(a);
+                    int m;
+                    v3(p, x[e] + dz[e] * a * w[e], GC_WATER_Y, z[e] - dx[e] * a * w[e]);
+                    for (m = 0; m < 3; m++) {
+                        alb[m] = fabsf(a) > 0.8f ? SHALLOW[m] : depth > 0.9f ? DEEP[m] : MID[m];
+                        if (fabsf(a) > 0.3f && fabsf(a) < 0.8f)        /* (the riffles break over the shallower water) */
+                            alb[m] = lerpf(alb[m], FOAM[m], foam[e]);
+                        else if (fabsf(a) <= 0.3f)
+                            alb[m] = lerpf(alb[m], FOAM[m], foam[e] * 0.4f);
+                    }
+                    cv(bt, p, up, alb, 0.5f + 0.5f * a, (s + e * step) / 20.0f);
+                }
+            for (c = 0; c + 1 < nc; c++) {
+                int a0 = v0 + c, b0 = v0 + c + 1, a1 = v0 + nc + c, b1 = v0 + nc + c + 1;
+                float e1[3], e2[3], nn[3];
                 int m;
                 for (m = 0; m < 3; m++)
-                    e1[m] = p[1][m] - p[0][m], e2[m] = p[2][m] - p[0][m];
-                cross3(n2_, e1, e2);
-                if (n2_[1] >= 0) {
-                    ctri(bt, a, b2, c2);
-                    ctri(bt, a, c2, d2);
+                    e1[m] = bt->v[b0].p[m] - bt->v[a0].p[m], e2[m] = bt->v[a1].p[m] - bt->v[a0].p[m];
+                cross3(nn, e1, e2);
+                if (nn[1] >= 0) {
+                    ctri(bt, a0, b0, b1);
+                    ctri(bt, a0, b1, a1);
                 } else {
-                    ctri(bt, a, c2, b2);
-                    ctri(bt, a, d2, c2);
+                    ctri(bt, a0, b1, b0);
+                    ctri(bt, a0, a1, b1);
                 }
             }
         }
     }
 }
 
-/* Sandbars: pale lenses of sand on the water at the insides of the river's bends, lit where they lie */
+/* Sandbars: low domes of sand on the water at the insides of the river's bends, a dark wet rim at the waterline,
+ * lit where they lie */
 void sandbars(void)
 {
     float s;
     int k = 0;
     for (s = 900; s < 2400; s += 70.0f, k++) {
-        float x, z, dx, dz, xa, za, dxa, dza, turn, len = 20.0f + 8.0f * hashf(2101u, (uint32_t)k), wid = 4.0f + 2.0f * hashf(2102u, (uint32_t)k);
-        float cx, cz, side, up[3] = { 0, 1, 0 };
+        float x, z, dx, dz, xa, za, dxa, dza, turn, len = 20.0f + 8.0f * hashf(2101u, (uint32_t)k), wid = 4.2f + 2.0f * hashf(2102u, (uint32_t)k);
+        float cx, cz, side, lt[3];
         int lod, j;
         gc_river_at(s, &x, &z, &dx, &dz);
         gc_river_at(s + 30, &xa, &za, &dxa, &dza);
@@ -1634,35 +1858,64 @@ void sandbars(void)
             continue;
         side = turn > 0 ? -1.0f : 1.0f; /* (left positive) */
         cx = x + dz * side * 5.0f, cz = z - dx * side * 5.0f;
+        light_bilinear(cx, cz, lt);
         for (lod = GC_LOD_NEAR; lod <= GC_LOD_FAR; lod++) {
-            cbatch *b = cb_get(canyon_cell(cx, cz), GC_M_GROUND, lod);
-            int mid, first, n = lod == GC_LOD_NEAR ? 8 : 5;
-            float p[3], alb[3], lt[3];
-            v3(p, cx, GC_WATER_Y + 0.35f, cz);
-            v3(alb, 1.00f, 0.86f, 0.66f);
-            light_bilinear(cx, cz, lt);
-            for (j = 0; j < 3; j++)
-                alb[j] *= lt[j] * 0.95f;
-            gc_fit(alb);
-            mid = cv(b, p, up, alb, cx / GROUND_P, cz / GROUND_P);
-            b->v[mid].lit = 1;
-            first = b->nv;
-            for (j = 0; j < n; j++) {
-                float a = 2 * CG_PI * j / n, along = cosf(a) * len * 0.5f, across = sinf(a) * wid * 0.5f;
-                v3(p, cx + dx * along + dz * across, GC_WATER_Y + 0.12f, cz + dz * along - dx * across);
-                b->v[cv(b, p, up, alb, p[0] / GROUND_P, p[2] / GROUND_P)].lit = 1;
+            static const float rings[3][3] = { { 1.0f, 0.02f, 0 }, { 0.82f, 0.22f, 1 }, { 0.45f, 0.48f, 1 } };  /* size, height, dry */
+            cbatch *b = cb_get_part(canyon_cell(cx, cz), GC_M_GROUND, lod, GC_BF_SOUTH | GC_BF_NORTH);
+            int n = lod == GC_LOD_NEAR ? 10 : 6, nr = lod == GC_LOD_NEAR ? 3 : 2, base = b->nv, r, mid;
+            float up[3] = { 0, 1, 0 }, p[3];
+            for (r = 0; r < nr; r++) {
+                int rr = nr == 3 ? r : r * 2;
+                for (j = 0; j < n; j++) {
+                    float a = 2 * CG_PI * j / n, wob = 1 + 0.12f * sinf(3 * a + k), along = cosf(a) * len * 0.5f * rings[rr][0] * wob;
+                    float acr = sinf(a) * wid * 0.5f * rings[rr][0] * wob, alb[3];
+                    int m;
+                    v3(p, cx + dx * along + dz * acr, GC_WATER_Y + rings[rr][1], cz + dz * along - dx * acr);
+                    if (rings[rr][2] > 0)
+                        v3(alb, 1.00f, 0.86f, 0.66f);
+                    else
+                        v3(alb, 0.62f, 0.52f, 0.42f);       /* (wet) */
+                    for (m = 0; m < 3; m++)
+                        alb[m] *= lt[m] * 0.95f;
+                    gc_fit(alb);
+                    { int vi_ = cv(b, p, up, alb, p[0] / GROUND_P, p[2] / GROUND_P); b->v[vi_].lit = 1; }
+                }
             }
-            for (j = 0; j < n; j++) {
-                int a2 = first + j, c2 = first + (j + 1) % n;
-                float e1[3], e2[3], nn[3];
+            {
+                float alb[3] = { 1.00f, 0.88f, 0.70f };
                 int m;
                 for (m = 0; m < 3; m++)
-                    e1[m] = b->v[a2].p[m] - b->v[mid].p[m], e2[m] = b->v[c2].p[m] - b->v[mid].p[m];
-                cross3(nn, e1, e2);
-                if (nn[1] > 0)
-                    ctri(b, mid, a2, c2);
-                else
-                    ctri(b, mid, c2, a2);
+                    alb[m] *= lt[m] * 0.95f;
+                gc_fit(alb);
+                v3(p, cx, GC_WATER_Y + 0.62f, cz);
+                mid = cv(b, p, up, alb, cx / GROUND_P, cz / GROUND_P);
+                b->v[mid].lit = 1;
+            }
+            for (r = 0; r + 1 < nr; r++)
+                for (j = 0; j < n; j++) {
+                    int a0 = base + r * n + j, a1 = base + r * n + (j + 1) % n, b0 = a0 + n, b1 = a1 + n;
+                    ctri(b, a0, a1, b1);
+                    ctri(b, a0, b1, b0);
+                }
+            for (j = 0; j < n; j++)
+                ctri(b, base + (nr - 1) * n + j, base + (nr - 1) * n + (j + 1) % n, mid);
+            {   /* up-facing */
+                int t;
+                for (t = 0; t < b->ni; t += 3) {
+                    cvert *v0_ = &b->v[b->ix[t]], *v1 = &b->v[b->ix[t + 1]], *v2 = &b->v[b->ix[t + 2]];
+                    float e1[3], e2[3], nn[3];
+                    int m;
+                    if (b->ix[t] < base)
+                        continue;
+                    for (m = 0; m < 3; m++)
+                        e1[m] = v1->p[m] - v0_->p[m], e2[m] = v2->p[m] - v0_->p[m];
+                    cross3(nn, e1, e2);
+                    if (nn[1] < 0) {
+                        uint16_t tt = b->ix[t + 1];
+                        b->ix[t + 1] = b->ix[t + 2];
+                        b->ix[t + 2] = tt;
+                    }
+                }
             }
         }
     }

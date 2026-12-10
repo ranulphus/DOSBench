@@ -36,6 +36,7 @@ int   rng_int(rng *r, int n);
 uint32_t rgb_mix(uint32_t a, uint32_t b, float t);
 void  rgb_f(uint32_t c, float *out);
 
+#define NSTRIP_MAX 40
 /* ---- Batches -------------------------------------------------------------------------------------------- */
 typedef struct cvert {
     float p[3], n[3];
@@ -48,7 +49,7 @@ typedef struct cvert {
 } cvert;
 
 typedef struct cbatch {
-    int cell, mat, lod;
+    int cell, mat, lod, part;           /* part: GC_BF_* (a canyon segment's interior, by side), else 0 */
     cvert *v;
     int nv, capv;
     uint16_t *ix;
@@ -59,6 +60,8 @@ extern cbatch *batches;
 extern int nbatches;
 
 cbatch *cb_get(int cell, int mat, int lod);
+cbatch *cb_get_part(int cell, int mat, int lod, int part);
+extern float seg_rims[NSTRIP_MAX][2][4];    /* each canyon segment's rims, south then north (cgterrain.c) */
 int  cv(cbatch *b, const float *p, const float *n, const float *alb, float u, float v);
 void ctri(cbatch *b, int a, int c, int d);
 /* a quad a b c d anticlockwise from its front, its own normal, uv[4][2] */
@@ -101,7 +104,7 @@ void c_orient(cbatch *b, int from_index);
 /* ---- The terrain (cgterrain.c) -------------------------------------------------------------------------- */
 extern float *hgt;                      /* GC_GRID x GC_GRID heights, row z, column x */
 extern uint8_t *gkind;                  /* what the ground is there: GK_* */
-enum { GK_SAND, GK_ROCK, GK_BENCH, GK_FLOOD, GK_BANK, GK_BED, GK_ROAD, GK_SCREE };
+enum { GK_SAND, GK_ROCK, GK_BENCH, GK_FLOOD, GK_BANK, GK_BED, GK_ROAD, GK_SCREE, GK_WASH, GK_SLICK };
 float height_at(float x, float z);      /* bilinear over the grid; the far ring's beyond it */
 void  normal_at(float x, float z, float *n);
 void  terrain_build(void);              /* the heightfield, kinds, the river's line */
@@ -115,7 +118,9 @@ void  terrain_build(void);              /* the heightfield, kinds, the river's l
 #define NRING_GROUND 16
 #define SKY0 (RING0 + NRING)
 #define NSKY 9
-#define ALLCELLS (SKY0 + NSKY)
+#define MESAC0 (SKY0 + NSKY)                    /* the core's mesas, a cell each (three levels of detail) */
+#define NMESAC 32
+#define ALLCELLS (MESAC0 + NMESAC)
 #define MODEL0 1000
 void  terrain_meshes(const float *light);   /* light: GC_GRID^2 x 3, the baked light (for the error metric) */
 void  ring_build(void);
@@ -143,11 +148,12 @@ void paint_textures(void);
 enum { WD_PLANK_RED, WD_PLANK_GREY, WD_TIN, WD_FRONT0, WD_FRONT1, WD_FRONT2, WD_FRONT3, WD_WINDOW, WD_DOOR, WD_TIES,
        WD_DECK, WD_TANK, WD_ROOF, WD_SHINGLE, WD_BARN, WD_ADOBE, WD_COUNT };
 void wood_uv(int what, float *uv);
-enum { PR_SAGUARO, PR_SAGE, PR_PEAR, PR_COTTONWOOD, PR_JOSHUA, PR_WHEEL, PR_FENCE, PR_VANE, PR_COUNT };
+enum { PR_SAGUARO, PR_SAGE, PR_PEAR, PR_COTTONWOOD, PR_JOSHUA, PR_WHEEL, PR_FENCE, PR_VANE, PR_CLUMP, PR_SAGE2, PR_BARREL,
+       PR_SAGUARO2, PR_COUNT };
 void props_uv(int what, float *uv);
 void sprites_get(gc_sprite *out);
 enum { CR_FABRIC, CR_FABRIC_WING, CR_ROUNDEL, CR_PILOT, CR_PROP, CR_METAL, CR_TYRE, CR_WOOD, CR_BOILER, CR_CAB,
-       CR_COACH, CR_FREIGHT, CR_WHEEL, CR_FEATHER, CR_WHITE, CR_DARK, CR_RED_STRIPE, CR_COUNT };
+       CR_COACH, CR_FREIGHT, CR_WHEEL, CR_FEATHER, CR_WHITE, CR_DARK, CR_RED_STRIPE, CR_BARK, CR_BRASS, CR_COUNT };
 void craft_uv(int what, float *uv);
 
 /* ---- Models and props (cgmodel.c) ------------------------------------------------------------------------- */

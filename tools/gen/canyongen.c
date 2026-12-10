@@ -61,13 +61,36 @@ static void plants_place(void)
         side = off * fabsf(off) * 300.0f;
         x = p[0] - f[2] * side + rng_range(&r, -10, 10);
         z = p[2] + f[0] * side + rng_range(&r, -10, 10);
-        kind = pick < 0.52f ? GC_IN_SAGE : pick < 0.72f ? GC_IN_SAGUARO : pick < 0.86f ? GC_IN_PEAR : GC_IN_JOSHUA;
+        kind = pick < 0.34f ? GC_IN_SAGE : pick < 0.48f ? GC_IN_SAGE2 : pick < 0.62f ? GC_IN_SAGUARO : pick < 0.70f ? GC_IN_SAGUARO2
+             : pick < 0.80f ? GC_IN_PEAR : pick < 0.88f ? GC_IN_BARREL : GC_IN_JOSHUA;
         if (!flat_sand(x, z, GK_SAND))
             continue;
         if ((kind == GC_IN_SAGUARO || kind == GC_IN_JOSHUA) && fabsf(side) < 9)
             continue;
-        plant(kind, x, z, kind == GC_IN_SAGE ? rng_range(&r, 0.8f, 1.5f) : kind == GC_IN_PEAR ? rng_range(&r, 0.9f, 1.7f)
-                          : kind == GC_IN_SAGUARO ? rng_range(&r, 4.5f, 9.0f) : rng_range(&r, 3.0f, 5.0f));
+        plant(kind, x, z, kind == GC_IN_SAGE || kind == GC_IN_SAGE2 ? rng_range(&r, 0.8f, 1.5f)
+                          : kind == GC_IN_PEAR ? rng_range(&r, 0.9f, 1.7f) : kind == GC_IN_BARREL ? rng_range(&r, 0.6f, 1.1f)
+                          : kind == GC_IN_SAGUARO ? rng_range(&r, 4.5f, 9.0f) : kind == GC_IN_SAGUARO2 ? rng_range(&r, 2.0f, 3.6f)
+                          : rng_range(&r, 3.0f, 5.0f));
+    }
+    /* clusters on the plateau: a juniper or two with sage and rabbitbrush round them; more on the canyon's north
+     * side about the climb's end (the closing shots look over it) */
+    for (k = 0; k < 300; k++) {
+        float cx = rng_range(&r, -GC_HALF + 30, GC_HALF - 30), cz = rng_range(&r, -GC_HALF + 30, GC_HALF - 30);
+        if (k >= 220) {
+            float p[3], f[3], u[3];
+            gc_plane_at(rng_range(&r, 29.0f, 35.0f), p, f, u, &sp);
+            cx = p[0] + rng_range(&r, -160, 160), cz = p[2] + rng_range(&r, -160, 160);
+        }
+        int j, n = 3 + rng_int(&r, 6);
+        if (!flat_sand(cx, cz, GK_SAND))
+            continue;
+        for (j = 0; j < n; j++) {
+            float x = cx + rng_range(&r, -14, 14), z = cz + rng_range(&r, -14, 14), pick = rng_f(&r);
+            int kind = j < 2 && pick < 0.7f ? GC_IN_JOSHUA : pick < 0.6f ? GC_IN_SAGE : GC_IN_SAGE2;
+            if (!flat_sand(x, z, -1))
+                continue;
+            plant(kind, x, z, kind == GC_IN_JOSHUA ? rng_range(&r, 2.8f, 5.2f) : rng_range(&r, 0.9f, 1.7f));
+        }
     }
     /* the plateau and the benches elsewhere: junipers and sage, sparse */
     for (k = 0; k < 1500; k++) {
@@ -102,6 +125,21 @@ static void plants_place(void)
             }
             (void)sd;
             if (!clear)
+                continue;
+        }
+        {   /* (out of the fixed cameras' faces) */
+            float cx, cz, ddx, ddz, best = 1e9f;
+            int cam;
+            for (cam = 0; cam < 2; cam++) {
+                float sp2 = cam ? GC_S_TRESTLE + GC_CAM_TRESTLE_ALONG : GC_S_ARCH + GC_CAM_ARCH_ALONG;
+                float lf = cam ? GC_CAM_TRESTLE_LEFT : GC_CAM_ARCH_LEFT, dd;
+                gc_river_at(sp2, &cx, &cz, &ddx, &ddz);
+                cx += ddz * lf, cz -= ddx * lf;
+                dd = (cx - x) * (cx - x) + (cz - z) * (cz - z);
+                if (dd < best)
+                    best = dd;
+            }
+            if (best < 26.0f * 26.0f)
                 continue;
         }
         if (rng_f(&r) < 0.72f)
@@ -140,8 +178,7 @@ static void sky_colour(const float *d, float *out)
             out[k] = lerpf(MID[k], HIGH[k], smooth01((el - 20) / 25));
         else
             out[k] = lerpf(HIGH[k], ZEN[k], smooth01((el - 45) / 45));
-        /* brighter towards the sun */
-        out[k] += 0.16f * powf(clampf(sunc, 0, 1), 6.0f) * (k == 2 ? 0.4f : 1.0f);
+        (void)sunc;                     /* (no glow towards the sun: the dome's large triangles would show in it) */
         out[k] = clampf(out[k], 0, 1);
     }
 }
@@ -299,7 +336,9 @@ static int cmp_batch(const void *a, const void *b)
         return x->cell - y->cell;
     if (x->mat != y->mat)
         return x->mat - y->mat;
-    return x->lod - y->lod;
+    if (x->lod != y->lod)
+        return x->lod - y->lod;
+    return x->part - y->part;
 }
 
 static void put_vtx(gc_vtx *o, const cvert *v)
@@ -351,16 +390,21 @@ static int write_pack(const char *path, const float *sun_y)
     memset(cells, 0, sizeof cells);
     memset(mtri, 0, sizeof mtri);
     for (c = 0; c < ALLCELLS; c++) {
-        cells[c].kind = (uint8_t)(c < RING0 ? GC_CELL_CORE : c < SKY0 ? GC_CELL_RING : GC_CELL_SKY);
+        cells[c].kind = (uint8_t)(c < RING0 || c >= MESAC0 ? GC_CELL_CORE : c < SKY0 ? GC_CELL_RING : GC_CELL_SKY);
+        if (c >= MESAC0)
+            cells[c].canyon = 3;
         cells[c].first_batch = (uint32_t)nb;
         v3(cells[c].min, 1e9f, 1e9f, 1e9f);
         v3(cells[c].max, -1e9f, -1e9f, -1e9f);
+        v3(cells[c].lmin, 1e9f, 1e9f, 1e9f);
+        v3(cells[c].lmax, -1e9f, -1e9f, -1e9f);
         for (i = 0; i < (size_t)nbatches; i++) {
             cbatch *b = &batches[i];
             if (b->cell != c || !b->ni)
                 continue;
             bt[nb].material = (uint8_t)b->mat;
             bt[nb].lod = (uint8_t)b->lod;
+            bt[nb].flags = (uint8_t)b->part;
             bt[nb].first_vertex = (uint32_t)nv;
             bt[nb].nverts = (uint32_t)b->nv;
             bt[nb].first_index = (uint32_t)ni;
@@ -373,6 +417,11 @@ static int write_pack(const char *path, const float *sun_y)
                 for (j = 0; j < 3; j++) {
                     if (b->v[k].p[j] < cells[c].min[j]) cells[c].min[j] = b->v[k].p[j];
                     if (b->v[k].p[j] > cells[c].max[j]) cells[c].max[j] = b->v[k].p[j];
+                    /* (a canyon segment's LOD box: the canyon itself, below the rim) */
+                    if (c < STRIP0 || c >= RING0 || b->v[k].p[1] < -3.0f) {
+                        if (b->v[k].p[j] < cells[c].lmin[j]) cells[c].lmin[j] = b->v[k].p[j];
+                        if (b->v[k].p[j] > cells[c].lmax[j]) cells[c].lmax[j] = b->v[k].p[j];
+                    }
                 }
                 if (c < NCORE)
                     cells[c].canyon = (uint8_t)chunk_canyon(c);
@@ -384,6 +433,12 @@ static int write_pack(const char *path, const float *sun_y)
             ni += (size_t)b->ni;
             nb++;
             cells[c].nbatch++;
+        }
+        if (c >= STRIP0 && c < RING0)
+            memcpy(cells[c].rim, seg_rims[c - STRIP0], sizeof cells[c].rim);
+        if (cells[c].lmin[0] > cells[c].lmax[0]) {
+            memcpy(cells[c].lmin, cells[c].min, 12);
+            memcpy(cells[c].lmax, cells[c].max, 12);
         }
     }
     for (c = 0; c < GC_MODELS; c++)
@@ -411,7 +466,8 @@ static int write_pack(const char *path, const float *sun_y)
     h.ninsts = (uint32_t)ninsts;
     h.nquads = (uint32_t)nquads;
     h.ntrack = (uint32_t)ntrack;
-    h.lod_dist = 135.0f;
+    h.lod_dist = 120.0f;
+    h.vfar_dist = 650.0f;
     h.track_step = GC_TRACK_STEP;
     memcpy(h.mill, mill_hub, sizeof h.mill);
     sprites_get(spr);

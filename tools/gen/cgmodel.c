@@ -400,6 +400,24 @@ static void hawk_wing(cbatch *b)
     cquad_r(b, q[0], q[3], q[2], q[1], uv, WHITE);
 }
 
+/* a cottonwood's trunk and limbs (height 1: scaled by the tree's), bark; its leaves are clumps the test sets on the
+ * limbs' ends (t_canyon.c's CLUMP list, the same places) */
+static void trunk(cbatch *b)
+{
+    static const float ends[4][3] = { { 0.24f, 0.64f, 0.10f }, { -0.24f, 0.62f, -0.12f }, { 0.05f, 0.66f, -0.27f },
+                                      { -0.04f, 0.86f, 0.12f } };
+    float uv[4], c[3] = { 0, 0, 0 }, a[3], e[3];
+    int k, from = b->ni;
+    craft_uv(CR_BARK, uv);
+    s_frustum(b, c, 0.055f, 0.032f, -0.05f, 0.58f, 4, 0, WHITE, uv);
+    for (k = 0; k < 3; k++) {
+        v3(a, 0, 0.42f + 0.06f * k, 0);
+        memcpy(e, ends[k], sizeof e);
+        s_rod(b, a, e, 0.02f, 3, WHITE, uv);
+    }
+    c_orient(b, from);
+}
+
 static void model_wheel(cbatch *b)
 {
     float uv[4], p[4][3];
@@ -423,6 +441,7 @@ void models_build(gc_model *models)
         case GC_MOD_HAWK_BODY: hawk_body(b); break;
         case GC_MOD_HAWK_WING: hawk_wing(b); break;
         case GC_MOD_WHEEL: model_wheel(b); break;
+        case GC_MOD_TRUNK: trunk(b); break;
         }
         {
             int j;
@@ -478,7 +497,7 @@ static void arch_mesh(int lod)
     int r, k, vid[NRMAX][NP + 1], NR = lod == GC_LOD_NEAR ? 15 : 8;
     cbatch *b;
     river_frame(GC_S_ARCH, p0, dir, left);
-    b = cb_get(canyon_cell(p0[0], p0[2]), GC_M_ROCK, lod);
+    b = cb_get_part(canyon_cell(p0[0], p0[2]), GC_M_ROCK, lod, GC_BF_SOUTH | GC_BF_NORTH);
     if (lod == GC_LOD_NEAR)
         occ_begin();
     for (r = 0; r < NR; r++) {
@@ -537,51 +556,93 @@ static void arch_mesh(int lod)
 }
 
 /* ---- Hoodoos: spires of soft rock under a cap of hard ---------------------------------------------------------- */
-static void hoodoo(float x, float z, float h, float r0, uint32_t seed)
+/* A hoodoo: a column of soft rock, its profile bulging and pinching in (a neck under the cap), leaning a little,
+ * its section lumpy, its colour its own; a cap of harder, darker rock overhanging it, a slab of its own shape.
+ * Normals smoothed round the column (the seam averaged). */
+static void hoodoo(float x, float z, float h, float r0, uint32_t seed, const float *tint)
 {
-    float y0 = height_at(x, z) - 1.5f, rad[7], ys[7], cap[3];
-    int lod;
-    int k;
-    for (k = 0; k < 7; k++) {           /* a column narrowing and bulging up its height */
-        float t = k / 6.0f;
-        ys[k] = y0 + h * t;
-        rad[k] = r0 * (1.0f - 0.45f * t) * (0.80f + 0.35f * vnoise1(t * 3.5f, seed)) + (k == 0 ? r0 * 0.5f : 0);
+    enum { KMAX = 8, NMAX = 9 };
+    float y0 = height_at(x, z) - 1.5f, rad[KMAX], ys[KMAX], cx[KMAX], cz[KMAX];
+    float lean_a = hashf(seed, 1) * 2 * CG_PI, lean = 0.05f + 0.07f * hashf(seed, 2);
+    float f1 = 1.4f + 1.4f * hashf(seed, 3), ph = hashf(seed, 4) * 6.28f, s1 = hashf(seed, 5) * 6.28f, s2 = hashf(seed, 6) * 6.28f;
+    int lod, k;
+    for (k = 0; k < KMAX; k++) {        /* the profile: a flared foot, bulges and pinches, a neck under the cap */
+        float t = k / (KMAX - 1.0f), r;
+        r = (1.25f - 0.55f * t) * (1.0f + 0.22f * sinf(2 * CG_PI * t * f1 + ph) + 0.10f * (vnoise1(t * 5 + seed, seed) - 0.5f));
+        if (k == 0)
+            r *= 1.35f;
+        if (k == KMAX - 1)
+            r *= 0.55f;                 /* the neck */
+        rad[k] = r0 * r;
+        ys[k] = y0 + h * (k == 0 ? 0 : (t * 0.96f));
+        cx[k] = x + cosf(lean_a) * lean * h * t * t, cz[k] = z + sinf(lean_a) * lean * h * t * t;
     }
-    rad[6] = rad[5] * 0.7f;
-    v3(cap, x, ys[6] - 0.3f, z);
     for (lod = GC_LOD_NEAR; lod <= GC_LOD_FAR; lod++) {
-        cbatch *b = cb_get(canyon_cell(x, z), GC_M_ROCK, lod);
-        int n = lod == GC_LOD_NEAR ? 5 : 4, base = b->nv, from = b->ni, j;
+        cbatch *b = cb_get_part(canyon_cell(x, z), GC_M_ROCK, lod, GC_BF_SOUTH | GC_BF_NORTH);
+        int n = lod == GC_LOD_NEAR ? 6 : 5, step = lod == GC_LOD_NEAR ? 2 : 3, base = b->nv, from = b->ni, rows = 0, j;
+        float alb[3];
         if (lod == GC_LOD_NEAR)
             occ_begin();
-        for (k = 0; k < 7; k += lod == GC_LOD_NEAR ? 2 : 3) {
+        for (k = 0; k < KMAX; k += (k + step >= KMAX && k != KMAX - 1) ? KMAX - 1 - k : step) {
             for (j = 0; j <= n; j++) {
-                float a = j * 2 * CG_PI / n + seed * 0.1f, wob = 1 + 0.12f * (hashf(seed, (uint32_t)(k * 9 + j % n)) - 0.5f);
-                float p[3], nm[3], alb[3];
-                v3(p, x + cosf(a) * rad[k] * wob, ys[k], z + sinf(a) * rad[k] * wob);
-                v3(nm, cosf(a), 0.15f, sinf(a));
+                float a = j * 2 * CG_PI / n, lump = 1 + 0.16f * cosf(2 * a + s1) + 0.09f * cosf(3 * a + s2 + k);
+                float p[3], nm[3];
+                v3(p, cx[k] + cosf(a) * rad[k] * lump, ys[k], cz[k] + sinf(a) * rad[k] * lump);
+                v3(nm, cosf(a), 0.1f, sinf(a));
                 norm3(nm);
-                rock_albedo(p[1] + 30.0f, x, z, alb);      /* (paler than the walls round them) */
+                rock_albedo(p[1] + 34.0f, x, z, alb);
+                alb[0] *= tint[0], alb[1] *= tint[1], alb[2] *= tint[2];
                 cv(b, p, nm, alb, (float)j / n * rad[k] * 6.3f / 48.0f, -p[1] / 48.0f);
             }
+            rows++;
+            if (k == KMAX - 1)
+                break;
         }
-        {
-            int rows = lod == GC_LOD_NEAR ? 4 : 3, rr;
-            for (rr = 0; rr + 1 < rows; rr++)
-                for (j = 0; j < n; j++) {
-                    int a0 = base + rr * (n + 1) + j, a1 = a0 + n + 1;
+        for (k = 0; k + 1 < rows; k++)
+            for (j = 0; j < n; j++) {
+                int a0 = base + k * (n + 1) + j, a1 = a0 + n + 1;
+                ctri(b, a0, a1, a1 + 1);
+                ctri(b, a0, a1 + 1, a0 + 1);
+            }
+        c_orient(b, from);
+        c_smooth(b, base);
+        for (k = 0; k < rows; k++) {    /* (the seam's two copies share one normal) */
+            cvert *va = &b->v[base + k * (n + 1)], *vb = &b->v[base + k * (n + 1) + n];
+            float m[3];
+            v3(m, va->n[0] + vb->n[0], va->n[1] + vb->n[1], va->n[2] + vb->n[2]);
+            norm3(m);
+            memcpy(va->n, m, 12), memcpy(vb->n, m, 12);
+        }
+        {   /* the cap: a slab wider than the neck, its own outline, tilted, darker; domed on top */
+            float cr = rad[KMAX - 2] * (1.25f + 0.35f * hashf(seed, 7)), sx = 1.0f + 0.4f * hashf(seed, 8), tilt = 0.12f * (hashf(seed, 9) - 0.5f);
+            float th = 1.2f + 1.4f * hashf(seed, 10), yb = ys[KMAX - 1] - 0.4f, ccx = cx[KMAX - 1], ccz = cz[KMAX - 1];
+            float calb[3] = { 0.58f + 0.1f * hashf(seed, 11), 0.42f + 0.06f * hashf(seed, 12), 0.34f }, cs = cosf(s1), sn = sinf(s1);
+            int cb0 = b->nv, f2 = b->ni, r2, m2 = lod == GC_LOD_NEAR ? 6 : 5, apex;
+            static const float ring[3][2] = { { 0.70f, 0.0f }, { 1.0f, 0.45f }, { 0.80f, 0.85f } };  /* (radius, height) */
+            for (r2 = 0; r2 < 3; r2++)
+                for (j = 0; j <= m2; j++) {
+                    float a = j * 2 * CG_PI / m2, wob = 1 + 0.15f * cosf(3 * a + s2), lx = cosf(a) * cr * sx * wob * ring[r2][0];
+                    float lz = sinf(a) * cr * wob * ring[r2][0], p[3], nm[3];
+                    v3(p, ccx + lx * cs - lz * sn, yb + th * ring[r2][1] + tilt * lx, ccz + lx * sn + lz * cs);
+                    v3(nm, cosf(a), r2 == 0 ? -0.6f : r2 == 1 ? 0.2f : 0.8f, sinf(a));
+                    norm3(nm);
+                    cv(b, p, nm, calb, (float)j / m2 * 0.6f, -p[1] / 48.0f);
+                }
+            for (r2 = 0; r2 < 2; r2++)
+                for (j = 0; j < m2; j++) {
+                    int a0 = cb0 + r2 * (m2 + 1) + j, a1 = a0 + m2 + 1;
                     ctri(b, a0, a1, a1 + 1);
                     ctri(b, a0, a1 + 1, a0 + 1);
                 }
-        }
-        c_orient(b, from);
-        {   /* the cap: a darker slab, wider than the neck under it */
-            float alb[3] = { 0.62f, 0.42f, 0.34f }, uv[4] = { 0.0f, -ys[6] / 48.0f - 0.03f, 0.2f, -ys[6] / 48.0f };
-            float c2[3];
-            int f2 = b->ni;
-            v3(c2, x, ys[6] - 0.8f, z);
-            s_frustum(b, c2, rad[5] * 1.9f, rad[5] * 1.6f, ys[6] - 0.8f, ys[6] + 1.2f, n, 3, alb, uv);
+            {
+                float p[3], up[3] = { 0, 1, 0 };
+                v3(p, ccx, yb + th * 1.05f, ccz);
+                apex = cv(b, p, up, calb, 0.3f, -p[1] / 48.0f);
+                for (j = 0; j < m2; j++)
+                    ctri(b, cb0 + 2 * (m2 + 1) + j, apex, cb0 + 2 * (m2 + 1) + j + 1);
+            }
             c_orient(b, f2);
+            c_smooth(b, cb0);
         }
         if (lod == GC_LOD_NEAR)
             occ_end();
@@ -590,17 +651,20 @@ static void hoodoo(float x, float z, float h, float r0, uint32_t seed)
 
 void hoodoos_build(void)
 {
-    /* on the wide floor either side of the river (the craft threads them at about 2 m left of the middle),
-     * some on the bench's edge above */
+    /* on the wide floor either side of the river (the craft threads them about 2 m left of the middle): heights,
+     * girths and colours of their own */
     static const float spot[][4] = {    /* along, left, height, radius */
-        { -52, 22, 19, 3.2f }, { -36, -22, 24, 3.6f }, { -8, -19, 21, 3.0f }, { 6, 18, 26, 3.4f },
-        { 24, -28, 17, 3.0f }, { 34, 26, 22, 3.2f }, { 58, -22, 18, 2.9f }, { 70, 32, 14, 2.6f },
+        { -52, 22, 17, 3.0f }, { -36, -22, 26, 3.8f }, { -8, -19, 21, 2.8f }, { 6, 19, 29, 3.6f },
+        { 24, -28, 14, 3.2f }, { 34, 26, 22, 2.9f }, { 62, -22, 18, 3.4f },
     };
+    static const float tints[][3] = { { 1.0f, 1.0f, 1.0f }, { 1.04f, 0.92f, 0.86f }, { 1.0f, 1.04f, 1.08f },
+                                      { 1.06f, 0.86f, 0.78f }, { 0.98f, 0.98f, 1.0f }, { 1.05f, 0.95f, 0.9f },
+                                      { 1.02f, 0.9f, 0.84f } };
     int k;
     for (k = 0; k < (int)(sizeof spot / sizeof spot[0]); k++) {
         float p[3];
         at_river(GC_S_HOODOO, spot[k][0], spot[k][1], 0, p);
-        hoodoo(p[0], p[2], spot[k][2], spot[k][3], 1700u + (uint32_t)k * 13u);
+        hoodoo(p[0], p[2], spot[k][2], spot[k][3], 1700u + (uint32_t)k * 13u, tints[k]);
     }
 }
 
@@ -773,7 +837,7 @@ void trestle_build(float (*tr)[3], int n)
 /* ---- The ranch on the floodplain ---------------------------------------------------------------------------------- */
 static void house(float x, float z, float yaw, float w, float d, float h, int wall, int roof_kind, int front)
 {
-    cbatch *b = cb_get(canyon_cell(x, z), GC_M_WOOD, GC_LOD_ALL);
+    cbatch *b = cb_get_part(canyon_cell(x, z), GC_M_WOOD, GC_LOD_ALL, GC_BF_SOUTH | GC_BF_NORTH);
     float y = height_at(x, z) - 0.3f, lo[3], hi[3], uv[4], rf[4], cs = cosf(yaw), sn = sinf(yaw);
     int from = b->ni;
     occ_begin();
@@ -868,7 +932,7 @@ static void windmill(float x, float z, float face)
 
 static void tank(float x, float z)
 {
-    cbatch *b = cb_get(canyon_cell(x, z), GC_M_WOOD, GC_LOD_ALL);
+    cbatch *b = cb_get_part(canyon_cell(x, z), GC_M_WOOD, GC_LOD_ALL, GC_BF_SOUTH | GC_BF_NORTH);
     float y = height_at(x, z) - 0.2f, uv[4], c[3] = { x, 0, z }, mt[4];
     int k, from = b->ni;
     occ_begin();

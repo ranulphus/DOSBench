@@ -46,7 +46,7 @@
 
 typedef struct cbat {
     r_mesh mesh;
-    int mat, lod, cell;
+    int mat, lod, cell, flags;
 } cbat;
 
 typedef struct cmodel {
@@ -87,7 +87,7 @@ typedef struct canyon {
     /* the timed frames' work */
     double draws;
     int frames, draws_max, tris_max, tris_max_frame;
-    int log, t_near, t_far, t_ring, n_near, n_far;
+    int log, t_near, t_far, t_ring, n_near, n_far, t_kind[4];
 } canyon;
 
 static float maxf(float a, float b) { return a > b ? a : b; }   /* (DJGPP's libm has no fmaxf) */
@@ -238,6 +238,7 @@ static int load(canyon *s, tctx *t)
         const gc_batch *b = &bt[k];
         s->b[k].mat = b->material;
         s->b[k].lod = b->lod;
+        s->b[k].flags = b->flags;
         if (b->first_vertex + b->nverts > h->nverts || b->first_index + b->nindices > h->nindices ||
             mesh_from(&s->b[k].mesh, vx + b->first_vertex, (int)b->nverts, ix + b->first_index, (int)b->nindices) < 0)
             break;
@@ -322,7 +323,7 @@ static void light_at(const float *n, float sun, float sky, float *out)
 /* Shots: chases behind the craft (their offsets blended over a second as one gives way to the next), two fixed
  * cameras that watch it pass (the arch, the trestle: cuts in and out), the climb pulling back into the
  * panorama. */
-typedef struct chase { float back, up, side, ahead, fovy, lside; } chase;
+typedef struct chase { float back, up, side, ahead, fovy, lside, drop; } chase;
 
 static void chase_at(float t, const chase *c, float *eye, float *at)
 {
@@ -339,13 +340,14 @@ static void chase_at(float t, const chase *c, float *eye, float *at)
         at[k] = p[k] + f[k] * c->ahead + r[k] * c->lside;
     }
     eye[1] = q[1] - fq[1] * c->back * 0.6f + c->up;
-    at[1] += c->up * 0.25f;
+    at[1] += c->up * 0.25f - c->drop;
 }
 
 static void shot_lerp(chase *o, const chase *a, const chase *b, float w)
 {
     o->back = lerpf(a->back, b->back, w), o->up = lerpf(a->up, b->up, w), o->side = lerpf(a->side, b->side, w);
     o->ahead = lerpf(a->ahead, b->ahead, w), o->fovy = lerpf(a->fovy, b->fovy, w), o->lside = lerpf(a->lside, b->lside, w);
+    o->drop = lerpf(a->drop, b->drop, w);
 }
 
 /* a fixed camera downstream of a place on the river, looking back up it, turning to follow the craft */
@@ -378,9 +380,9 @@ static void watch(float t, float s_place, float along, float left, float y, floa
 
 static void camera(float t, float *eye, float *at, float *fovy)
 {
-    static const chase low = { 12.0f, 3.2f, 2.0f, 8.0f, 58.0f, 0 }, dive = { 17.0f, 8.0f, 4.0f, 14.0f, 64.0f, 0 };
-    static const chase gorge = { 11.0f, 2.6f, -2.0f, 10.0f, 62.0f, 0 }, ranch = { 13.0f, 4.0f, 11.0f, 14.0f, 64.0f, -14.0f };
-    static const chase climb0 = { 13.0f, 3.5f, 3.0f, 12.0f, 60.0f, 0 }, pano = { 44.0f, 27.0f, 74.0f, 36.0f, 60.0f, -30.0f };
+    static const chase low = { 12.0f, 3.2f, 2.0f, 8.0f, 58.0f, 0, 0 }, dive = { 17.0f, 8.0f, 4.0f, 14.0f, 58.0f, 0, 0 };
+    static const chase gorge = { 11.0f, 2.6f, -2.0f, 10.0f, 62.0f, 0, 0 }, ranch = { 13.0f, 4.0f, 11.0f, 14.0f, 64.0f, -14.0f, 0 };
+    static const chase climb0 = { 13.0f, 3.5f, 3.0f, 12.0f, 60.0f, 0, 0 }, pano = { 24.0f, 12.0f, 32.0f, 22.0f, 66.0f, 10.0f, 14.0f };
     chase c;
     if (t < GC_T_RIM - 1.0f)
         c = low;
@@ -389,12 +391,12 @@ static void camera(float t, float *eye, float *at, float *fovy)
     else if (t < 10.6f)
         c = dive;
     else if (t < 14.6f) {               /* the arch: from the river below it, downstream */
-        watch(t, GC_S_ARCH, 46.0f, 15.0f, GC_WATER_Y + 5.0f, -70.0f, eye, at, fovy, 60.0f);
+        watch(t, GC_S_ARCH, GC_CAM_ARCH_ALONG, GC_CAM_ARCH_LEFT, GC_WATER_Y + 5.0f, -70.0f, eye, at, fovy, 60.0f);
         return;
     } else if (t < 17.6f)
         c = gorge;
     else if (t < 22.2f) {               /* the trestle: from the bank downstream, looking up at it */
-        watch(t, GC_S_TRESTLE, 95.0f, -10.0f, -86.0f, -68.0f, eye, at, fovy, 58.0f);
+        watch(t, GC_S_TRESTLE, GC_CAM_TRESTLE_ALONG, GC_CAM_TRESTLE_LEFT, -86.0f, -68.0f, eye, at, fovy, 58.0f);
         return;
     } else if (t < 23.2f)
         shot_lerp(&c, &gorge, &ranch, smooth01((t - 22.2f) / 1.0f));
@@ -497,6 +499,32 @@ static int segment_hidden(const canyon *s, const gc_cell *cell)
     return 1;
 }
 
+/* From outside the canyon: a segment's interior on the eye's own side is out of sight when the sight line to it
+ * crosses that rim (a straight line through its ends) below the rim's height: for the bench's far edge (some 125 m
+ * in, 57 m down), when the eye's distance out from the rim's line is over 2.3 times its height. The flags of that
+ * side, or 0. */
+static int interior_hidden(const canyon *s, const gc_cell *cell)
+{
+    int sd, hide = 0;
+    float bx = 0.5f * (cell->lmin[0] + cell->lmax[0]), bz = 0.5f * (cell->lmin[2] + cell->lmax[2]);
+    for (sd = 0; sd < 2; sd++) {
+        const float *r = cell->rim[sd];
+        float ux = r[2] - r[0], uz = r[3] - r[1], l = sqrtf(ux * ux + uz * uz), nx, nz, mx, mz, t, px, pz, d;
+        if (l < 1)
+            continue;
+        nx = -uz / l, nz = ux / l, mx = 0.5f * (r[0] + r[2]), mz = 0.5f * (r[1] + r[3]);
+        if ((bx - mx) * nx + (bz - mz) * nz < 0)
+            nx = -nx, nz = -nz;         /* (inwards) */
+        d = -((s->eye[0] - mx) * nx + (s->eye[2] - mz) * nz);  /* (out from the rim's line) */
+        if (d < 2.0f)
+            continue;                   /* (the eye is not outside this rim) */
+        (void)t, (void)px, (void)pz;
+        if (d > 2.3f * (s->eye[1] + 3.0f))
+            hide |= sd ? GC_BF_NORTH : GC_BF_SOUTH;
+    }
+    return hide;
+}
+
 /* ---- Dynamic meshes: spans of 256 vertices, closed as they fill ------------------------------------------- */
 static int dyn_init(r_mesh *m, int nv, int ni, int nspan)
 {
@@ -568,8 +596,10 @@ static void quad_idx(r_mesh *d, int base)
 }
 
 /* ---- Haze: a batch copied, its colours drawn to the horizon's by distance, its water scrolled ------------- */
-static void haze_append(canyon *s, r_mesh *d, const r_mesh *src, float vscroll)
+/* (water: drawn towards the sky's colour at grazing angles, as it reflects it) */
+static void haze_append(canyon *s, r_mesh *d, const r_mesh *src, float vscroll, int water)
 {
+    static const float SKY[3] = { 0.66f * 255, 0.78f * 255, 0.96f * 255 };
     static const float H[3] = { GC_HAZE_R * 255, GC_HAZE_G * 255, GC_HAZE_B * 255 };
     const float h0 = GC_HAZE_START * GC_HAZE_START;
     int sp;
@@ -585,11 +615,20 @@ static void haze_append(canyon *s, r_mesh *d, const r_mesh *src, float vscroll)
             float dx = v->pos[0] - s->eye[0], dy = v->pos[1] - s->eye[1], dz = v->pos[2] - s->eye[2], d2 = dx * dx + dy * dy + dz * dz;
             *o = *v;
             o->uv0[1] += vscroll;
+            if (water) {
+                float g = 1.0f - fabsf(dy) / (sqrtf(d2) + 1e-3f), f;
+                g = g * g, g = g * g;
+                f = 0.62f * g * g;
+                o->rgba[0] = c8(o->rgba[0] + (SKY[0] - o->rgba[0]) * f);
+                o->rgba[1] = c8(o->rgba[1] + (SKY[1] - o->rgba[1]) * f);
+                o->rgba[2] = c8(o->rgba[2] + (SKY[2] - o->rgba[2]) * f);
+            }
             if (d2 > h0) {
+                const r_vtx *w = o;
                 float h = gc_haze(sqrtf(d2)), g = 1 - h;
-                o->rgba[0] = c8(v->rgba[0] * g + H[0] * h);
-                o->rgba[1] = c8(v->rgba[1] * g + H[1] * h);
-                o->rgba[2] = c8(v->rgba[2] * g + H[2] * h);
+                o->rgba[0] = c8(w->rgba[0] * g + H[0] * h);
+                o->rgba[1] = c8(w->rgba[1] * g + H[1] * h);
+                o->rgba[2] = c8(w->rgba[2] * g + H[2] * h);
             }
         }
         for (k = ss->first; k < ss->first + ss->count; k++)
@@ -627,7 +666,7 @@ static int canyon_setup(tctx *t)
         dyn_init(&s->soft, SOFT_MAX * 4, SOFT_MAX * 6, SOFT_MAX / 4 + 8) < 0)
         return -1;
     s->cut_tex = (int *)malloc((CUT_MAX / 4 + 8) * sizeof *s->cut_tex);
-    s->order = (cutq *)malloc((size_t)(s->ninsts + s->nquads + 4) * sizeof *s->order);
+    s->order = (cutq *)malloc((size_t)(s->ninsts * 6 + s->nquads + 4) * sizeof *s->order);
     if (!s->cut_tex || !s->order)
         return -1;
     /* the track's arc length over the gorge's middle: where the ground below it is lowest */
@@ -728,28 +767,44 @@ static void draw_land(canyon *s, const r_cam *cam, const float pl[6][4], float t
         dyn_reset(&s->haze[k]);
     for (c = 0; c < (int)s->head.ncells; c++) {
         const gc_cell *cell = &s->cells[c];
-        int near_, hazed;
+        int near_, hazed, vfar, hide = 0;
         if (cell->kind == GC_CELL_SKY || !cell->nbatch || !box_visible(pl, cell->min, cell->max))
             continue;
         /* from inside the canyon the plateau's flat chunks are behind its rim */
         if (cell->kind == GC_CELL_CORE && s->skip_plateau && cell->canyon != 2 && cell->max[1] < 8.0f)
             continue;
-        if (cell->kind == GC_CELL_RING && s->eye[1] < -30.0f)   /* (deep in the canyon the rim hides the horizon) */
+        if (cell->kind == GC_CELL_RING && s->eye[1] < -12.0f)   /* (in the canyon the rim hides the horizon) */
             continue;
-        near_ = cell->kind == GC_CELL_CORE && box_dist(s->eye, cell->min, cell->max, 0) < s->head.lod_dist;
+        {
+            float ld = box_dist(s->eye, cell->lmin, cell->lmax, 0);
+            near_ = cell->kind == GC_CELL_CORE && ld < s->head.lod_dist;
+            vfar = cell->canyon == 3 && ld > s->head.vfar_dist;
+        }
         if (cell->canyon == 2 && s->skip_plateau && !near_ && segment_hidden(s, cell))
             continue;
+        if (cell->canyon == 2 && s->eye[1] > -2.0f)
+            hide = interior_hidden(s, cell);
+        if (cell->canyon == 3 && s->skip_plateau) {     /* a mesa from inside the canyon: its top over the rim? */
+            float top[3];
+            v3(top, 0.5f * (cell->min[0] + cell->max[0]), cell->max[1] - 2.0f, 0.5f * (cell->min[2] + cell->max[2]));
+            if (!ray_clear(s, s->eye, top))
+                continue;
+        }
         hazed = cell->kind == GC_CELL_RING || box_dist(s->eye, cell->min, cell->max, 1) > GC_HAZE_START;
         if (cell->kind == GC_CELL_CORE)
             near_ ? s->n_near++ : s->n_far++;
         for (k = 0; k < cell->nbatch; k++) {
             cbat *b = &s->b[cell->first_batch + k];
-            if ((b->lod == GC_LOD_NEAR && !near_) || (b->lod == GC_LOD_FAR && near_))
+            if ((b->lod == GC_LOD_NEAR && !near_) || (b->lod == GC_LOD_FAR && (near_ || vfar)) || (b->lod == GC_LOD_VFAR && !vfar) ||
+                (b->flags & hide))
                 continue;
-            if (s->log)
+            if (s->log) {
                 *(cell->kind == GC_CELL_RING ? &s->t_ring : near_ ? &s->t_near : &s->t_far) += b->mesh.ni / 3;
-            if (hazed || b->mat == GC_M_WATER)
-                haze_append(s, &s->haze[mat_slot(b->mat)], &b->mesh, b->mat == GC_M_WATER ? vscroll : 0);
+                if (cell->kind == GC_CELL_CORE)
+                    s->t_kind[cell->canyon] += b->mesh.ni / 3;
+            }
+            if (hazed || b->mat == GC_M_WATER || b->lod == GC_LOD_FAR || b->lod == GC_LOD_VFAR)   /* (far: merged, fewer draws) */
+                haze_append(s, &s->haze[mat_slot(b->mat)], &b->mesh, b->mat == GC_M_WATER ? vscroll : 0, b->mat == GC_M_WATER);
             else {
                 r_tex(0, mat_tex(s, b->mat));
                 r_mesh_draw_map(&b->mesh, 0, -1, 0, 1);
@@ -923,12 +978,39 @@ static void build_train(canyon *s, float time, const float pl[6][4], float *stac
             stack_out[1] = c[1] + 3.8f;
         }
         dist = sqrtf((c[0] - s->eye[0]) * (c[0] - s->eye[0]) + (c[1] - s->eye[1]) * (c[1] - s->eye[1]) + (c[2] - s->eye[2]) * (c[2] - s->eye[2]));
-        if (dist > 900.0f || !sphere_visible(pl, c, m->m.radius))
-            continue;
+        if (dist > 900.0f || (k > 1 && dist > 350.0f) || !sphere_visible(pl, c, m->m.radius))
+            continue;                   /* (far off, the engine and one car) */
         place_frame(&pc, c, f, up);
-        pc.sun = sun_at(s, c);
-        pc.sky = sky_at(c);
+        pc.sun = maxf(sun_at(s, c), 0.9f);   /* (up on the bench and the trestle: the high sun) */
+        pc.sky = maxf(sky_at(c), 0.85f);
         append(&s->dyn, m, &pc);
+    }
+}
+
+#define TREE_NEAR 36.0f                 /* cottonwoods nearer: a trunk and limbs, clumps of leaves on them */
+static float tree_yaw(const gc_inst *in) { return hashf((uint32_t)(in->pos[0] * 13 + in->pos[2] * 7)) * 6.2832f; }
+
+/* the near cottonwoods' trunks and limbs (their leaves are clumps among the cut-outs) */
+static void build_trunks(canyon *s, const float pl[6][4])
+{
+    int k;
+    for (k = 0; k < s->ninsts; k++) {
+        const gc_inst *in = &s->insts[k];
+        float dx = in->pos[0] - s->eye[0], dy = in->pos[1] + in->size * 0.5f - s->eye[1], dz = in->pos[2] - s->eye[2], c[3], f[3], up[3] = { 0, 1, 0 }, yaw;
+        place pc;
+        if (in->kind != GC_IN_COTTONWOOD || fabsf(dx) > TREE_NEAR || fabsf(dz) > TREE_NEAR ||
+            dx * dx + dy * dy + dz * dz > TREE_NEAR * TREE_NEAR)
+            continue;
+        v3(c, in->pos[0], in->pos[1] + in->size * 0.5f, in->pos[2]);
+        if (!sphere_visible(pl, c, in->size * 0.6f))
+            continue;
+        yaw = tree_yaw(in);
+        v3(f, cosf(yaw), 0, sinf(yaw));
+        place_frame(&pc, in->pos, f, up);
+        pc.scale = in->size;
+        pc.sun = in->sun / 255.0f;
+        pc.sky = in->sky / 255.0f;
+        append(&s->dyn, &s->models[GC_MOD_TRUNK], &pc);
     }
 }
 
@@ -982,8 +1064,12 @@ static void build_hawks(canyon *s, float time, const float pl[6][4])
 }
 
 /* ---- Cut-outs: sorted back to front, one quad each, a span break at every change of texture --------------- */
-enum { CQ_PLANT, CQ_QUAD, CQ_WHEEL };
-static const float PLANT_FAR[GC_IN_KINDS] = { 330.0f, 95.0f, 120.0f, 560.0f, 320.0f };
+enum { CQ_PLANT, CQ_QUAD, CQ_WHEEL, CQ_CLUMP };
+static const float PLANT_FAR[GC_IN_KINDS] = { 330.0f, 95.0f, 120.0f, 560.0f, 320.0f, 95.0f, 75.0f, 200.0f, 0.0f };
+static const float clumps[6][4] = {     /* a near cottonwood's clumps: where (by its height), half size */
+    { 0.24f, 0.64f, 0.10f, 0.22f }, { -0.24f, 0.62f, -0.12f, 0.22f }, { 0.05f, 0.66f, -0.27f, 0.21f },
+    { -0.04f, 0.86f, 0.12f, 0.24f }, { 0.02f, 0.94f, -0.06f, 0.2f }, { 0.12f, 0.78f, 0.2f, 0.18f },
+};
 
 static int cmp_cut(const void *a, const void *b)
 {
@@ -1048,6 +1134,34 @@ static void plant_quad(canyon *s, const gc_inst *in, const float *rxh, const flo
     cut_quad(s, (const float (*)[3])p, (const float (*)[2])uv, rgb, GC_T_PROPS);
 }
 
+
+/* a clump of a near cottonwood's leaves: a billboard at the end of a limb, lit as its tree is */
+static void clump_quad(canyon *s, const gc_inst *in, int j, const float *rxh, const float *tocam)
+{
+    const gc_sprite *sp = &s->sprite[GC_IN_CLUMP];
+    float yaw = tree_yaw(in), cy = cosf(yaw), sy = sinf(yaw), c[3], hw = clumps[j][3] * in->size, p[4][3], uv[4][2];
+    float sun = in->sun / 255.0f, sky = in->sky / 255.0f;
+    uint8_t rgb[16];
+    int k;
+    v3(c, in->pos[0] + (clumps[j][0] * cy - clumps[j][2] * sy) * in->size, in->pos[1] + clumps[j][1] * in->size,
+       in->pos[2] + (clumps[j][0] * sy + clumps[j][2] * cy) * in->size);
+    for (k = 0; k < 4; k++) {
+        float sx = (k == 1 || k == 2) ? 1.0f : -1.0f, fy = k >= 2 ? 1.0f : -1.0f, n[3], light[3];
+        int m;
+        for (m = 0; m < 3; m++)
+            p[k][m] = c[m] + rxh[m] * sx * hw + (m == 1 ? fy * hw * 0.9f : 0);
+        for (m = 0; m < 3; m++)
+            n[m] = rxh[m] * sx * 0.6f + tocam[m] * 0.5f;
+        n[1] = fy > 0 ? 0.8f : -0.1f;
+        norm3(n);
+        light_at(n, sun, sky, light);
+        rgb[k * 4] = c8(light[0] * 255), rgb[k * 4 + 1] = c8(light[1] * 255), rgb[k * 4 + 2] = c8(light[2] * 255);
+        uv[k][0] = (sx > 0) != (j & 1) ? sp->uv[2] : sp->uv[0];
+        uv[k][1] = fy > 0 ? sp->uv[1] : sp->uv[3];
+    }
+    cut_quad(s, (const float (*)[3])p, (const float (*)[2])uv, rgb, GC_T_PROPS);
+}
+
 static void fixed_quad(canyon *s, const gc_quad *q)
 {
     uint8_t rgb[16];
@@ -1092,6 +1206,18 @@ static void build_cutouts(canyon *s, float time, const float pl[6][4], const flo
         d2 = dx * dx + dy * dy + dz * dz;
         if (d2 > far_ * far_ || !sphere_visible(pl, c, in->size * 0.6f))
             continue;
+        if (in->kind == GC_IN_COTTONWOOD && d2 < TREE_NEAR * TREE_NEAR) {    /* its clumps, each sorted */
+            int j;
+            for (j = 0; j < 6; j++) {
+                float yaw = tree_yaw(in), q[3];
+                v3(q, in->pos[0] + (clumps[j][0] * cosf(yaw) - clumps[j][2] * sinf(yaw)) * in->size - s->eye[0],
+                   in->pos[1] + clumps[j][1] * in->size - s->eye[1],
+                   in->pos[2] + (clumps[j][0] * sinf(yaw) + clumps[j][2] * cosf(yaw)) * in->size - s->eye[2]);
+                s->order[n].d2 = dot3(q, q), s->order[n].kind = CQ_CLUMP, s->order[n].i = k * 8 + j;
+                n++;
+            }
+            continue;
+        }
         s->order[n].d2 = d2, s->order[n].kind = CQ_PLANT, s->order[n].i = k;
         n++;
     }
@@ -1126,6 +1252,8 @@ static void build_cutouts(canyon *s, float time, const float pl[6][4], const flo
             plant_quad(s, &s->insts[s->order[k].i], rxh, tocam);
         else if (s->order[k].kind == CQ_QUAD)
             fixed_quad(s, &s->quads[s->order[k].i]);
+        else if (s->order[k].kind == CQ_CLUMP)
+            clump_quad(s, &s->insts[s->order[k].i / 8], s->order[k].i % 8, rxh, tocam);
         else
             wheel_quad(s, time);
     }
@@ -1275,7 +1403,7 @@ static void canyon_frame(tctx *t, int f)
     uint32_t draws0 = dgk_gfx_draws, tris0 = dgk_gfx_tris, tsky, tland;
     r_cam cam;
     camera(time, s->eye, at, &fovy);
-    s->skip_plateau = s->eye[1] < -18.0f;
+    s->skip_plateau = s->eye[1] < -4.0f;   /* (below the rim: the eye is in the canyon, the plateau out of its sight) */
     r_cam_persp(&cam, fovy, (float)gb.w / (float)gb.h, ZNEAR, ZFAR);
     r_cam_look(&cam, s->eye, at, up);
     planes_of(&cam.proj, &cam.view, pl);
@@ -1297,6 +1425,7 @@ static void canyon_frame(tctx *t, int f)
     build_plane(s, time, pl, plane);
     build_train(s, time, pl, stack);
     build_hawks(s, time, pl);
+    build_trunks(s, pl);
     span_close(&s->dyn);
     if (s->dyn.ni) {
         r_tex(0, s->tex[GC_T_CRAFT]);
@@ -1321,10 +1450,12 @@ static void canyon_frame(tctx *t, int f)
         int draws = (int)(dgk_gfx_draws - draws0), tris = (int)(dgk_gfx_tris - tris0);
         if (s->log)
             dgk_log("GC-FRAME %d t=%.2f tris=%d draws=%d sky=%u land=%u rest=%u (cut %d soft %d dyn %d) eye %.0f %.0f %.0f "
-                    "near %d/%d far %d/%d ring %d", f, time, tris, draws, (unsigned)tsky, (unsigned)tland,
-                    (unsigned)(tris - tsky - tland), s->cut.ni / 3, s->soft.ni / 3, s->dyn.ni / 3, s->eye[0], s->eye[1],
-                    s->eye[2], s->t_near, s->n_near, s->t_far, s->n_far, s->t_ring);
+                    "near %d/%d far %d/%d ring %d (plateau %d edge %d canyon %d mesas %d)", f, time, tris, draws, (unsigned)tsky,
+                    (unsigned)tland, (unsigned)(tris - tsky - tland), s->cut.ni / 3, s->soft.ni / 3, s->dyn.ni / 3, s->eye[0],
+                    s->eye[1], s->eye[2], s->t_near, s->n_near, s->t_far, s->n_far, s->t_ring, s->t_kind[0], s->t_kind[1],
+                    s->t_kind[2], s->t_kind[3]);
         s->t_near = s->t_far = s->t_ring = s->n_near = s->n_far = 0;
+        memset(s->t_kind, 0, sizeof s->t_kind);
         if (gb.phase == GB_PHASE_TIMED) {
             s->draws += draws;
             s->frames++;
