@@ -38,7 +38,7 @@ static const float hb_crane_z[HB_CRANES] = { -2.0f, 36.0f, 74.0f };
 #define HB_SHIP_Z       28.0f
 /* The fishing boats moored along the town quay (alongside, bows east), and the sailing boats at the pontoon. */
 #define HB_FISH         6
-static const float hb_fish_x[HB_FISH] = { -60.0f, -41.0f, -22.0f, -3.0f, 17.0f, 38.0f };
+static const float hb_fish_x[HB_FISH] = { -66.0f, -48.0f, -30.0f, 5.0f, 24.0f, 43.0f };
 #define HB_FISH_Z       (-34.6f)
 #define HB_PONTOON_X    (-178.0f)       /* the pontoon: south from the quay at this x */
 #define HB_SAIL_MOORED  3
@@ -90,6 +90,8 @@ enum {
     HB_T_SPHERE,                /* the boats' reflection as a sphere map (no cube maps: the Quadro2) */
     HB_T_HEMI,                  /* the water's reflection without cube maps: the sky's hemisphere (below) */
     HB_T_FOAM,                  /* foam along the walls and the hulls (DXT5) */
+    HB_T_MACRO,                 /* the far land's broad colour over its detail, at HB_MAC_* (times two on unit 1) */
+    HB_T_LAND,                  /* the far land's detail: fine grain only (the macro has the rest) */
     HB_T_COUNT
 };
 enum { HB_FMT_DXT1, HB_FMT_DXT5, HB_FMT_RGB };
@@ -108,6 +110,11 @@ typedef struct hb_tex {
  * HB_HEMI_R, 0.5 + 0.5 t / HB_HEMI_R). */
 #define HB_HEMI         512
 #define HB_HEMI_R       1.12f
+/* The macro texture's square of the land (the far land's uv1: (x - X0) / (X1 - X0), (z - Z0) / (Z1 - Z0)). */
+#define HB_MAC_X0       (-900.0f)
+#define HB_MAC_X1       700.0f
+#define HB_MAC_Z0       (-1100.0f)
+#define HB_MAC_Z1       300.0f
 
 /* What a batch is drawn with.
  *   bumped (dot3)    unit 0 the normal map DOT3_RGB with the colour (the sun's way), unit 1 the base texture times

@@ -38,11 +38,11 @@
 #define CAPTURE 420                     /* the fixed frame: along the quay past the fishing boats */
 #define ZNEAR 1.0f
 #define ZFAR 3000.0f
-#define NEAR_LOD 180.0f                 /* cells nearer than this draw their near models (the cranes' web, trees) */
+#define NEAR_LOD 160.0f                 /* cells nearer than this draw their near models (the cranes' web, trees) */
 #define SPR_MAX 64
-#define NGULLS 10
+#define NGULLS 24                       /* in four flocks */
 #define BAND_MAX 1200                   /* quads of the bands round the hulls and of the wakes, a frame */
-#define W_COLS 30                       /* the water's grid over the screen (build_water) */
+#define W_COLS 28                       /* the water's grid over the screen (build_water) */
 #define W_ROWS 21
 #define W_SPAN_ROWS 7                   /* rows of quads a span: 8 x 31 vertices */
 #define W_FAR 3000.0f
@@ -382,6 +382,17 @@ static void v3(float *r, float x, float y, float z)
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 static float dot3f(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+static float hashf(uint32_t a, uint32_t b)          /* 0..1, repeatable (the gulls' own) */
+{
+    uint32_t x = a * 0x9E3779B9u ^ (b + 0x632BE5ABu) * 0x85EBCA6Bu;
+    x ^= x >> 16;
+    x *= 0x7FEB352Du;
+    x ^= x >> 15;
+    x *= 0x846CA68Bu;
+    x ^= x >> 16;
+    return (float)(x & 0xFFFFFF) / 16777215.0f;
+}
 
 static void norm3f(float *v)
 {
@@ -753,7 +764,8 @@ static GLuint base_tex(const harb *s, int mat)
     case HB_M_CONTAINER: return s->tex[HB_T_CONTAINER];
     case HB_M_PAVING: return s->tex[HB_T_PAVING];
     case HB_M_ASPHALT: return s->tex[HB_T_ASPHALT];
-    case HB_M_GRASS: case HB_M_FAR: return s->tex[HB_T_GRASS];
+    case HB_M_GRASS: return s->tex[HB_T_GRASS];
+    case HB_M_FAR: return s->tex[HB_T_LAND];
     case HB_M_FACADE: return s->tex[HB_T_FACADE];
     case HB_M_ROOF: return s->tex[HB_T_ROOF];
     case HB_M_SHED: return s->tex[HB_T_SHED];
@@ -842,7 +854,7 @@ static void draw_mat(harb *s, int mat, int pass)
                     r_mesh_draw_map(&b->mesh, 0, 1, 0, 1);
                 }
             } else
-                r_mesh_draw_map(&b->mesh, 0, -1, 0, 1);
+                r_mesh_draw_map(&b->mesh, 0, mat == HB_M_FAR ? 1 : -1, 0, 1);
         }
     }
     s->mat_tris[mat] += (int)(dgk_gfx_tris - tris0);
@@ -885,10 +897,13 @@ static void draw_world(harb *s, const r_cam *cam)
         r_tex(0, base_tex(s, mat));
         draw_mat(s, mat, 0);
     }
-    r_tex(1, 0);
-    /* vertex-lit: the far land, the props (cut-outs) */
-    r_tex(0, s->tex[HB_T_GRASS]);
+    /* vertex-lit: the far land (its broad colour on unit 1, doubled), the props (cut-outs) */
+    r_tex(0, s->tex[HB_T_LAND]);
+    r_tex(1, s->tex[HB_T_MACRO]);
+    combine(1, GL_MODULATE, GL_TEXTURE, GL_SRC_COLOR, GL_PREVIOUS_ARB, GL_SRC_COLOR, GL_PREVIOUS_ARB, GL_SRC_COLOR, 2.0f);
     draw_mat(s, HB_M_FAR, 0);
+    plain(1);
+    r_tex(1, 0);
     r_tex(0, s->tex[HB_T_PROPS]);
     glEnable(GL_ALPHA_TEST);
     glAlphaFunc(GL_GEQUAL, 0.5f);
@@ -1346,7 +1361,7 @@ static void wall_band(harb *s, const hb_shore *w, const float pl[6][4], const fl
     if (!sphere_visible(pl, c, 0.5f * len + cap))
         return;
     rgb_of(w->rgb, wc);
-    n = (int)ceilf(len / 14.0f);
+    n = (int)ceilf(len / 24.0f);
     n = n < 1 ? 1 : n > 31 ? 31 : n;
     for (k = 0; k <= n; k++) {
         float q[3];
@@ -1455,13 +1470,13 @@ static void hull_bands(harb *s, const hb_model *m, const inst *q, const float *e
 
 /* A wake: the foam the boat left behind it along where it was (boat_at) over the last seconds: the churned trail
  * from its stern, a little wider as it fades, and the two arms of its bow wave spreading at Kelvin's 19.5 degrees. */
-#define WAKE_N 14
+#define WAKE_N 11
 static void wake(harb *s, const hb_model *m, int boat, float t)
 {
     float c[WAKE_N][3], d[WAKE_N][3], r[WAKE_N][3], run[WAKE_N], u = 0;
     int k, j, side;
     for (k = 0; k < WAKE_N; k++) {
-        boat_at(s, boat, t - 0.6f * k, c[k], d[k]);
+        boat_at(s, boat, t - 0.8f * k, c[k], d[k]);
         v3(r[k], -d[k][2], 0, d[k][0]);
         run[k] = k ? run[k - 1] + sqrtf((c[k][0] - c[k - 1][0]) * (c[k][0] - c[k - 1][0]) +
                                         (c[k][2] - c[k - 1][2]) * (c[k][2] - c[k - 1][2])) : 0;
@@ -1602,30 +1617,39 @@ static void draw_water(harb *s, const r_cam *cam, float t, int water)
 }
 
 /* ---- The gulls ------------------------------------------------------------------------------------------------ */
+/* Four flocks of six, each gull on its own circle round its flock's middle (its radius, height and speed its own):
+ * over the fishing boats, round the lighthouse, trailing the ferry, over the fish market. Sprites of three wing
+ * beats, a wingspan of about 1.7 m; a little grey, so they show against the sky. */
 static void draw_gulls(harb *s, const r_cam *cam, const float pl[6][4], float t, const float *rx, const float *ry)
 {
-    static const float centre[NGULLS][4] = {    /* x, y, z, radius of each one's circle */
-        { -30.0f, 14.0f, -38.0f, 14.0f }, { 0.0f, 11.0f, -32.0f, 10.0f }, { 20.0f, 18.0f, -44.0f, 18.0f },
-        { -50.0f, 9.0f, -30.0f, 9.0f }, { 38.0f, 26.0f, 168.0f, 16.0f }, { 44.0f, 20.0f, 176.0f, 11.0f },
-        { 60.0f, 34.0f, 20.0f, 22.0f }, { -12.0f, 22.0f, -20.0f, 24.0f }, { -110.0f, 13.0f, -30.0f, 15.0f },
-        { 10.0f, 8.0f, -25.0f, 7.0f },
+    static const float flock[4][4] = {  /* x, y, z, radius */
+        { -20.0f, 13.0f, -33.0f, 16.0f }, { 38.0f, 24.0f, 170.0f, 14.0f }, { 0, 12.0f, 0, 12.0f }, { -18.0f, 17.0f, -60.0f, 11.0f },
     };
-    int k;
+    int f, k;
     r_cam_load(cam, NULL);
     dyn_reset(&s->spr);
-    for (k = 0; k < NGULLS; k++) {
-        const float *c = centre[k];
-        float a = t * (0.35f + 0.04f * k) * (k & 1 ? 1.0f : -1.0f) + k * 1.3f, p[3], uv[4];
-        int beat = (int)floorf(t * (5.0f + 0.4f * k) + k) % 4;
-        uint8_t col[4] = { 250, 250, 248, 255 };
-        v3(p, c[0] + c[3] * cosf(a), c[1] + 1.5f * sinf(t * 0.6f + k), c[2] + c[3] * sinf(a));
-        if (!sphere_visible(pl, p, 1.0f))
-            continue;
-        if (beat == 3)
-            beat = 1;
-        uv[0] = HB_GULL_U0 + HB_GULL_W * beat + 0.004f, uv[2] = uv[0] + HB_GULL_W - 0.008f;
-        uv[1] = HB_GULL_V0 + 0.004f, uv[3] = HB_GULL_V0 + HB_GULL_H - 0.004f;
-        sprite(&s->spr, p, rx, ry, 0.75f, 0.75f, col, uv);
+    for (f = 0; f < 4; f++) {
+        float c[3];
+        v3(c, flock[f][0], flock[f][1], flock[f][2]);
+        if (f == 2) {                   /* (after the ferry: over its wake) */
+            float p[3], d[3];
+            boat_at(s, BOAT_FERRY, t - 2.5f, p, d);
+            v3(c, p[0] - d[0] * 30.0f, flock[f][1], p[2] - d[2] * 30.0f);
+        }
+        for (k = 0; k < NGULLS / 4; k++) {
+            int g = f * 8 + k, beat = (int)floorf(t * (4.6f + 0.5f * hashf((uint32_t)g, 3)) + 3.0f * hashf((uint32_t)g, 4)) % 4;
+            float r = flock[f][3] * (0.45f + 0.75f * hashf((uint32_t)g, 1)), sp = (0.30f + 0.20f * hashf((uint32_t)g, 2)) * (g & 1 ? 1.0f : -1.0f);
+            float a = t * sp * 9.0f / r + 6.28f * hashf((uint32_t)g, 5), p[3], uv[4];
+            uint8_t col[4] = { 226, 228, 232, 255 };
+            v3(p, c[0] + r * cosf(a), c[1] + 4.0f * (hashf((uint32_t)g, 6) - 0.5f) + 1.2f * sinf(t * 0.7f + g), c[2] + r * sinf(a));
+            if (!sphere_visible(pl, p, 1.2f))
+                continue;
+            if (beat == 3)
+                beat = 1;
+            uv[0] = HB_GULL_U0 + HB_GULL_W * beat + 0.004f, uv[2] = uv[0] + HB_GULL_W - 0.008f;
+            uv[1] = HB_GULL_V0 + 0.004f, uv[3] = HB_GULL_V0 + HB_GULL_H - 0.004f;
+            sprite(&s->spr, p, rx, ry, 1.05f, 1.05f, col, uv);
+        }
     }
     span_close(&s->spr);
     if (s->spr.ni) {

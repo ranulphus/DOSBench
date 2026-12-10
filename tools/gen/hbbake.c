@@ -16,6 +16,7 @@ extern int *occ_obj, nocc_tris, nocc_obj, *occ_obj_kind;
 
 float (*bake_ground_h)(float x, float z);
 void (*bake_ground_n)(float x, float z, float *n);
+void (*bake_ground_tint)(int cell, float x, float z, float *f);
 
 static const float SUN[3] = { HB_SUN_X, HB_SUN_Y, HB_SUN_Z };
 
@@ -357,6 +358,18 @@ void bake_pages(int ncells)
                     float p[3], n[3], out[3];
                     chart_point(c, x, y, p, n);
                     bake_point(p, n, LM_SAMPLES, out);
+                    if (c->ground && bake_ground_tint) {
+                        float f[3];
+                        bake_ground_tint(cell, p[0], p[2], f);
+                        out[0] *= f[0], out[1] *= f[1], out[2] *= f[2];
+                    }
+                    if (!c->ground && fabsf(c->n[1]) < 0.5f && p[1] < 1.2f) {
+                        /* a wall at the water: wet and weedy up to the tide's line, a darker band at it */
+                        float f = smooth01((1.1f - p[1]) / 0.45f), line = smooth01(1.0f - fabsf(p[1] - 0.75f) / 0.12f);
+                        out[0] *= lerpf(1.0f, 0.58f, f) * (1.0f - 0.12f * line);
+                        out[1] *= lerpf(1.0f, 0.66f, f) * (1.0f - 0.12f * line);
+                        out[2] *= lerpf(1.0f, 0.57f, f) * (1.0f - 0.12f * line);
+                    }
                     memcpy(acc + ((size_t)y * W + x) * 3, out, 12);
                     done++;
                 }
@@ -403,11 +416,35 @@ void bake_pages(int ncells)
     printf("harbgen: %d lightmap texels baked\n", done);
 }
 
+/* how much of the hemisphere over n is closed within range of p (the close occlusion where members meet) */
+static float near_occlusion(const float *p, const float *n, float range, int rays)
+{
+    float t[3], b[3], o[3], hit = 0;
+    int i, k;
+    uint32_t seed = hash32((uint32_t)(int)floorf(p[0] * 53.0f) * 73856093u ^ (uint32_t)(int)floorf(p[1] * 59.0f) *
+                           19349663u ^ (uint32_t)(int)floorf(p[2] * 47.0f) * 83492791u);
+    basis(n, t, b);
+    for (k = 0; k < 3; k++)
+        o[k] = p[k] + n[k] * 0.03f;
+    for (i = 0; i < rays; i++) {
+        float u1 = (i + hashf(seed, (uint32_t)i + 3)) / rays, u2 = fmodf(i * 0.618034f + hashf(seed, 99), 1.0f);
+        float r = sqrtf(u1), ph = 2 * HB_PI * u2, d[3];
+        for (k = 0; k < 3; k++)
+            d[k] = t[k] * r * cosf(ph) + b[k] * r * sinf(ph) + n[k] * sqrtf(1 - u1);
+        if (ray_blocked(o, d, range))
+            hit += 1.0f;
+    }
+    return hit / rays;
+}
+
+int bake_crane_cells[2] = { -1, -1 };   /* (harbgen's: the cranes' cells, first and last) */
+
 void bake_vertices(void)
 {
     int bi, i;
     for (bi = 0; bi < nbatches; bi++) {
         gbatch *b = &batches[bi];
+        int crane = b->cell >= bake_crane_cells[0] && b->cell <= bake_crane_cells[1];
         if ((b->mat != HB_M_PROPS && b->mat != HB_M_FAR) || b->cell >= MODEL0)
             continue;
         for (i = 0; i < b->nv; i++) {
@@ -422,6 +459,11 @@ void bake_vertices(void)
             for (k = 0; k < 3; k++)
                 p[k] = v->p[k] + v->n[k] * 0.05f;
             bake_point(p, v->n, b->mat == HB_M_FAR ? 10 : 24, out);
+            if (crane) {                /* the steel: each face its own light, darker where the members meet */
+                float ao = near_occlusion(v->p, v->n, 3.0f, 16);
+                for (k = 0; k < 3; k++)
+                    out[k] *= 1.0f - 0.45f * ao;
+            }
             for (k = 0; k < 3; k++) {
                 float ch = ((v->rgb >> (16 - 8 * k)) & 255) * clampf(out[k], 0, 1.15f);
                 c |= (uint32_t)(ch > 255 ? 255 : ch) << (16 - 8 * k);

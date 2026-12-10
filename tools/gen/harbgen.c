@@ -114,6 +114,153 @@ static float ground_h(float x, float z)
     return land_h(x, z);
 }
 
+/* ---- The land's broad colour ------------------------------------------------------------------------------- */
+/* What the hills' and the town's ground take over their detail: a factor about 1, from the land itself. The far
+ * land has it as HB_T_MACRO on its second unit (its square HB_MAC_*, half of it stored: the test doubles it), the
+ * town's ground in its lightmaps. On the hills: dry golden patches, dark scrub, pine woods on the upper slopes and
+ * in the valleys (their crowns stippled), rock where it is steep and on the crests, terraces of olives on the
+ * gentle slopes round the town (their walls' pale lines along the contours, the trees' dots in rows), and the road
+ * up the hill in its bends; in the town: gardens and its lanes. */
+static const float road_pts[][2] = {
+    { -150, -282 }, { -205, -312 }, { -125, -352 }, { -240, -402 }, { -140, -462 }, { -265, -528 }, { -175, -610 },
+    { -280, -700 }, { -215, -800 }, { -300, -905 }, { -260, -1010 }, { -330, -1110 },
+};
+#define ROAD_N ((int)(sizeof road_pts / sizeof road_pts[0]))
+/* the town's lanes: up from the quay, zigzagging from street to street (their x at each row's front) */
+#define LANES 4
+static const float lane_x[LANES][ROWS] = {
+    { -168, -160, -172, -158, -170, -156, -166, -154 },
+    { -96, -104, -92, -106, -94, -108, -96, -110 },
+    { -22, -14, -26, -12, -24, -10, -22, -8 },
+    { 60, 52, 64, 50, 62, 48, 58, 46 },
+};
+
+static float seg_dist(float px, float pz, float ax, float az, float bx, float bz)
+{
+    float dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz, t = l2 > 0 ? ((px - ax) * dx + (pz - az) * dz) / l2 : 0;
+    t = clampf(t, 0, 1);
+    dx = ax + dx * t - px, dz = az + dz * t - pz;
+    return sqrtf(dx * dx + dz * dz);
+}
+
+static float road_dist(float x, float z)
+{
+    float d = 1e9f;
+    int k;
+    for (k = 0; k + 1 < ROAD_N; k++)
+        d = fminf(d, seg_dist(x, z, road_pts[k][0], road_pts[k][1], road_pts[k + 1][0], road_pts[k + 1][1]));
+    return d;
+}
+
+/* how far (x, z) is from the nearest lane (its centre), and a lane's x where it crosses z between rows */
+static float lane_dist(float x, float z)
+{
+    float d = 1e9f;
+    int l, k;
+    for (l = 0; l < LANES; l++)
+        for (k = 0; k + 1 < ROWS; k++)
+            d = fminf(d, seg_dist(x, z, lane_x[l][k], row_front(k), lane_x[l][k + 1], row_front(k + 1) + 5.0f));
+    return d;
+}
+
+static float ground_h(float x, float z);
+static void ground_normal(float x, float z, float *n);
+
+static void mix3(float *f, float r, float g, float b, float t)
+{
+    f[0] = lerpf(f[0], r, t), f[1] = lerpf(f[1], g, t), f[2] = lerpf(f[2], b, t);
+}
+
+static void macro_at(float x, float z, float *f)
+{
+    float y = ground_h(x, z), n[3], slope, k = 0.92f + 0.16f * fbm(x / 90.0f, z / 90.0f, 64, 801u, 3), t, w, d;
+    int town = z > TOWN_Z1 + 4.0f && x > TOWN_X0 && x < TOWN_X1;
+    ground_normal(x, z, n);
+    slope = 1.0f - n[1];
+    v3(f, k, k, k);
+    if (y < -0.5f)
+        return;
+    t = fbm(x / 160.0f + 3, z / 160.0f + 9, 64, 802u, 3);       /* dry golden grass */
+    mix3(f, 1.12f * k, 1.05f * k, 0.80f * k, smooth01((t - 0.52f) * 6.0f) * 0.8f);
+    t = fbm(x / 38.0f, z / 38.0f, 64, 803u, 3);                  /* scrub */
+    mix3(f, 0.68f, 0.78f, 0.60f, smooth01((t - 0.56f) * 7.0f) * 0.85f);
+    if (town) {                         /* the town: gardens, the lanes */
+        t = fbm(x / 22.0f + 7, z / 22.0f, 64, 804u, 2);
+        mix3(f, 0.70f, 0.86f, 0.62f, smooth01((t - 0.55f) * 6.0f) * 0.7f);
+        d = lane_dist(x, z);
+        if (d < 3.2f)
+            mix3(f, 1.40f, 1.32f, 1.22f, smooth01((3.2f - d) / 1.2f));
+        return;
+    }
+    /* terraces of olives: round the town, gentle slopes, a band of heights */
+    if (y > 10.0f && y < 150.0f && slope < 0.32f && x > -560 && x < 420 && z < -60 && z > -760) {
+        float band = smooth01((y - 10.0f) / 8.0f) * (1.0f - smooth01((y - 130.0f) / 20.0f)) *
+                     smooth01((0.32f - slope) / 0.08f) * smooth01((fbm(x / 120.0f, z / 120.0f, 64, 805u, 2) - 0.38f) * 5.0f);
+        float tt = y / 4.2f - floorf(y / 4.2f), gx = floorf(x / 7.0f), gz = floorf(z / 7.0f);
+        float ox = (gx + 0.3f + 0.4f * hashf((uint32_t)(gx * 131 + gz), 806)) * 7.0f, oz = (gz + 0.3f + 0.4f * hashf((uint32_t)(gx * 131 + gz), 807)) * 7.0f;
+        float tree = sqrtf((x - ox) * (x - ox) + (z - oz) * (z - oz));
+        if (band > 0) {
+            mix3(f, 0.96f * k, 0.94f * k, 0.78f * k, band * 0.6f);                  /* the terraces' bare earth */
+            if (tt < 0.10f)
+                mix3(f, 1.30f, 1.24f, 1.10f, band);                                 /* a wall's line */
+            else if (tt < 0.18f)
+                mix3(f, 0.78f, 0.78f, 0.70f, band * 0.8f);                          /* its shadow */
+            if (tree < 2.4f && tt > 0.25f && tt < 0.9f)
+                mix3(f, 0.56f, 0.66f, 0.52f, band * smooth01((2.4f - tree) / 0.8f));   /* an olive */
+        }
+    }
+    /* pine woods up the hills and in the valleys */
+    w = fbm(x / 230.0f + 5, z / 230.0f + 1, 64, 808u, 3) + 0.10f * (1.0f - smooth01((y - 30.0f) / 60.0f)) * 0;
+    t = smooth01((w - 0.50f) * 6.0f) * smooth01((y - 40.0f) / 40.0f);
+    if (t > 0) {
+        float c = hashf((uint32_t)(floorf(x / 4.0f) * 977.0f + floorf(z / 4.0f)), 809);
+        mix3(f, 0.46f, 0.62f, 0.46f, t * 0.9f);
+        if (c < 0.35f)
+            mix3(f, 0.32f, 0.44f, 0.34f, t * 0.8f);                                 /* the crowns' shade */
+    }
+    /* rock: steep slopes, the crests */
+    t = smooth01((slope - 0.28f) * 5.0f) + smooth01((fbm(x / 70.0f, z / 70.0f, 64, 810u, 3) - 0.66f) * 8.0f) * smooth01((y - 60.0f) / 50.0f);
+    if (t > 0)
+        mix3(f, 1.16f * k, 1.12f * k, 1.04f * k, clampf(t, 0, 1) * (0.6f + 0.4f * fbm(x / 9.0f, z / 9.0f, 64, 811u, 2)));
+    /* the road up the hill */
+    d = road_dist(x, z);
+    if (d < 4.5f)
+        mix3(f, d < 3.0f ? 1.36f : 0.80f, d < 3.0f ? 1.28f : 0.80f, d < 3.0f ? 1.14f : 0.72f, smooth01((4.5f - d) / 1.0f));
+}
+
+/* bake_ground_tint: the town's cells only (the quays' and the yard's ground is paving) */
+static void ground_tint(int cell, float x, float z, float *f)
+{
+    if (cell > 1) {                     /* (C_TOWN_W, C_TOWN_E) */
+        v3(f, 1, 1, 1);
+        return;
+    }
+    macro_at(x, z, f);
+}
+
+static void paint_macro(void)
+{
+    gimage *im = &images[HB_T_MACRO];
+    const int N = 512;
+    int x, y, k;
+    im->w = im->h = N;
+    im->bpp = 3;
+    im->flags = HB_IMG_MIPMAP | HB_IMG_CLAMP;
+    im->fmt = HB_FMT_DXT1;
+    im->px = (uint8_t *)malloc((size_t)N * N * 3);
+    for (y = 0; y < N; y++)
+        for (x = 0; x < N; x++) {
+            float wx = HB_MAC_X0 + (HB_MAC_X1 - HB_MAC_X0) * (x + 0.5f) / N, wz = HB_MAC_Z0 + (HB_MAC_Z1 - HB_MAC_Z0) * (y + 0.5f) / N;
+            float f[3], edge = fminf(fminf((float)x, (float)(N - 1 - x)), fminf((float)y, (float)(N - 1 - y)));
+            macro_at(wx, wz, f);
+            for (k = 0; k < 3; k++) {   /* (to neutral at its edge: the land past it plain) */
+                float v = lerpf(1.0f, f[k], smooth01(edge / 24.0f));
+                im->px[((size_t)y * N + x) * 3 + k] = (uint8_t)clampf(v * 0.5f * 255.0f + 0.5f, 0, 255);
+            }
+        }
+    printf("harbgen: the land's macro texture painted\n");
+}
+
 /* the grid's lines: x for both grids; z for the hill (north of the apron) and for the land by the sea (south) */
 static float xl[128], zn[64], zs[32];
 static int nxl, nzn, nzs;
@@ -237,7 +384,7 @@ static void grid_quad(float x0, float z0, float x1, float z1, int north)
         mat = HB_M_FAR;
     }
     for (k = 0; k < 4; k++) {
-        float tile = mat == HB_M_PAVING ? 4.0f : mat == HB_M_GRASS ? 20.0f : 75.0f;
+        float tile = mat == HB_M_PAVING ? 4.0f : mat == HB_M_GRASS ? 20.0f : 40.0f;
         uv[k][0] = p[k][0] / tile;
         uv[k][1] = p[k][2] / tile;
     }
@@ -266,6 +413,8 @@ static void grid_quad(float x0, float z0, float x1, float z1, int north)
                 if (y < 3.0f)
                     c = rgb_mix(0xE8DCC0u, c, clampf(y / 3.0f, 0, 1));
                 b->v[base + k].rgb = c;
+                b->v[base + k].uv1[0] = (q[0] - HB_MAC_X0) / (HB_MAC_X1 - HB_MAC_X0);
+                b->v[base + k].uv1[1] = (q[2] - HB_MAC_Z0) / (HB_MAC_Z1 - HB_MAC_Z0);
             }
     }
     occ_end();
@@ -497,20 +646,31 @@ static void cypress(int cell, float x, float z, float hgt)
     g_cone(gb_get(cell, HB_M_PROPS, HB_LOD_FAR), c, hgt * 0.16f, y, y + hgt * 1.0f, 4, 0.4f, 0x6A9A5Au, uvp[PR_PINE], 0);
 }
 
+/* An umbrella pine: a tall bare trunk, leaning and bending a little, forking under a flat, wide crown. */
 static void pine(int cell, float x, float z, float hgt)
 {
-    float c[3], r[3], y = ground_h(x, z), lean = 0.6f * (hashf((uint32_t)(x * 7 + z), 401) - 0.5f);
+    float c[3], r[3], y = ground_h(x, z), lean = 0.9f * (hashf((uint32_t)(x * 7 + z), 401) - 0.5f);
+    float lz = 0.6f * (hashf((uint32_t)(x * 7 + z), 402) - 0.5f);
     gbatch *b = gb_get(cell, HB_M_PROPS, HB_LOD_NEAR);
-    float a[3], e[3];
+    float a[3], e[3], m[3];
     occ_begin(OCC_SOFT, 0x40603Au);
     v3(a, x, y - 0.2f, z);
-    v3(e, x + lean, y + hgt * 0.7f, z);
-    g_member(b, a, e, 0.22f, 3, 0x8A6A4Eu, uvp[PR_BARK]);
-    v3(c, x + lean, y + hgt * 0.80f, z);
-    v3(r, hgt * 0.40f, hgt * 0.20f, hgt * 0.36f);
-    g_blob(b, c, r, 7, 3, 0x7AAA62u, uvp[PR_PINE], (uint32_t)(x * 31 + z), 0.25f);
+    v3(m, x + lean * 0.4f, y + hgt * 0.45f, z + lz * 0.4f);
+    v3(e, x + lean, y + hgt * 0.78f, z + lz);
+    g_member(b, a, m, 0.24f, 4, 0x8A6A4Eu, uvp[PR_BARK]);
+    g_member(b, m, e, 0.19f, 4, 0x8A6A4Eu, uvp[PR_BARK]);
+    v3(a, e[0] + hgt * 0.16f, y + hgt * 0.86f, e[2] - hgt * 0.05f);     /* the fork */
+    g_member(b, e, a, 0.10f, 3, 0x8A6A4Eu, uvp[PR_BARK]);
+    v3(a, e[0] - hgt * 0.14f, y + hgt * 0.85f, e[2] + hgt * 0.07f);
+    g_member(b, e, a, 0.10f, 3, 0x8A6A4Eu, uvp[PR_BARK]);
+    v3(c, e[0], y + hgt * 0.90f, e[2]);
+    v3(r, hgt * 0.56f, hgt * 0.11f, hgt * 0.50f);
+    g_blob(b, c, r, 9, 3, 0x7AAA62u, uvp[PR_PINE], (uint32_t)(x * 31 + z), 0.22f);
     occ_end();
-    g_blob(gb_get(cell, HB_M_PROPS, HB_LOD_FAR), c, r, 4, 2, 0x7AAA62u, uvp[PR_PINE], 1u, 0.0f);
+    v3(c, e[0], y + hgt * 0.90f, e[2]);
+    g_blob(gb_get(cell, HB_M_PROPS, HB_LOD_FAR), c, r, 5, 2, 0x7AAA62u, uvp[PR_PINE], 1u, 0.0f);
+    v3(a, x, y - 0.2f, z);
+    g_member(gb_get(cell, HB_M_PROPS, HB_LOD_FAR), a, e, 0.22f, 3, 0x8A6A4Eu, uvp[PR_BARK]);
 }
 
 /* ---- The quays ---------------------------------------------------------------------------------------------- */
@@ -877,30 +1037,71 @@ static void roof_face(int cell, int mat, const float *p0, const float *p1, const
     occ_end();
 }
 
-static const uint32_t wash[6] = { 0xFFFFFFu, 0xFFFFFFu, 0xFFF6E2u, 0xFFFFFFu, 0xF8E8C8u, 0xEEF2F8u };
+static const uint32_t wash[10] = { 0xFFFFFFu, 0xFFFFFFu, 0xFFF6E2u, 0xFFFFFFu, 0xF8E8C8u, 0xEEF2F8u, 0xF6DCAAu, 0xF4D6CCu,
+                                    0xF8ECB6u, 0xFFFFFFu };
 static const uint32_t tiles[4] = { 0xFFFFFFu, 0xF4E4DCu, 0xFFF0E0u, 0xE8D8D0u };
+enum { RF_HIP, RF_GABLE_X, RF_GABLE_Z, RF_FLAT, RF_LEAN };
 
-/* A house: front (south) at z, x0 to x1, depth d, base y (the street's), storeys, a hip roof of terracotta or a flat
- * one behind a parapet; whitewash (tinted a little now and then) with blue or green shutters, or stone. Its back is
- * never seen from the harbour: none. */
-static void house(int cell, float x0, float x1, float z, float d, float y, int storeys, int flat, int stone,
-                  uint32_t seed)
+/* a gable's triangle of plain wall (the side strip's blank bay) over a wall from a to b at y, its apex up rise */
+static void gable(int cell, const float *a, const float *b, float y, float rise, uint32_t tint)
 {
+    float cu[4], uv[3][2], p0[3], p1[3], p2[3], s2[3], t2[3] = { 0, 1, 0 }, n[3], o[3], len;
+    gbatch *bt = gb_get(cell, HB_M_FACADE, HB_LOD_ALL);
+    int ch;
+    facade_uv(FS_SIDE, cu);
+    v3(p0, a[0], y, a[2]), v3(p1, b[0], y, b[2]), v3(p2, 0.5f * (a[0] + b[0]), y + rise, 0.5f * (a[2] + b[2]));
+    v3(s2, b[0] - a[0], 0, b[2] - a[2]);
+    len = norm3(s2);
+    cross3(n, s2, t2);
+    uv[0][0] = 0.02f, uv[0][1] = cu[1] + 0.03f, uv[1][0] = 0.10f, uv[1][1] = cu[1] + 0.03f;
+    uv[2][0] = 0.06f, uv[2][1] = cu[1] + 0.005f;
+    memcpy(o, p0, 12);
+    ch = chart_new(cell, o, s2, t2, n, len, rise);
+    charts[ch].want = 0.5f;
+    occ_begin(OCC_SOLID, alb(HB_T_FACADE, tint));
+    gtri3(bt, p0, p1, p2, (const float (*)[2])uv, tint, ch);
+    occ_end();
+}
+
+/* A house: front (south) at z, x0 to x1, depth d, base y (the street's), storeys; its roof hipped, gabled (the ridge
+ * along x or along z), flat behind a parapet or a lean-to falling to the street; whitewash (tinted now and then:
+ * cream, ochre, pink, a pale yellow) with blue or green shutters, or stone with wooden ones. Its back is never seen
+ * from the harbour: none. */
+static void house(int cell, float x0, float x1, float z, float d, float y, int storeys, int roof, int stone, uint32_t seed)
+{
+    int flat = roof == RF_FLAT;
     float h = 3.0f * storeys + (flat ? 0.7f : 0.3f), w = x1 - x0, a[3], b[3], u0 = (float)(hash32(seed) % 8u) / 8.0f;
-    uint32_t tint = stone ? 0xFFFFFFu : wash[hash32(seed + 1) % 6];
-    int strip = stone ? FS_STONE : (hash32(seed + 2) & 1 ? FS_BLUE : FS_GREEN);
+    uint32_t tint = stone ? 0xFFFFFFu : wash[hash32(seed + 1) % 10];
+    int strip = stone ? FS_STONE : (hash32(seed + 2) & 1 ? FS_BLUE : FS_GREEN), side = stone ? FS_STONE : FS_SIDE;
+    uint32_t tt = tiles[hash32(seed + 5) & 3];
+    float o = 0.4f, ye, ez0 = z + o, ez1 = z - d - o, ex0 = x0 - o, ex1 = x1 + o;
     y -= 0.3f;
     h += 0.3f;
+    ye = y + h;
     v3(a, x0, 0, z), v3(b, x1, 0, z);
     strip_wall(cell, a, b, y, h, strip, u0, tint);
+    if (roof == RF_LEAN) {              /* (the sides rise to the back: their triangles over the front's height) */
+        float rise = d * 0.30f, p0[3], p1[3], p2[3], p3[3];
+        v3(a, x1, 0, z), v3(b, x1, 0, z - d);
+        strip_wall(cell, a, b, y, h, side, u0 + 0.3f, tint);
+        v3(a, x0, 0, z - d), v3(b, x0, 0, z);
+        strip_wall(cell, a, b, y, h, side, u0 + 0.6f, tint);
+        v3(p0, x1, ye, z), v3(p1, x1, ye, z - d), v3(p2, x1, ye + rise, z - d);
+        roof_face(cell, HB_M_FACADE, p0, p1, p2, NULL, tint, 3.0f, HB_T_FACADE);
+        v3(p0, x0, ye, z - d), v3(p1, x0, ye, z), v3(p2, x0, ye + rise, z - d);
+        roof_face(cell, HB_M_FACADE, p0, p1, p2, NULL, tint, 3.0f, HB_T_FACADE);
+        v3(p0, ex0, ye - o * 0.30f, ez0), v3(p1, ex1, ye - o * 0.30f, ez0), v3(p2, ex1, ye + rise, z - d), v3(p3, ex0, ye + rise, z - d);
+        roof_face(cell, HB_M_ROOF, p0, p1, p2, p3, tt, 3.0f, HB_T_ROOF);
+        return;
+    }
     v3(a, x1, 0, z), v3(b, x1, 0, z - d);
-    strip_wall(cell, a, b, y, h, stone ? FS_STONE : FS_SIDE, u0 + 0.3f, tint);
+    strip_wall(cell, a, b, y, h, side, u0 + 0.3f, tint);
     v3(a, x0, 0, z - d), v3(b, x0, 0, z);
-    strip_wall(cell, a, b, y, h, stone ? FS_STONE : FS_SIDE, u0 + 0.6f, tint);
+    strip_wall(cell, a, b, y, h, side, u0 + 0.6f, tint);
     if (flat) {
         float p[4][3], cu[4], uv[4][2];
         gbatch *bt = gb_get(cell, HB_M_FACADE, HB_LOD_ALL);
-        float s2[3] = { 1, 0, 0 }, t2[3] = { 0, 0, -1 }, n[3] = { 0, 1, 0 }, o[3];
+        float s2[3] = { 1, 0, 0 }, t2[3] = { 0, 0, -1 }, n[3] = { 0, 1, 0 }, oo[3];
         int ch;
         facade_uv(FS_SIDE, cu);
         v3(p[0], x0, y + h - 0.6f, z);
@@ -911,16 +1112,34 @@ static void house(int cell, float x0, float x1, float z, float d, float y, int s
         uv[1][0] = 0.10f, uv[1][1] = cu[1] + 0.004f;
         uv[2][0] = 0.10f, uv[2][1] = cu[1] + 0.012f;
         uv[3][0] = 0.02f, uv[3][1] = cu[1] + 0.012f;
-        v3(o, x0, y + h - 0.6f, z);
-        ch = chart_new(cell, o, s2, t2, n, w, d);
+        v3(oo, x0, y + h - 0.6f, z);
+        ch = chart_new(cell, oo, s2, t2, n, w, d);
         occ_begin(OCC_SOLID, alb(HB_T_FACADE, tint));
         gquad(bt, p[0], p[1], p[2], p[3], (const float (*)[2])uv, rgb_scale(tint, 0.9f), ch);
         occ_end();
+    } else if (roof == RF_GABLE_X) {
+        /* the ridge along x, the gables at the ends, the roof out over them (its verges) */
+        float half = 0.5f * (ez0 - ez1), zm = 0.5f * (ez0 + ez1), rise = half * 0.48f, p0[3], p1[3], p2[3], p3[3];
+        v3(p0, ex0, ye, ez0), v3(p1, ex1, ye, ez0), v3(p2, ex1, ye + rise, zm), v3(p3, ex0, ye + rise, zm);
+        roof_face(cell, HB_M_ROOF, p0, p1, p2, p3, tt, 3.0f, HB_T_ROOF);
+        v3(p0, ex1, ye, ez1), v3(p1, ex0, ye, ez1), v3(p2, ex0, ye + rise, zm), v3(p3, ex1, ye + rise, zm);
+        roof_face(cell, HB_M_ROOF, p0, p1, p2, p3, tt, 3.0f, HB_T_ROOF);
+        v3(a, x1, 0, z), v3(b, x1, 0, z - d);
+        gable(cell, a, b, ye, rise, tint);
+        v3(a, x0, 0, z - d), v3(b, x0, 0, z);
+        gable(cell, a, b, ye, rise, tint);
+    } else if (roof == RF_GABLE_Z) {
+        /* the ridge along z: a gable over the street */
+        float half = 0.5f * (ex1 - ex0), xm = 0.5f * (ex0 + ex1), rise = half * 0.48f, p0[3], p1[3], p2[3], p3[3];
+        v3(p0, ex1, ye, ez0), v3(p1, ex1, ye, ez1), v3(p2, xm, ye + rise, ez1), v3(p3, xm, ye + rise, ez0);
+        roof_face(cell, HB_M_ROOF, p0, p1, p2, p3, tt, 3.0f, HB_T_ROOF);
+        v3(p0, ex0, ye, ez1), v3(p1, ex0, ye, ez0), v3(p2, xm, ye + rise, ez0), v3(p3, xm, ye + rise, ez1);
+        roof_face(cell, HB_M_ROOF, p0, p1, p2, p3, tt, 3.0f, HB_T_ROOF);
+        v3(a, x0, 0, z), v3(b, x1, 0, z);
+        gable(cell, a, b, ye, rise, tint);
     } else {
         /* a hip roof: ridge along the longer side, 24 degrees, eaves out 0.4 m */
-        float o = 0.4f, ex0 = x0 - o, ex1 = x1 + o, ez0 = z + o, ez1 = z - d - o, ye = y + h, rise;
-        float p0[3], p1[3], p2[3], p3[3];
-        uint32_t tt = tiles[hash32(seed + 5) & 3];
+        float rise, p0[3], p1[3], p2[3], p3[3];
         if (w >= d) {
             float half = 0.5f * (ez0 - ez1), r0 = ex0 + half, r1 = ex1 - half, zm = 0.5f * (ez0 + ez1);
             rise = half * 0.45f;
@@ -1031,6 +1250,123 @@ static void church(int cell, float cx, float z, float y)
     }
 }
 
+/* An umbrella pine's or an olive's far stand-in, a cypress's: see cypress(), pine(). A fruit or olive tree: a
+ * short trunk, a round grey-green crown. */
+static void olive(int cell, float x, float z, float hgt)
+{
+    float c[3], r[3], y = ground_h(x, z), a[3], e[3];
+    gbatch *b = gb_get(cell, HB_M_PROPS, HB_LOD_NEAR);
+    occ_begin(OCC_SOFT, 0x5A6A48u);
+    v3(a, x, y - 0.2f, z);
+    v3(e, x + 0.3f, y + hgt * 0.45f, z);
+    g_member(b, a, e, 0.16f, 3, 0x6A5A48u, uvp[PR_BARK]);
+    v3(c, x + 0.3f, y + hgt * 0.68f, z);
+    v3(r, hgt * 0.42f, hgt * 0.32f, hgt * 0.40f);
+    g_blob(b, c, r, 6, 3, 0xB4C49Cu, uvp[PR_LEAVES], (uint32_t)(x * 17 + z), 0.3f);
+    occ_end();
+    g_blob(gb_get(cell, HB_M_PROPS, HB_LOD_FAR), c, r, 4, 2, 0xB4C49Cu, uvp[PR_LEAVES], 2u, 0.0f);
+}
+
+/* a lane's x where it crosses a row's houses (front z to z - 12), widened: whether [x0, x1] meets one */
+static int on_lane(int k, float x0, float x1)
+{
+    int l;
+    if (k + 1 >= ROWS)
+        return 0;
+    for (l = 0; l < LANES; l++) {
+        float a = lane_x[l][k], b = lerpf(lane_x[l][k], lane_x[l][k + 1], 0.8f), lo = fminf(a, b) - 3.4f, hi = fmaxf(a, b) + 3.4f;
+        if (x1 > lo && x0 < hi)
+            return 1;
+    }
+    return 0;
+}
+
+/* the clock tower on the quay behind the ferry's terminal: stone, a clock each way, a pyramid of tiles */
+static void clock_tower(int cell, float cx, float cz)
+{
+    float a[3], b[3], y = HB_QUAY_Y, th = 22.0f, hw = 2.8f, p0[3], p1[3], p2[3];
+    int k;
+    v3(a, cx - hw, 0, cz + hw), v3(b, cx + hw, 0, cz + hw);
+    strip_wall(cell, a, b, y - 0.3f, th, FS_STONE, 0.05f, 0xFFFFFFu);
+    v3(a, cx + hw, 0, cz + hw), v3(b, cx + hw, 0, cz - hw);
+    strip_wall(cell, a, b, y - 0.3f, th, FS_STONE, 0.35f, 0xFFFFFFu);
+    v3(a, cx - hw, 0, cz - hw), v3(b, cx - hw, 0, cz + hw);
+    strip_wall(cell, a, b, y - 0.3f, th, FS_STONE, 0.65f, 0xFFFFFFu);
+    v3(p2, cx, y + th + 5.0f, cz);
+    for (k = 0; k < 4; k++) {
+        static const float c4[5][2] = { { -1, 1 }, { 1, 1 }, { 1, -1 }, { -1, -1 }, { -1, 1 } };
+        v3(p0, cx + c4[k][0] * (hw + 0.5f), y + th, cz + c4[k][1] * (hw + 0.5f));
+        v3(p1, cx + c4[k + 1][0] * (hw + 0.5f), y + th, cz + c4[k + 1][1] * (hw + 0.5f));
+        roof_face(cell, HB_M_ROOF, p0, p1, p2, NULL, 0xFFFFFFu, 3.0f, HB_T_ROOF);
+    }
+    {   /* the clocks, south and east and west (props: as painted) */
+        gbatch *pb = props(cell);
+        float uv[4][2], q[4][3], *r = uvp[PR_CLOCK];
+        int f, i;
+        uv[0][0] = r[0], uv[0][1] = r[3], uv[1][0] = r[2], uv[1][1] = r[3], uv[2][0] = r[2], uv[2][1] = r[1], uv[3][0] = r[0], uv[3][1] = r[1];
+        v3(q[0], cx - 1.3f, y + th - 4.0f, cz + hw + 0.06f), v3(q[1], cx + 1.3f, y + th - 4.0f, cz + hw + 0.06f);
+        v3(q[2], cx + 1.3f, y + th - 1.4f, cz + hw + 0.06f), v3(q[3], cx - 1.3f, y + th - 1.4f, cz + hw + 0.06f);
+        f = pb->nv;
+        gquad(pb, q[0], q[1], q[2], q[3], (const float (*)[2])uv, 0xFFFFFFu, -1);
+        for (i = f; i < pb->nv; i++)
+            pb->v[i].alpha = 254;       /* (as painted: no light baked) */
+    }
+}
+
+/* the villa: wide, three storeys, a hip roof, its garden walled in front with pines and a cypress */
+static void villa(int cell, float x0, float z, float y, uint32_t seed)
+{
+    house(cell, x0, x0 + 19.0f, z - 6.0f, 12.0f, y, 3, RF_HIP, 0, seed);
+    garden_wall(cell, x0 - 1.0f, x0 + 20.0f, z, y);
+    pine(cell, x0 + 3.0f, z - 3.0f, 12.0f);
+    pine(cell, x0 + 16.0f, z - 2.6f, 11.0f);
+    cypress(cell, x0 + 9.5f, z - 2.4f, 10.0f);
+}
+
+/* the domed chapel at the top of the town: an octagonal drum, its dome, a lantern */
+static void chapel(int cell, float cx, float cz, float y)
+{
+    float c[3], r[3], a[3], b[3];
+    gbatch *pb = props(cell);
+    int k;
+    for (k = 0; k < 8; k++) {
+        float a0 = 2 * HB_PI * (k + 0.5f) / 8, a1 = 2 * HB_PI * (k + 1.5f) / 8;
+        v3(a, cx + 6.0f * cosf(a1), 0, cz + 6.0f * sinf(a1));
+        v3(b, cx + 6.0f * cosf(a0), 0, cz + 6.0f * sinf(a0));
+        strip_wall(cell, b, a, y - 0.3f, 9.0f, FS_SIDE, 0.12f * k, 0xFFF6E2u);
+    }
+    occ_begin(OCC_SOLID, 0xC0A890u);
+    v3(c, cx, y + 8.6f, cz);
+    v3(r, 6.4f, 5.2f, 6.4f);
+    g_blob(pb, c, r, 10, 4, 0xD8C8B0u, uvp[PR_STONE], 3u, 0.0f);
+    v3(c, cx, 0, cz);
+    g_prism(pb, c, 1.1f, y + 13.4f, y + 15.4f, 6, 0, 0xF4EEE0u, uvp[PR_WHITE], 0);
+    v3(c, cx, y + 15.4f, cz);
+    g_cone(pb, c, 1.4f, y + 15.4f, y + 17.0f, 6, 0, 0xB86A4Au, uvp[PR_WHITE], 1);
+    occ_end();
+}
+
+/* a flight of stone steps from the quay up a lane to the first street, low walls either side */
+static void stairs(int cell, float x, float z0, float z1, float y0, float y1)
+{
+    gbatch *pb = props(cell);
+    int n = (int)((y1 - y0) / 0.17f + 0.5f), k;
+    float lo[3], hi[3];
+    occ_begin(OCC_SOLID, 0xB8B0A0u);
+    for (k = 0; k < n; k++) {
+        float za = lerpf(z0, z1, (float)k / n), zb = lerpf(z0, z1, (float)(k + 1) / n), yy = lerpf(y0, y1, (float)(k + 1) / n);
+        v3(lo, x - 2.2f, y0 - 0.5f, zb);
+        v3(hi, x + 2.2f, yy, za);
+        g_box(pb, lo, hi, 8 | 32, 0xD8D0C0u, uvp[PR_STONE]);
+    }
+    for (k = -1; k <= 1; k += 2) {
+        v3(lo, x + k * 2.45f - 0.25f, y0 - 0.5f, z1);
+        v3(hi, x + k * 2.45f + 0.25f, y1 + 0.9f, z0);
+        g_box(pb, lo, hi, 1 | 2 | 8 | 32, 0xC8BCA8u, uvp[PR_STONE]);
+    }
+    occ_end();
+}
+
 static void build_town(void)
 {
     int k;
@@ -1043,52 +1379,188 @@ static void build_town(void)
         }
         while (x < xend) {
             uint32_t seed = (uint32_t)(k * 1000 + (int)(x + 400));
-            float w = 8.0f + 5.5f * hashf(seed, 1), d = 8.0f + 3.0f * hashf(seed, 2);
-            float gap = hashf(seed, 3) < 0.5f ? 0.0f : 2.0f + 5.0f * hashf(seed, 4), back = 2.5f * hashf(seed, 14);
-            float y = street_y(k, x + 0.5f * w);
-            int storeys = hashf(seed, 5) < 0.4f ? 3 : 2, flat = hashf(seed, 6) < 0.25f, stone = hashf(seed, 7) < 0.16f;
+            float w = 7.0f + 6.5f * hashf(seed, 1), d = 8.0f + 4.0f * hashf(seed, 2), r = hashf(seed, 5);
+            float gap = hashf(seed, 3) < 0.55f ? 0.0f : 2.0f + 5.0f * hashf(seed, 4);
+            float back = hashf(seed, 14) < 0.25f ? 2.5f + 3.0f * hashf(seed, 15) : 1.2f * hashf(seed, 14);
+            float y = street_y(k, x + 0.5f * w), rr = hashf(seed, 6);
+            int storeys = r < 0.08f ? 1 : r < 0.48f ? 2 : r < 0.88f ? 3 : 4, stone = hashf(seed, 7) < 0.16f;
+            int roof = rr < 0.34f ? RF_HIP : rr < 0.58f ? RF_GABLE_X : rr < 0.70f ? RF_GABLE_Z : rr < 0.92f ? RF_FLAT : RF_LEAN;
             int cell = x + 0.5f * w < TOWN_SPLIT ? C_TOWN_W : C_TOWN_E;
+            if (stone && roof == RF_FLAT)
+                roof = RF_GABLE_X;
+            if (k > 0 && on_lane(k, x, x + 3.0f)) {     /* (a lane goes up here: a cypress by it now and then) */
+                if (hashf(seed, 16) < 0.3f)
+                    cypress(cell, x + 1.5f, z - 1.2f, 8.0f + 3.0f * hashf(seed, 17));
+                x += 3.0f;
+                continue;
+            }
             if (k == 5 && x > -60 && x < -30) {         /* the church, up the hill near the middle */
                 church(cell, x + 7.0f, z, y);
                 x += 22.0f;
                 continue;
             }
-            if (k == 0 && ((x > -192 && x < -146) || (x > -146 && x < -104) || (x > -42 && x < 6) ||
-                           (x > 14 && x < 56))) {
+            if (k == 3 && x > 70 && x < 90) {           /* the villa and its garden */
+                villa(cell, x, z, y, seed);
+                x += 21.0f;
+                continue;
+            }
+            if (k == 7 && x > -110 && x < -90) {        /* the domed chapel at the top */
+                chapel(cell, x + 8.0f, z - 8.0f, y);
+                x += 18.0f;
+                continue;
+            }
+            if (k == 0 && ((x > -192 && x < -146) || (x > -146 && x < -101) || (x > -100.5f && x < -91.5f) ||
+                           (x > -42 && x < 6) || (x > 14 && x < 56))) {
                 x += 4.0f;              /* (the quay's buildings stand there) */
                 continue;
             }
-            if (k > 0 && hashf(seed, 8) < 0.13f) {      /* a garden: a wall, a cypress or two */
+            if (k > 0 && hashf(seed, 8) < 0.11f) {      /* a garden: a wall, its trees */
+                float gw = 9.0f + 5.0f * hashf(seed, 9);
+                if (on_lane(k, x, x + gw))
+                    gw = 4.0f;
                 cypress(cell, x + 2.5f, z - 4.0f, 9.0f + 4.0f * hashf(seed, 9));
-                if (hashf(seed, 10) < 0.5f)
-                    cypress(cell, x + 6.0f, z - 5.0f, 8.0f + 4.0f * hashf(seed, 10));
-                garden_wall(cell, x, x + 9.0f, z, y);
-                x += 9.0f;
+                if (hashf(seed, 10) < 0.6f)
+                    olive(cell, x + gw - 3.0f, z - 5.5f, 5.0f + 2.0f * hashf(seed, 10));
+                else if (gw > 8.0f)
+                    pine(cell, x + gw - 3.5f, z - 6.0f, 10.0f + 3.0f * hashf(seed, 18));
+                garden_wall(cell, x, x + gw, z, y);
+                x += gw;
                 continue;
             }
             if (x + w > xend)
                 break;
-            house(cell, x, x + w, z - back, d, y, storeys, flat, stone, seed);
+            if (k > 0 && on_lane(k, x, x + w)) {        /* (the lane comes before the next house) */
+                x += 2.0f;
+                continue;
+            }
+            house(cell, x, x + w, z - back, d, y, storeys, roof, stone, seed);
+            if (back > 2.5f && k > 0) {                 /* set back behind a front garden */
+                garden_wall(cell, x, x + w, z, y);
+                if (hashf(seed, 19) < 0.5f)
+                    olive(cell, x + 0.3f * w, z - 1.6f, 4.0f + 1.5f * hashf(seed, 20));
+            }
             x += w;
             if (gap > 0 && k > 0) {
-                if (gap > 4.0f)
+                if (gap > 4.0f && !on_lane(k, x, x + gap))
                     garden_wall(cell, x, x + gap, z, street_y(k, x + 0.5f * gap));
-                if (hashf(seed, 11) < 0.22f)
-                    pine(cell, x + 0.5f * gap, z - d * 0.8f, 8.0f + 4.0f * hashf(seed, 12));
-                else if (hashf(seed, 11) < 0.55f)
+                if (hashf(seed, 11) < 0.25f)
+                    pine(cell, x + 0.5f * gap, z - d * 0.8f, 9.0f + 4.0f * hashf(seed, 12));
+                else if (hashf(seed, 11) < 0.62f)
                     cypress(cell, x + 0.5f * gap, z - 2.0f, 8.0f + 5.0f * hashf(seed, 13));
+                else if (hashf(seed, 11) < 0.85f)
+                    olive(cell, x + 0.5f * gap, z - 4.0f, 4.5f + 2.0f * hashf(seed, 13));
             }
             x += gap;
         }
     }
     /* pines and cypresses up the hill past the town */
-    for (k = 0; k < 12; k++) {
+    for (k = 0; k < 16; k++) {
         float x = TOWN_X0 + 20 + (TOWN_X1 - TOWN_X0 - 40) * hashf((uint32_t)k, 601), z = TOWN_Z1 + 6.0f + 12.0f * hashf((uint32_t)k, 602);
         int cell = x < TOWN_SPLIT ? C_TOWN_W : C_TOWN_E;
         if (k % 3)
-            pine(cell, x, z, 8.0f + 5.0f * hashf((uint32_t)k, 603));
+            pine(cell, x, z, 9.0f + 5.0f * hashf((uint32_t)k, 603));
         else
             cypress(cell, x, z, 9.0f + 5.0f * hashf((uint32_t)k, 604));
+    }
+    /* the clock tower on the quay, the stairs up from it */
+    clock_tower(C_QUAY_W, -107.0f, -87.0f);
+    stairs(C_TOWN_W, lane_x[1][0], -80.6f, -96.2f, HB_QUAY_Y, street_y(1, lane_x[1][0]));
+}
+
+/* ---- The hills over the town ------------------------------------------------------------------------------ */
+/* a billboard tree (two crossed cut-outs, vertex-lit): a pine of the woods or an olive of the terraces */
+static void billboard(gbatch *b, float x, float z, float hgt, float wdt, int what, uint32_t rgb)
+{
+    float y = ground_h(x, z) - 0.3f, *r = uvp[what], uv[4][2], p[4][3];
+    int k;
+    uv[0][0] = r[0], uv[0][1] = r[3], uv[1][0] = r[2], uv[1][1] = r[3], uv[2][0] = r[2], uv[2][1] = r[1], uv[3][0] = r[0], uv[3][1] = r[1];
+    occ_begin(OCC_SOFT, 0x405A38u);
+    for (k = 0; k < 2; k++) {
+        float ax = k ? 0.0f : 1.0f, az = k ? 1.0f : 0.0f, ang = 0.6f * hashf((uint32_t)(x * 7 + z * 3), 821), c = cosf(ang), sn = sinf(ang);
+        float ux = ax * c - az * sn, uz = ax * sn + az * c;
+        v3(p[0], x - ux * wdt, y, z - uz * wdt), v3(p[1], x + ux * wdt, y, z + uz * wdt);
+        v3(p[2], x + ux * wdt, y + hgt, z + uz * wdt), v3(p[3], x - ux * wdt, y + hgt, z - uz * wdt);
+        gquad(b, p[0], p[1], p[2], p[3], (const float (*)[2])uv, rgb, -1);
+    }
+    occ_end();
+}
+
+/* where the land is at height h going north from z0 at x (the contour), or 0 */
+static float contour_z(float x, float h, float z0, float z1)
+{
+    float lo = z1, hi = z0;             /* (land_h rises northward: z1 < z0) */
+    int k;
+    if (land_h(x, z0) > h || land_h(x, z1) < h)
+        return 0;
+    for (k = 0; k < 30; k++) {
+        float m = 0.5f * (lo + hi);
+        if (land_h(x, m) > h)
+            lo = m;
+        else
+            hi = m;
+    }
+    return 0.5f * (lo + hi);
+}
+
+static void build_hills(void)
+{
+    gbatch *b = props(C_FAR_N);
+    int k, t;
+    /* the castle on the knoll above the town: its keep, curtain walls, two round towers */
+    {
+        float cx = 20.0f, cz = -352.0f, y = ground_h(cx, cz), lo[3], hi[3], c[3];
+        static const float wall[5][2] = { { -22, -16 }, { 22, -16 }, { 22, 16 }, { -22, 16 }, { -22, -16 } };
+        occ_begin(OCC_SOLID, 0xA8A090u);
+        v3(lo, cx - 6, y - 2, cz - 6), v3(hi, cx + 6, y + 16, cz + 6);
+        g_box(b, lo, hi, 63 & ~4, 0xE0D8C8u, uvp[PR_STONE]);
+        for (k = 0; k < 4; k++) {
+            float ax = cx + wall[k][0], az = cz + wall[k][1], bx = cx + wall[k + 1][0], bz = cz + wall[k + 1][1], p[4][3], uv[4][2], *r = uvp[PR_STONE];
+            float ya = ground_h(ax, az), yb = ground_h(bx, bz), len = sqrtf((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+            int n = (int)(len / 11.0f + 0.5f), j;
+            for (j = 0; j < n; j++) {
+                float t0 = (float)j / n, t1 = (float)(j + 1) / n;
+                v3(p[0], lerpf(ax, bx, t0), lerpf(ya, yb, t0) - 2.0f, lerpf(az, bz, t0));
+                v3(p[1], lerpf(ax, bx, t1), lerpf(ya, yb, t1) - 2.0f, lerpf(az, bz, t1));
+                v3(p[2], p[1][0], p[1][1] + 7.0f, p[1][2]), v3(p[3], p[0][0], p[0][1] + 7.0f, p[0][2]);
+                uv[0][0] = r[0], uv[0][1] = r[3], uv[1][0] = r[2], uv[1][1] = r[3], uv[2][0] = r[2], uv[2][1] = r[1], uv[3][0] = r[0], uv[3][1] = r[1];
+                gquad(b, p[0], p[1], p[2], p[3], (const float (*)[2])uv, 0xD8D0C0u, -1);
+            }
+        }
+        for (k = 0; k < 2; k++) {
+            v3(c, cx + (k ? 22.0f : -22.0f), 0, cz + (k ? -16.0f : 16.0f));
+            g_prism(b, c, 4.0f, ground_h(c[0], c[2]) - 2.0f, ground_h(c[0], c[2]) + 9.5f, 8, 0, 0xD8D0C0u, uvp[PR_STONE], 1);
+        }
+        occ_end();
+    }
+    /* the terraces up the hill behind the town: their dry-stone walls along the contours, olives on them */
+    for (t = 0; t < 3; t++) {
+        float h = 74.0f + 7.0f * t, px = 0, pz = 0;
+        int have = 0;
+        for (k = 0; k <= 26; k++) {
+            float x = -330.0f + 19.0f * k + 6.0f * t, z = contour_z(x, h, -290.0f, -620.0f);
+            if (z < 0 && have && fabsf(z - pz) < 30.0f) {
+                float p[4][3], uv[4][2], *r = uvp[PR_STONE];
+                v3(p[0], px, h - 0.8f, pz), v3(p[1], x, h - 0.8f, z), v3(p[2], x, h + 1.1f, z), v3(p[3], px, h + 1.1f, pz);
+                uv[0][0] = r[0], uv[0][1] = r[3], uv[1][0] = r[2], uv[1][1] = r[3], uv[2][0] = r[2], uv[2][1] = r[1], uv[3][0] = r[0], uv[3][1] = r[1];
+                occ_begin(OCC_SOLID, 0xA8A090u);
+                gquad(b, p[0], p[1], p[2], p[3], (const float (*)[2])uv, 0xE0D8C8u, -1);
+                occ_end();
+                if (k & 1)
+                    billboard(b, 0.5f * (px + x), 0.5f * (pz + z) - 4.0f, 4.5f, 2.6f, PR_OLIVE, 0xFFFFFFu);
+            }
+            if (z < 0)
+                have = 1, px = x, pz = z;
+            else
+                have = 0;
+        }
+    }
+    /* pine woods on the upper slopes (where the macro paints them), the nearer the denser */
+    for (k = 0; k < 220; k++) {
+        float x = -520.0f + 900.0f * hashf((uint32_t)k, 831), z = -300.0f - 420.0f * powf(hashf((uint32_t)k, 832), 1.3f), f[3];
+        macro_at(x, z, f);
+        if (f[1] > 0.82f || f[0] > 0.70f || ground_h(x, z) < 45.0f)     /* (the woods' dark green only) */
+            continue;
+        billboard(b, x, z, 9.0f + 5.0f * hashf((uint32_t)k, 833), 2.8f + 0.8f * hashf((uint32_t)k, 834), PR_TREE, 0xFFFFFFu);
     }
 }
 
@@ -1117,6 +1589,12 @@ static void shed(int cell, float x0, float x1, float z, float d, float h, const 
             v3(p0, x1 + 0.5f, ye, z - d - 0.5f), v3(p1, x0 - 0.5f, ye, z - d - 0.5f), v3(p2, x0 - 0.5f, ye + rise, zm),
                 v3(p3, x1 + 0.5f, ye + rise, zm);
             roof_face(cell, HB_M_SHED, p0, p1, p2, p3, 0xFFFFFFu, 8.0f, HB_T_SHED);
+            {   /* the ridge's ventilator, along it */
+                float lo[3], hi[3];
+                v3(lo, x0 + 2.0f, ye + rise - 0.1f, zm - 0.7f);
+                v3(hi, x1 - 2.0f, ye + rise + 0.55f, zm + 0.7f);
+                g_box(props(cell), lo, hi, 1 | 2 | 8 | 16 | 32, 0xB8BEC2u, uvp[PR_METAL]);
+            }
             {   /* the gables: plain sheet triangles */
                 float q0[3], q1[3], q2[3];
                 v3(q0, x1, ye, z), v3(q1, x1, ye, z - d), v3(q2, x1, ye + rise, zm);
@@ -1277,7 +1755,7 @@ static void build_yard(void)
 static void crane(int idx)
 {
     const float zc = hb_crane_z[idx];
-    const uint32_t red = 0xE2582Cu, white = 0xF2F2EEu, dark = 0x3A3C40u;
+    const uint32_t red = 0xF26430u, white = 0xF2F2EEu, dark = 0x3A3C40u;
     int cell = C_CRANE0 + idx, k, s;
     gbatch *b = props(cell), *web = gb_get(cell, HB_M_PROPS, HB_LOD_NEAR);
     float *pc = uvp[PR_CRANE], *pm = uvp[PR_METAL];
@@ -1770,7 +2248,9 @@ int main(int argc, char **argv)
     R.s = 20261210u;
     bake_ground_h = mesh_h;
     bake_ground_n = ground_normal;
+    bake_ground_tint = ground_tint;
     paint_textures();
+    paint_macro();
     for (k = 0; k < HB_T_COUNT; k++)
         if (images[k].px)
             tex_albedo(k, albedo[k]);
@@ -1809,6 +2289,7 @@ int main(int argc, char **argv)
     build_quay_buildings();
     mooring_lines();
     build_town();
+    build_hills();
     build_yard();
     for (k = 0; k < HB_CRANES; k++)
         crane(k);
@@ -1827,6 +2308,10 @@ int main(int argc, char **argv)
         return 0;
     }
     bake_pages(PAGED);
+    {
+        extern int bake_crane_cells[2];
+        bake_crane_cells[0] = C_CRANE0, bake_crane_cells[1] = C_CRANE0 + HB_CRANES - 1;
+    }
     bake_vertices();
     bake_bump_vectors();
     v3(eye, 0.0f, 2.0f, 40.0f);

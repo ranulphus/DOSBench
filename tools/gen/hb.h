@@ -168,7 +168,9 @@ enum { PR_WHITE, PR_METAL, PR_RUST, PR_RUBBER, PR_WOOD, PR_ROPE, PR_LEAVES, PR_B
        /* the boats' (hbmodel.c): the ship's plating, names (cut out), draught marks (cut out), small wheelhouses'
           windows, a door, a bridge's glass, hatch covers, a net, the ship's funnel, its name at the stern */
        PR_PLATE, PR_SHIPNAME, PR_FERRYNAME, PR_NAME0, PR_NAME1, PR_NAME2, PR_DRAUGHT, PR_WHEEL, PR_DOOR, PR_BRIDGE,
-       PR_HATCH, PR_NET, PR_FUNNEL2, PR_STERNNAME, PR_COUNT };
+       PR_HATCH, PR_NET, PR_FUNNEL2, PR_STERNNAME,
+       /* the land's (harbgen.c): a pine and an olive as cut-outs (the woods, the terraces), stone, a clock's face */
+       PR_TREE, PR_OLIVE, PR_STONE, PR_CLOCK, PR_COUNT };
 void props_uv(int what, float uv[4]);
 /* The container liveries: 8 cells, each a 40-foot side. */
 void container_uv(int livery, float uv[4]);
@@ -183,6 +185,8 @@ void dxt5_block(const uint8_t rgba[16][4], uint8_t out[16]);
 /* ---- Light (hbbake.c) ----------------------------------------------------------------------------------- */
 extern float (*bake_ground_h)(float x, float z);
 extern void (*bake_ground_n)(float x, float z, float *n);
+/* the ground's broad colour at (x, z), a factor about 1 (the town's ground charts take it in their light) */
+extern void (*bake_ground_tint)(int cell, float x, float z, float *f);
 void bake_init(void);                   /* the tracer over everything occ_* collected */
 void bake_pages(int ncells);            /* the lightmap pages into images[] from HB_T_COUNT on */
 void bake_vertices(void);               /* the vertex-lit batches' colours */

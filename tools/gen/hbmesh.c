@@ -335,7 +335,7 @@ void g_member(gbatch *b, const float *a, const float *bb, float r, int n, uint32
     cross3(t, s, d);
     n = n < 3 ? 3 : n > 4 ? 4 : n;
     for (i = 0; i < n; i++) {
-        float ang = 2 * HB_PI * i / n + (n == 4 ? HB_PI / 4 : HB_PI / 2);
+        float ang = 2 * HB_PI * i / n + (n == 4 ? 0.0f : HB_PI / 2);    /* (four: a face up, one down, the sides) */
         for (k = 0; k < 3; k++) {
             nm[i][k] = s[k] * cosf(ang) + t[k] * sinf(ang);
             ring[0][i][k] = a[k] + nm[i][k] * r;

@@ -129,19 +129,28 @@ static void shade_rect(gimage *im, int x0, int y0, int x1, int y1, float k)
 }
 
 /* ---- Stone ------------------------------------------------------------------------------------------------ */
-/* Ashlar: four courses of dressed granite blocks a tile (4 m), staggered, pillowed faces, recessed joints. */
+/* Ashlar: four courses of dressed granite a tile (4 m; 1.6 cm a texel), the courses of their own heights, the
+ * blocks 1.1 to 2.4 m long and staggered. Each block: its arrises rounded off, a chisel-drafted margin round its
+ * face (fine strokes along the edge), the face inside either rock-faced (pitched lumps: a harbour wall's
+ * rustication) or point-tooled (pits and diagonal chisel marks); recessed mortar joints 7 cm wide between. The
+ * normal map from the height: strong at the arrises and joints, so the raking sun picks out the courses. */
 static void paint_ashlar(void)
 {
-    const int N = 256, C = 64;
+    const int N = 256;
+    static const int course_h[4] = { 60, 70, 58, 68 };
     gimage *im = img(HB_T_ASHLAR, N, N, 3, HB_IMG_MIPMAP, HB_FMT_DXT1), *nm = img(HB_N_ASHLAR, N, N, 3, HB_IMG_MIPMAP | IMG_NORMAL, HB_FMT_RGB);
     float *h = (float *)malloc(sizeof(float) * N * N);
     int x, y;
     for (y = 0; y < N; y++) {
-        int course = y / C, yy = y % C, cuts[8], nc = 0, k;
-        uint32_t cs = 77u + (uint32_t)course * 13u;
-        float off = hashf(cs, 1) * N;
-        /* the course's joints: blocks 70 to 150 texels long, round the tile */
-        {
+        int course = 0, y0 = 0, cuts[8], nc = 0, k, ch;
+        uint32_t cs;
+        float off;
+        while (y >= y0 + course_h[course])
+            y0 += course_h[course++];
+        ch = course_h[course];
+        cs = 77u + (uint32_t)course * 13u;
+        off = hashf(cs, 1) * N;
+        {   /* the course's joints: blocks 70 to 150 texels long, round the tile */
             float px = off;
             while (nc < 8) {
                 cuts[nc++] = (int)fmodf(px, (float)N);
@@ -151,48 +160,56 @@ static void paint_ashlar(void)
             }
         }
         for (x = 0; x < N; x++) {
-            int best = 1 << 30, blk = 0, dl = 1 << 30, dr = 1 << 30;
-            float d, tone, c[3], g;
+            int blk = 0, dl = 1 << 30, dr = 1 << 30, yy = y - y0;
+            float d, e, hh, c[3], tone, g, rock, jw = 2.3f;
+            uint32_t bs;
             for (k = 0; k < nc; k++) {
-                int dx = (x - cuts[k] + N) % N;             /* past this joint */
-                int dxr = (cuts[k] - x + N) % N;            /* before it */
-                if (dx < dl) {
-                    dl = dx;
-                    blk = k;
-                }
+                int dx = (x - cuts[k] + N) % N, dxr = (cuts[k] - x + N) % N;
+                if (dx < dl)
+                    dl = dx, blk = k;
                 if (dxr < dr)
                     dr = dxr;
             }
-            best = dl < dr ? dl : dr;
-            d = (float)best;
+            d = (float)(dl < dr ? dl : dr);
             if (yy < d) d = (float)yy;
-            if (C - 1 - yy < d) d = (float)(C - 1 - yy);
-            /* the block's face: pillowed toward the joints, a little rough */
-            g = fbm(x / 16.0f, y / 16.0f, 16, 11u, 3);
-            if (d < 1.5f)
-                h[y * N + x] = 0.0f;
-            else
-                h[y * N + x] = 0.35f + 0.65f * sqrtf(clampf((d - 1.5f) / 7.0f, 0, 1)) + 0.10f * (g - 0.5f) +
-                               0.04f * (hashf((uint32_t)(y * N + x), 5) - 0.5f);
-            tone = 0.86f + 0.24f * hashf(cs, (uint32_t)blk + 40);
-            v3(c, 0.74f * tone, 0.70f * tone, 0.63f * tone);
-            /* granite's speckle, darker by the joints, a warm or cool block now and then */
-            {
-                float sp = hashf((uint32_t)(y * N + x), 9), w = hashf(cs, (uint32_t)blk + 80);
-                float k2 = sp < 0.07f ? 0.72f : sp > 0.94f ? 1.12f : 1.0f;
-                k2 *= 0.92f + 0.16f * g;
-                if (d < 5)
-                    k2 *= 0.80f + 0.04f * d;
-                c[0] *= k2 * (w > 0.8f ? 1.06f : 1.0f);
-                c[1] *= k2;
-                c[2] *= k2 * (w < 0.2f ? 1.06f : 1.0f);
+            if (ch - 1 - yy < d) d = (float)(ch - 1 - yy);
+            bs = hash32(cs * 31u + (uint32_t)blk);
+            rock = hashf(bs, 3) < 0.55f ? 1.0f : 0.0f;          /* (rock-faced, else tooled) */
+            g = fbm(x / 9.0f, y / 9.0f, 28, 11u + bs % 7u, 4);
+            e = d - jw;
+            if (e < 0) {                /* the mortar, recessed, a little sandy */
+                hh = 0.02f + 0.05f * hashf((uint32_t)(y * N + x), 5) + 0.04f * g;
+                v3(c, 0.56f, 0.53f, 0.47f);
+                c[0] *= 0.9f + 0.15f * g, c[1] *= 0.9f + 0.15f * g, c[2] *= 0.9f + 0.15f * g;
+            } else {
+                float arris = smooth01(e / 5.0f), margin = e < 9.0f ? 1.0f : 0.0f, face;
+                if (margin > 0)         /* the drafted margin: chisel strokes across the edge */
+                    face = 0.88f + 0.025f * sinf((dl < dr ? (float)yy : (float)x) * 2.1f + (float)blk) * smooth01((9.0f - e) / 3.0f);
+                else if (rock > 0)      /* rock-faced: pitched lumps standing proud */
+                    face = 0.90f + 0.30f * (fbm(x / 22.0f, y / 16.0f, 12, 13u + bs % 11u, 3) - 0.35f) + 0.06f * (g - 0.5f);
+                else                    /* point-tooled: pits, diagonal chisel marks */
+                    face = 0.90f + 0.012f * sinf((x * 0.8f + y * (0.5f + 0.4f * hashf(bs, 4))) * 1.9f) +
+                           (hashf((uint32_t)(y * N + x), 6) < 0.05f ? -0.05f : 0.0f) + 0.03f * (g - 0.5f);
+                hh = 0.25f + (face - 0.25f) * arris;
+                tone = 0.84f + 0.26f * hashf(bs, 7);
+                v3(c, 0.74f * tone, 0.70f * tone, 0.63f * tone);
+                {   /* granite's speckle; a warm or a cool block now and then; the arris catching the dust */
+                    float sp = hashf((uint32_t)(y * N + x), 9), w = hashf(bs, 8), k2 = sp < 0.07f ? 0.74f : sp > 0.94f ? 1.12f : 1.0f;
+                    k2 *= 0.92f + 0.16f * g;
+                    if (rock > 0 && margin == 0)
+                        k2 *= 0.95f + 0.25f * (face - 0.9f);
+                    if (e < 2.0f)
+                        k2 *= 0.86f;
+                    c[0] *= k2 * (w > 0.8f ? 1.07f : 1.0f);
+                    c[1] *= k2;
+                    c[2] *= k2 * (w < 0.2f ? 1.07f : 1.0f);
+                }
             }
-            if (d < 1.5f)
-                v3(c, 0.50f, 0.48f, 0.44f);
+            h[y * N + x] = hh;
             put(im, x, y, c, 1);
         }
     }
-    normals_from(nm, h, 2.4f);
+    normals_from(nm, h, 7.0f);
     free(h);
 }
 
@@ -224,13 +241,13 @@ static void paint_rubble(void)
             g = fbm(x / 12.0f, y / 12.0f, 21, 31u, 3);
             {
                 float e = (f2 - f1) * 0.5f;     /* the distance to the stone's edge */
-                if (e < 1.6f) {
-                    h[y * N + x] = 0.05f * g;
+                if (e < 2.2f) {
+                    h[y * N + x] = 0.03f * g;
                     v3(c, 0.80f, 0.77f, 0.70f);
                     c[0] *= 0.88f + 0.2f * g, c[1] *= 0.88f + 0.2f * g, c[2] *= 0.88f + 0.2f * g;
                 } else {
                     float t = hashf((uint32_t)id, 23), k;
-                    h[y * N + x] = 0.3f + 0.7f * sqrtf(clampf((e - 1.6f) / 9.0f, 0, 1)) + 0.12f * (g - 0.5f);
+                    h[y * N + x] = 0.2f + 0.8f * sqrtf(clampf((e - 2.2f) / 9.0f, 0, 1)) + 0.12f * (g - 0.5f);
                     rgbf(kinds[(int)(t * 5) % 5], c);
                     k = (0.86f + 0.22f * hashf((uint32_t)id, 24)) * (0.90f + 0.2f * g);
                     if (e < 4)
@@ -240,7 +257,7 @@ static void paint_rubble(void)
             }
             put(im, x, y, c, 1);
         }
-    normals_from(nm, h, 2.0f);
+    normals_from(nm, h, 4.0f);
     free(h);
 }
 
@@ -586,11 +603,53 @@ static void paint_sheds(void)
                 if (cell == SH_ROOF)
                     k = (0.80f + 0.22f * corrugation(y)) * (0.94f + 0.1f * g);
                 v3(c, base[0] * k, base[1] * k, base[2] * k);
-                if (cell != SH_ROOF && y > 122)
-                    v3(c, 0.55f, 0.55f, 0.53f);     /* a concrete footing */
+                if (cell == SH_ROOF) {
+                    if ((x % 64) >= 36 && (x % 64) < 52 && y > 14 && y < 114) {    /* skylights in the sheet */
+                        float t = 0.80f + 0.12f * rib;
+                        v3(c, 0.86f * t + 0.1f, 0.90f * t + 0.1f, 0.94f * t + 0.1f);
+                    }
+                } else {
+                    if (y < 6)
+                        c[0] *= 0.72f, c[1] *= 0.72f, c[2] *= 0.74f;   /* the fascia */
+                    else if (y >= 62 && y < 66 && cell != SH_GLASS)
+                        c[0] *= 0.86f, c[1] *= 0.86f, c[2] *= 0.88f;   /* a rail along the middle */
+                    if (hashf((uint32_t)((ox + x) / 3), 96u + cell) > 0.95f && y > 6 && y < 6 + 50.0f * hashf((uint32_t)((ox + x) / 3), 97))
+                        c[0] = lerpf(c[0], 0.52f, 0.30f), c[1] = lerpf(c[1], 0.36f, 0.30f), c[2] = lerpf(c[2], 0.26f, 0.30f);
+                    if (y > 122)
+                        v3(c, 0.55f, 0.55f, 0.53f);     /* a concrete footing */
+                }
                 put(im, ox + x, oy + y, c, 1);
             }
-        if (cell == SH_DOORS || cell == SH_SIGN_CARGO || cell == SH_SIGN_HARBOUR) {    /* a roller door */
+        if (cell != SH_ROOF && cell != SH_GLASS) {     /* high windows under the fascia; a downpipe */
+            int wx;
+            for (wx = 6; wx + 26 <= 122; wx += 30) {
+                float frame[3] = { 0.30f, 0.32f, 0.34f };
+                if (sign[cell] && wx > 4 && wx < 120)
+                    break;
+                rect(im, ox + wx, oy + 12, ox + wx + 26, oy + 28, frame, 1);
+                for (y = oy + 14; y < oy + 26; y++)
+                    for (x = ox + wx + 2; x < ox + wx + 24; x++) {
+                        float t = (float)(y - oy - 14) / 12, c[3];
+                        v3(c, lerpf(0.58f, 0.30f, t), lerpf(0.68f, 0.36f, t), lerpf(0.76f, 0.42f, t));
+                        if ((x - ox - wx) % 11 == 2)
+                            memcpy(c, frame, 12);
+                        put(im, x, y, c, 1);
+                    }
+            }
+            {
+                float pipe[3] = { base[0] * 0.62f, base[1] * 0.62f, base[2] * 0.62f };
+                rect(im, ox + 123, oy + 6, ox + 126, oy + 122, pipe, 1);
+            }
+        }
+        if (cell == SH_PLAIN || cell == SH_SIGN_FISH) {  /* a door to walk through */
+            float frame[3] = { 0.86f, 0.86f, 0.84f }, dc[3] = { 0.24f, 0.40f, 0.52f };
+            rect(im, ox + 92, oy + 76, ox + 114, oy + 122, frame, 1);
+            rect(im, ox + 95, oy + 79, ox + 111, oy + 122, dc, 1);
+            shade_rect(im, ox + 95, oy + 98, ox + 111, oy + 99, 0.7f);
+        }
+        if (cell == SH_DOORS || cell == SH_SIGN_CARGO || cell == SH_SIGN_HARBOUR) {    /* a roller door, framed */
+            float fr[3] = { 0.85f, 0.62f, 0.14f };
+            rect(im, ox + 18, oy + 42, ox + 110, oy + 122, fr, 1);
             for (y = oy + 46; y < oy + 122; y++)
                 for (x = ox + 22; x < ox + 106; x++) {
                     float c[3], k = ((y - oy) % 4 == 0) ? 0.78f : 0.96f;
@@ -638,6 +697,8 @@ static const int prop_rect[PR_COUNT][4] = {    /* x, y, w, h in texels */
     [PR_NAME2] = { 256, 320, 128, 16 }, [PR_DRAUGHT] = { 448, 320, 64, 128 }, [PR_WHEEL] = { 0, 336, 128, 32 },
     [PR_DOOR] = { 128, 336, 32, 64 }, [PR_BRIDGE] = { 160, 336, 128, 32 }, [PR_HATCH] = { 288, 336, 128, 64 },
     [PR_NET] = { 0, 368, 64, 64 }, [PR_FUNNEL2] = { 64, 368, 64, 64 },
+    [PR_TREE] = { 128, 400, 48, 48 }, [PR_OLIVE] = { 176, 400, 48, 48 }, [PR_STONE] = { 224, 400, 64, 48 },
+    [PR_CLOCK] = { 288, 400, 32, 32 },
 };
 
 void props_uv(int what, float uv[4])
@@ -672,15 +733,15 @@ static void gull(gimage *im, int ox, int oy, int beat)
             float ax = fabsf(fx);
             /* the body: an ellipse; the wings: a curve out from it, their tips black */
             float wing_y = lift * powf(ax / 30.0f, 1.3f) - 2.0f * sinf(ax / 30.0f * HB_PI) * (beat == 1 ? 1.0f : 0.4f);
-            float thick = 4.5f * (1.0f - ax / 32.0f) + 1.0f;
+            float thick = 6.0f * (1.0f - ax / 32.0f) + 1.6f;
             if ((fx * fx) / 64.0f + (fy * fy) / 9.0f < 1.0f) {
                 v3(c, 0.97f, 0.97f, 0.96f);
                 a = 1;
             } else if (ax < 31 && fabsf(fy - wing_y) < thick) {
-                if (ax > 24)
-                    v3(c, 0.12f, 0.12f, 0.13f);
+                if (ax > 23)
+                    v3(c, 0.10f, 0.10f, 0.11f);
                 else
-                    v3(c, 0.74f, 0.77f, 0.80f);
+                    v3(c, 0.62f, 0.65f, 0.70f);
                 a = 1;
             } else
                 v3(c, 0.8f, 0.8f, 0.8f);
@@ -840,6 +901,58 @@ static void paint_boat_regions(gimage *im)
     }
 }
 
+/* The land's regions of the atlas (harbgen.c): a pine (a tall trunk, its crown in layers) and an olive (a short
+ * trunk, a round grey-green crown) as cut-outs, a rubble stone, a clock's face. */
+static void paint_land_regions(gimage *im)
+{
+    float c[3];
+    int x, y, k;
+    for (k = 0; k < 2; k++) {
+        const int *r = prop_rect[k ? PR_OLIVE : PR_TREE];
+        for (y = 0; y < r[3]; y++)
+            for (x = 0; x < r[2]; x++) {
+                float fx = (x + 0.5f) / r[2] * 2 - 1, fy = (y + 0.5f) / r[3], a = 0, g = fbm((r[0] + x) / 5.0f, (r[1] + y) / 5.0f, 103, 241u + k, 3);
+                if (!k) {               /* the pine: the crown's tiers over a bare trunk */
+                    float tier = fy * 4.0f - floorf(fy * 4.0f), wdt = (0.25f + 0.75f * fy) * (0.55f + 0.45f * tier) * 0.85f;
+                    if (fy < 0.78f && fabsf(fx) < wdt * (0.85f + 0.3f * g))
+                        a = 1, v3(c, lerpf(0.12f, 0.24f, g), lerpf(0.24f, 0.38f, g), lerpf(0.14f, 0.20f, g));
+                    else if (fabsf(fx) < 0.07f && fy >= 0.6f)
+                        a = 1, v3(c, 0.36f, 0.27f, 0.20f);
+                } else {                /* the olive */
+                    float dx = fx, dy = (fy - 0.40f) / 0.36f;
+                    if (dx * dx + dy * dy < 0.80f + 0.45f * (g - 0.5f))
+                        a = 1, v3(c, lerpf(0.36f, 0.56f, g), lerpf(0.42f, 0.60f, g), lerpf(0.32f, 0.44f, g));
+                    else if (fabsf(fx + 0.05f * sinf(fy * 9)) < 0.08f && fy > 0.6f)
+                        a = 1, v3(c, 0.40f, 0.34f, 0.26f);
+                }
+                if (!a)
+                    v3(c, 0.3f, 0.4f, 0.3f);
+                put(im, r[0] + x, r[1] + y, c, a);
+            }
+    }
+    {   /* rubble stone: from the rubble texture */
+        const int *r = prop_rect[PR_STONE];
+        const gimage *rb = &images[HB_T_RUBBLE];
+        for (y = 0; y < r[3]; y++)
+            for (x = 0; x < r[2]; x++) {
+                get(rb, x * 3, y * 3, c);
+                put(im, r[0] + x, r[1] + y, c, 1);
+            }
+    }
+    {   /* a clock's face: white, its ring and hands dark */
+        const int *r = prop_rect[PR_CLOCK];
+        for (y = 0; y < r[3]; y++)
+            for (x = 0; x < r[2]; x++) {
+                float dx = x - 15.5f, dy = y - 15.5f, d = sqrtf(dx * dx + dy * dy);
+                if (d > 14.5f) v3(c, 0.70f, 0.62f, 0.45f);
+                else if (d > 12.5f) v3(c, 0.15f, 0.15f, 0.16f);
+                else if ((fabsf(dx) < 1.0f && dy < 0 && dy > -10) || (fabsf(dy) < 1.0f && dx > 0 && dx < 7)) v3(c, 0.1f, 0.1f, 0.12f);
+                else v3(c, 0.95f, 0.94f, 0.90f);
+                put(im, r[0] + x, r[1] + y, c, 1);
+            }
+    }
+}
+
 static void paint_props(void)
 {
     gimage *im = img(HB_T_PROPS, 512, 512, 4, HB_IMG_MIPMAP | HB_IMG_CUTOUT, HB_FMT_DXT5);
@@ -970,6 +1083,7 @@ static void paint_props(void)
     for (k = 0; k < 3; k++)
         gull(im, 320 + 64 * k, 448, k);
     paint_boat_regions(im);
+    paint_land_regions(im);
 }
 
 /* ---- Sky, sun, water ---------------------------------------------------------------------------------------- */
@@ -1116,6 +1230,24 @@ static void paint_foam(void)
         }
 }
 
+/* The far land's detail: fine grain only (grass, scrub and stones a few texels across), mid grey-green, no broad
+ * patches to repeat (the macro texture has those), 40 m a tile. */
+static void paint_land(void)
+{
+    const int N = 256;
+    gimage *im = img(HB_T_LAND, N, N, 3, HB_IMG_MIPMAP, HB_FMT_DXT1);
+    int x, y;
+    for (y = 0; y < N; y++)
+        for (x = 0; x < N; x++) {
+            float g = fbm(x / 6.0f, y / 6.0f, 43, 251u, 3), sp = hashf((uint32_t)(y * N + x), 252), c[3], k;
+            k = 0.86f + 0.20f * g + (sp > 0.93f ? 0.12f : sp < 0.06f ? -0.12f : 0);
+            v3(c, 0.62f * k, 0.62f * k, 0.44f * k);
+            if (g < 0.36f)
+                c[0] *= 0.82f, c[1] *= 0.92f, c[2] *= 0.86f;        /* (a scrubby tuft) */
+            put(im, x, y, c, 1);
+        }
+}
+
 void paint_textures(void)
 {
     nimages = HB_T_COUNT;
@@ -1133,6 +1265,7 @@ void paint_textures(void)
     paint_glow();
     paint_water();
     paint_foam();
+    paint_land();
 }
 
 float tex_albedo(int tex, float *rgb)
