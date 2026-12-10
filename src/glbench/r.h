@@ -94,6 +94,9 @@ int  r_mesh_upload(r_mesh *m);          /* vertex buffers where offered (0; the 
 void r_mesh_draw(const r_mesh *m, int uvs, int nrm);
 /* The same with col 0: no colour array, the current colour (glColor) for every vertex. */
 void r_mesh_draw_col(const r_mesh *m, int uvs, int nrm, int col);
+/* Any coordinate set on either unit: unit 0's from set src0 and unit 1's from src1 (0 uv0, 1 uv1, -1 none); a
+ * lightmap on one unit (a second pass) draws with src0 1. Colours when col, normals when nrm. */
+void r_mesh_draw_map(const r_mesh *m, int src0, int src1, int nrm, int col);
 /* Indices [first, first + count) as one draw call, from the mesh's buffers or arrays (state-change tests, a quad
  * at a time). */
 void r_mesh_draw_part(const r_mesh *m, int first, int count, int uvs, int nrm);
@@ -103,7 +106,8 @@ void r_mesh_release(r_mesh *m);         /* the buffers and the CPU arrays */
 int  r_mesh_draws(const r_mesh *m);     /* draw calls r_mesh_draw makes for it */
 
 /* ---- Textures ------------------------------------------------------------------------------------------- */
-enum { R_TEX_MIPMAP = 1, R_TEX_DXT1 = 2, R_TEX_CLAMP = 4, R_TEX_POINT = 8, R_TEX_TRILINEAR = 16 };
+/* R_TEX_CUTOUT: alpha only 0 or 1 at every mipmap level (a cut-out keeps one bit of alpha on the card) */
+enum { R_TEX_MIPMAP = 1, R_TEX_DXT1 = 2, R_TEX_CLAMP = 4, R_TEX_POINT = 8, R_TEX_TRILINEAR = 16, R_TEX_CUTOUT = 32 };
 void   r_tex_aniso(float a);            /* anisotropy for mipmapped textures made after this (1: off), clamped */
 GLuint r_tex_make(const uint8_t *rgba, int w, int h, int flags);   /* 0 out of memory */
 int    r_tex_dxt1(void);                /* whether R_TEX_DXT1 compresses here */

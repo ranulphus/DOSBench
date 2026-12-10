@@ -1,7 +1,7 @@
 /* main.c - GLBENCH.EXE: DOS-GL's feature tiers benchmarked, on the dgk kit (docs/glosbench.md).
  *
  *   GLBENCH [--tests ID,...|all] [--preset default|high] [--modes WxH,...] [--secs S] [--frames N]
- *           [--out DIR] [--session ID] [--tier base|dx6|dx7|dx9] [--shots] [--vsync] [--list]
+ *           [--out DIR] [--session ID] [--tier base|dx6|dx7|dx9] [--shots] [--story-shots F,...] [--vsync] [--list]
  *           [-mode WxH] [-colour 16|32] [-samples 2|4] [-stencil 8] [-novsync] [-fixed] [-test] [-noexit]
  *           [-shot F:NAME]
  *
@@ -42,6 +42,7 @@
 #define MAX_TESTS 64
 #define MAX_MODES 8
 #define MAX_SHOTS 8
+#define MAX_STORY 16
 #if defined(__DJGPP__)
 #  define SEP "\\"
 #else
@@ -64,6 +65,22 @@ static const char *tier_of(const test_def *d)
         if (!strcmp(tiers[i].id, d->id))
             return tiers[i].tier;
     return "base";
+}
+
+/* The least tier a test runs on (DB_FLOOR rows: a fallback of its own below its tier), else its tier. */
+static const struct { const char *id, *floor; } floors[] = {
+#define DB_FLOOR(id, floor) { id, floor },
+#include "registry.h"
+    { NULL, NULL }
+};
+
+static const char *floor_of(const test_def *d)
+{
+    int i;
+    for (i = 0; floors[i].id; i++)
+        if (!strcmp(floors[i].id, d->id))
+            return floors[i].floor;
+    return tier_of(d);
 }
 
 /* Each test's derive baseline (the state-change tests': the draw-only test with the same chunk), from the registry
@@ -113,6 +130,7 @@ static struct {
     int colour, samples, stencil;       /* -1: the preset's (stencil: none) */
     const char *shot[MAX_SHOTS];
     int nshot;
+    int story[MAX_STORY], nstory;       /* --story-shots: more of each test's frames saved after its fixed one */
     int aborted;                        /* Esc: no more tests or modes */
 } o;
 
@@ -194,6 +212,28 @@ static void save_ppm(const char *name, const uint8_t *rgb)
     fclose(f);
 }
 
+/* --story-shots: each listed frame of the test's story drawn and saved as <out>\<the ID's first 3><frame, 5
+ * digits>.PPM (8.3: GTO00450.PPM), in the first mode only; never in the timing. */
+static void story_shots(void)
+{
+    size_t bytes = (size_t)gb.w * gb.h * 3;
+    uint8_t *rgb;
+    int k;
+    if (!o.nstory || R.mode_index != 0 || !(rgb = (uint8_t *)malloc(bytes)))
+        return;
+    for (k = 0; k < o.nstory; k++) {
+        char name[16];
+        R.d->impl->frame(&R.t, o.story[k]);
+        glFinish();
+        if (r_read_rgb(rgb, gb.w, gb.h) != 0)
+            continue;
+        snprintf(name, sizeof name, "%.3s%05d", R.d->id, o.story[k] % 100000);
+        save_ppm(name, rgb);
+        dgk_log("HX-IMG %s %dx%d crc=%08lx", name, gb.w, gb.h, (unsigned long)dgk_crc32(0, rgb, bytes));
+    }
+    free(rgb);
+}
+
 /* The test's fixed frame, drawn after the timing and read back: its CRC (and the frame, with --shots, in the
  * first mode only: the names are 8.3). */
 static uint32_t capture(void)
@@ -203,6 +243,7 @@ static uint32_t capture(void)
     uint32_t crc = 0;
     if (!rgb)
         return 0;
+    gb.phase = GB_PHASE_AFTER;
     R.d->impl->frame(&R.t, R.t.capture_frame);
     glFinish();
     if (r_read_rgb(rgb, gb.w, gb.h) == 0) {
@@ -255,6 +296,7 @@ static void finish_test(void)
         R.t.tris = R.t.tris_drawn / n;          /* varies per frame: the average */
     st_summarise(R.ft, n, &s);
     crc = capture();
+    story_shots();
     us_change(R.d, s.avg_ms, R.t.note, extra, sizeof extra);
     if (R.ndone < MAX_TESTS) {
         R.done[R.ndone].id = R.d->id;
@@ -279,7 +321,7 @@ static int start_next(void)
         gb.rate_key = NULL;
         gb.rate_n = gb.rate_div = 0;
         r_reset();
-        if (!caps_meets(tier_of(d), why, sizeof why)) {
+        if (!caps_meets(floor_of(d), why, sizeof why)) {
             char extra[200];
             snprintf(extra, sizeof extra, "why=%s%s%s", why, caps.forced ? " forced=" : "",
                      caps.forced ? caps_tier_name(caps.tier) : "");
@@ -353,6 +395,7 @@ static void app_draw(void *u, float alpha)
             continue;
         case P_WARM:
             if (R.f < WARM) {
+                gb.phase = GB_PHASE_WARM;
                 R.d->impl->frame(&R.t, R.f++);
                 return;
             }
@@ -375,6 +418,7 @@ static void app_draw(void *u, float alpha)
             }
             {
                 tmr_t a = tmr_now();
+                gb.phase = GB_PHASE_TIMED;
                 R.d->impl->frame(&R.t, R.f);
                 R.sub[R.f] = tmr_ms(tmr_now() - a);
                 R.submit += R.sub[R.f];
@@ -434,7 +478,8 @@ static int usage(const char *bad)
 {
     fprintf(stderr, "GLBENCH: %s %s\n"
             "usage: GLBENCH [--tests ID,...|all] [--preset default|high] [--modes WxH,...] [--secs S] [--frames N]\n"
-            "               [--out DIR] [--session ID] [--tier base|dx6|dx7|dx9] [--shots] [--vsync] [--list]\n"
+            "               [--out DIR] [--session ID] [--tier base|dx6|dx7|dx9] [--shots] [--story-shots F,...]\n"
+            "               [--vsync] [--list]\n"
             "               [-mode WxH] [-colour 16|32] [-samples 2|4] [-stencil 8] [-novsync] [-fixed] [-test]\n"
             "               [-noexit] [-shot F:NAME]\n",
             bad ? "bad or incomplete option" : "", bad ? bad : "");
@@ -469,6 +514,12 @@ static int parse(int argc, char **argv)
         else if (TAKES("-colour")) o.colour = atoi(v);
         else if (TAKES("-samples")) o.samples = atoi(v);
         else if (TAKES("-stencil")) o.stencil = atoi(v);
+        else if (TAKES("--story-shots")) {
+            char buf[160], *tok;
+            snprintf(buf, sizeof buf, "%s", v);
+            for (tok = strtok(buf, ","); tok && o.nstory < MAX_STORY; tok = strtok(NULL, ","))
+                o.story[o.nstory++] = atoi(tok);
+        }
         else if (TAKES("-shot")) {
             if (o.nshot < MAX_SHOTS)
                 o.shot[o.nshot++] = v;

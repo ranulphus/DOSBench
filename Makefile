@@ -1,7 +1,7 @@
 # DOSBench: a Glide 2.x and OpenGL 1.1 benchmark for DOS (docs/).
 #
 #   make                  BENCHG.EXE (Glide), BENCHGL.EXE (OpenGL), DBMENU.EXE
-#   make glbench          GLBENCH.EXE: DOS-GL's feature tiers on dgk (docs/glosbench.md)
+#   make glbench          GLBENCH.EXE: DOS-GL's feature tiers on dgk (docs/glosbench.md), and GTOWN.PAK beside it
 #   make glbench-host     build/host/glbench: the same on OSMesa, headless (RetroGPU's dev container)
 #   make glbench-loopa CARD=g400   GLBENCH.EXE's tests in 86Box, a few frames each: out/loopa-glbench-CARD/
 #   make tests-host       host unit tests, and glbench-test (glbench-host's records, determinism, tiers)
@@ -198,7 +198,20 @@ build/dos/GLBENCH.EXE: $(GB_DJ_OBJS) $(DOSGL)/build/sdl/dos/lib/libSDL3.a $(DOSG
 	$(Q)$(DJCC) -o $@ $(GB_DJ_OBJS) $(DOSGL)/build/sdl/dos/lib/libSDL3.a $(DOSGL)/build/lib/libGL.a -lm
 	@if [ -e "$(@:.EXE=.exe)" ] && ! [ "$(@:.EXE=.exe)" -ef "$@" ]; then rm -f "$(@:.EXE=.exe)"; fi
 glbench: check-deps-glbench
-	$(Q)$(MAKE) -s build/dos/GLBENCH.EXE
+	$(Q)$(MAKE) -s build/dos/GLBENCH.EXE build/data/GTOWN.PAK
+
+# GTOWN's content (src/glbench/gtown.h, tools/gen/): made, lit and packed on the host, deterministic; GTOWN.PAK
+# goes beside GLBENCH.EXE (DGK_DATA_DIR off DOS).
+TOWNGEN_SRCS := tools/gen/towngen.c tools/gen/gtmesh.c tools/gen/gtpaint.c tools/gen/gtbake.c
+build/tools/towngen: $(TOWNGEN_SRCS) tools/gen/gt.h src/glbench/gtown.h $(DGK)/tools/pakw.c $(DGK)/src/base.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  CC      $@"
+	$(Q)$(HOST_CC) -std=gnu99 -O2 -Wall -Wextra -Werror -ffp-contract=off -Isrc/glbench -Itools/gen \
+	  -I$(DGK)/include -I$(DGK)/tools -o $@ $(TOWNGEN_SRCS) $(DGK)/tools/pakw.c $(DGK)/src/base.c -lm
+build/data/GTOWN.PAK: build/tools/towngen
+	@mkdir -p $(dir $@)
+	$(Q)echo "  GEN     $@"
+	$(Q)build/tools/towngen $@ > build/data/towngen.log
 
 build/gb/host/dgk/%.o: $(DGK)/src/%.c
 	@mkdir -p $(dir $@)
@@ -210,7 +223,7 @@ build/host/glbench: $(GB_HOST_OBJS)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  CC      $@"
 	$(Q)$(HOST_CC) -o $@ $(GB_HOST_OBJS) -lOSMesa -lm
-glbench-host: check-deps-glbench build/gen/glbench/registry.h
+glbench-host: check-deps-glbench build/gen/glbench/registry.h build/data/GTOWN.PAK
 	$(Q)MGA_EXTRA_DIR=$(DGK) $(DEV) $(MAKE) -s IN_DEV=1 build/host/glbench
 # The host test (tools/glbench_test.py): every GLBENCH test headless with -fixed and a few frames, twice, and
 # once held to DX6: well-formed records, the same frame CRCs both times, the DX9 test skipped with why=.
@@ -228,7 +241,8 @@ GLBENCH_LOOPA ?= glbench-$(CARD)
 LOOPA_FLAGS ?=
 glbench-loopa: glbench
 	$(Q)$(DEV) python3 $(RETROGPU)/tools/loopa/run.py --name $(GLBENCH_LOOPA) --card $(CARD) \
-	  --exe build/dos/GLBENCH.EXE --args="$(GLBENCH_ARGS)" --out $(CURDIR)/out/loopa-$(GLBENCH_LOOPA) \
+	  --exe build/dos/GLBENCH.EXE --file build/data/GTOWN.PAK --args="$(GLBENCH_ARGS)" \
+	  --out $(CURDIR)/out/loopa-$(GLBENCH_LOOPA) \
 	  --idle 300 --timeout 1500 $(LOOPA_FLAGS); cat out/loopa-$(GLBENCH_LOOPA)/status
 
 # ---- Content and runs -----------------------------------------------------

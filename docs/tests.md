@@ -109,11 +109,12 @@ The scene's textures fit a 2 MB TMU: world textures at 16 bits with mip
 chains, lightmaps as 8-bit intensity (1.25 MB for e0m1 with nothing scaled
 down; `tools/bsp.py` halves the largest textures when a map does not fit).
 
-## GLBENCH (groups `smoke`, `feature`)
+## GLBENCH (groups `smoke`, `game`, `feature`)
 
 GLBENCH.EXE's tests (docs/glosbench.md): DOS-GL on the dgk kit, each written
-for the least feature tier it needs (`tier` in the registry and the T line),
-skipped with `why=needs_<tier>:...` on a card below it, and with
+for a feature tier (`tier` in the registry and the T line), skipped with
+`why=needs_<tier>:...` on a card below it (unless the registry gives it a
+`floor`, a lower tier its own fallback runs on), and with
 `why=needs_<extension>` where the card's tier allows the test but not the
 extension it uses. Records `prog=GLBENCH`, `tag=B`; saved frames `B<ID>.PPM`.
 
@@ -128,6 +129,17 @@ The smoke tests prove the pipeline (registry, tiers, renderer, timing,
 records) end to end rather than measure a feature; GB0SM9 is there so that
 the program loader and the render targets run, and so that the tier skip has
 a test to skip. Neither is scored.
+
+### Game tests (scored)
+
+| ID | Tier | Scene | Reported |
+|---|---|---|---|
+| GTOWN | dx6 (runs on base by its fallback) | Toy Town (GTOWN.PAK, `tools/gen/towngen.c`), 875 frames: a toy town at golden-hour dusk; the camera follows a yellow car round the square at street level past the church and the shops, swings round the square to the church, rises into an overview. Two-unit lightmaps (base texture and baked lightmap, both modulated), baked vertex light on the props, linear haze, a sunset sky, 13 cars and a bus with spinning, steering wheels and headlights, additive glows. On one unit the lightmaps are a second pass (`passes=2`). Frame 450 saved | fps (scored, weight 1); `tris_frame`; notes `passes`, `draws`, `draws_max`, `tris_max` |
+
+About 5,100 triangles and 70 draw calls a frame (at most about 7,100 and 105,
+rising into the overview), within a Pentium II 400 and G400's budget for
+DOS-GL. docs/glosbench.md describes it; its review frames are
+`--story-shots 75,240,330,450,560,650,760,874`.
 
 ### Feature tests
 

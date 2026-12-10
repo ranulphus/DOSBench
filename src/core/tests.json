@@ -1,5 +1,5 @@
 {
- "_about": "DOSBench's test registry: the one list both programs, the menu, tools/report.py and tools/run.py are built from (tools/registry.py generates build/gen/registry.h). File order is run order. A suite is a heading over the tests that name it as parent (its phases); a phase keeps its own test id and T line. impl names the code that draws it (a test_impl in src/core); param and file go to that code unchanged. metric is the T-line key a test is judged by, unit how it is shown; weight > 0 puts a test in the score; budget (scenes) is what make scene-stats holds the host replay to (average triangles per frame, within -25%/+30%); secs (a group's or a test's) is how long a timed test runs unless --secs says otherwise (default 5). prog names the program a group or test belongs to: dosbench (the default: BENCHG, BENCHGL and DBMENU) or glbench (GLBENCH.EXE, docs/glosbench.md); each program's header holds its own rows only. tier (GLBENCH's tests) is the least feature tier a test needs: base, dx6, dx7 or dx9 (src/glbench/caps.c).",
+ "_about": "DOSBench's test registry: the one list both programs, the menu, tools/report.py and tools/run.py are built from (tools/registry.py generates build/gen/registry.h). File order is run order. A suite is a heading over the tests that name it as parent (its phases); a phase keeps its own test id and T line. impl names the code that draws it (a test_impl in src/core); param and file go to that code unchanged. metric is the T-line key a test is judged by, unit how it is shown; weight > 0 puts a test in the score; budget (scenes) is what make scene-stats holds the host replay to (average triangles per frame, within -25%/+30%); secs (a group's or a test's) is how long a timed test runs unless --secs says otherwise (default 5). prog names the program a group or test belongs to: dosbench (the default: BENCHG, BENCHGL and DBMENU) or glbench (GLBENCH.EXE, docs/glosbench.md); each program's header holds its own rows only. tier (GLBENCH's tests) is the feature tier a test is written for: base, dx6, dx7 or dx9 (src/glbench/caps.c); a card below it skips the test, unless the test has a floor (the least tier it runs on, by a fallback of its own: GTOWN's lightmaps a second pass on one texture unit).",
  "version": 2,
  "score": {"title": "DOSBench score", "scale": 100, "mean": "geometric", "metric": "fps", "scorever": 1,
            "_why": "100 x the geometric mean of the scored tests' average frame rates: no reference machine, and one slow scene cannot dominate it"},
@@ -10,6 +10,7 @@
   {"id": "synth", "title": "Feature tests", "secs": 3},
   {"id": "level", "title": "Quake level"},
   {"id": "smoke", "title": "GLBENCH smoke tests", "prog": "glbench"},
+  {"id": "game", "title": "Games (GLBENCH's scored game tests, the real games' timedemos)", "prog": "glbench"},
   {"id": "feature", "title": "GLBENCH feature tests", "prog": "glbench", "secs": 3}
  ],
  "presets": [
@@ -77,6 +78,8 @@
 
   {"id": "GB0SMK", "prog": "glbench", "group": "smoke", "tier": "base", "impl": "gbsmoke", "title": "Smoke test", "what": "a lit, textured, spinning torus, 300 frames: vertex buffers and two texture units where the card has them"},
   {"id": "GB0SM9", "prog": "glbench", "group": "smoke", "tier": "dx9", "impl": "gbprog", "title": "Smoke test, DX9 path", "what": "the same torus through ARB vertex and fragment programs into a render target, shown on a quad, 300 frames"},
+
+  {"id": "GTOWN", "prog": "glbench", "group": "game", "tier": "dx6", "floor": "base", "impl": "gbtown", "weight": 1, "title": "Toy Town", "what": "a toy town at golden-hour dusk, 875 frames: two-unit lightmaps, baked vertex light, linear haze, a sunset sky, 14 vehicles; following a car round the square, the church, the rise to an overview (GTOWN.PAK)"},
 
   {"id": "GF1FLT", "prog": "glbench", "group": "feature", "tier": "base", "impl": "gbfill", "metric": "mpix_s", "unit": "Mpix/s", "title": "Flat fill", "what": "fill (S1FLAT): 8 screen-covering layers, flat colour"},
   {"id": "GF1GOU", "prog": "glbench", "group": "feature", "tier": "base", "impl": "gbfill", "param": 1, "metric": "mpix_s", "unit": "Mpix/s", "title": "Gouraud fill", "what": "fill (S1GOUR): 8 screen-covering layers, Gouraud"},

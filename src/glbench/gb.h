@@ -17,7 +17,12 @@ typedef struct gb_opts {
      * test's setup. */
     const char *rate_key;
     double rate_n, rate_div;
+    /* What the runner is drawing a frame for: the warm-up, the timing, or after it (the fixed frame, --story-shots'
+     * frames): a test that counts its own work (GTOWN's draws) counts the timed frames only. */
+    int phase;
 } gb_opts;
+
+enum { GB_PHASE_WARM, GB_PHASE_TIMED, GB_PHASE_AFTER };
 
 extern gb_opts gb;
 

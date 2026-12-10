@@ -20,7 +20,7 @@ GAMES = os.path.join(ROOT, "tools", "games.json")
 # The code that draws each program's tests (a test_impl in src/core, or GLBENCH's src/glbench/t_*.c).
 IMPLS = {"dosbench": ("basic", "fill", "tri", "tex", "sub", "state", "model", "level", "scene"),
          "glbench": ("gbsmoke", "gbprog", "gbfill", "gbtri", "gbtex", "gbsub", "gbstate", "gbplane", "gbcube",
-                     "gbrtt", "gbshadow", "gbmsaa", "gbocc")}
+                     "gbrtt", "gbshadow", "gbmsaa", "gbocc", "gbtown")}
 PROGS = tuple(IMPLS)
 # GLBENCH's feature tiers, lowest first (src/glbench/caps.c, docs/glosbench.md).
 TIERS = ("base", "dx6", "dx7", "dx9")
@@ -54,6 +54,7 @@ def load():
             t.setdefault("budget", {})
             t.setdefault("prog", by[t["parent"]]["prog"] if t["parent"] else "dosbench")
             t.setdefault("tier", "")
+            t.setdefault("floor", t["tier"])
             by[t["id"]] = t
         reg["by_id"] = by
         _reg = reg
@@ -118,16 +119,17 @@ def derived_pairs():
     return {t["id"]: t["derive"] for t in tests_in_order() if t["derive"]}
 
 
-def scored():
-    return [t["id"] for t in tests_in_order() if t["weight"] > 0]
+def scored(prog="dosbench"):
+    """A program's scored tests: DOSBench's scenes (BENCHG, BENCHGL), or GLBENCH's game tests."""
+    return [t["id"] for t in tests_in_order(prog) if t["weight"] > 0]
 
 
-def score(fps_by_id, weights=None):
-    """The score from {test: fps}; None unless every scored test has a positive fps.
+def score(fps_by_id, weights=None, prog="dosbench"):
+    """The score from {test: fps}; None unless every scored test (of the program) has a positive fps.
     weights {test: weight} replaces the registry's (report.py's selftest)."""
     reg = load()
     if weights is None:
-        weights = {i: entry(i)["weight"] for i in scored()}
+        weights = {i: entry(i)["weight"] for i in scored(prog)}
     ws = [(w, fps_by_id.get(i)) for i, w in weights.items()]
     if not ws or any(f is None or f <= 0 for _, f in ws):
         return None
@@ -163,6 +165,8 @@ def check():
             errs.append("%s: GLBENCH's tests name a tier (%s)" % (tid, ", ".join(TIERS)))
         if t["prog"] != "glbench" and t["tier"]:
             errs.append("%s: only GLBENCH's tests have a tier" % tid)
+        if t["tier"] in TIERS and (t["floor"] not in TIERS or TIERS.index(t["floor"]) > TIERS.index(t["tier"])):
+            errs.append("%s: its floor (the least tier it runs on, with a fallback) is a tier at most its own" % tid)
         if t["suite"]:
             if t.get("impl"):
                 errs.append("%s: a suite has no impl" % tid)
@@ -175,8 +179,10 @@ def check():
             errs.append("%s: unknown impl %s" % (tid, t.get("impl")))
         if t["derive"] and t["derive"] not in reg["by_id"]:
             errs.append("%s: derive baseline %s unknown" % (tid, t["derive"]))
-        if t["weight"] and (t["gl_only"] or t["group"] != "scene"):
+        if t["weight"] and t["prog"] == "dosbench" and (t["gl_only"] or t["group"] != "scene"):
             errs.append("%s: only scene tests that run on both APIs are scored" % tid)
+        if t["weight"] and t["prog"] == "glbench" and t["group"] != "game":
+            errs.append("%s: only GLBENCH's game tests are scored" % tid)
     leaves = [t for t in reg["tests"] if not t["suite"] and t["prog"] == "dosbench"]
     if len(leaves) > 96:
         errs.append("%d tests: the menu holds at most 96" % len(leaves))
@@ -209,7 +215,8 @@ def gen(out, prog="dosbench"):
              "#ifndef DB_TEST",
              "#define DB_TEST(id, group, parent, impl, param, file, flags, metric, unit, weight, secs, derive, title, what)",
              "#endif",
-             "#ifndef DB_TIER", "#define DB_TIER(id, tier)", "#endif"]
+             "#ifndef DB_TIER", "#define DB_TIER(id, tier)", "#endif",
+             "#ifndef DB_FLOOR", "#define DB_FLOOR(id, floor)", "#endif"]
     tests = tests_in_order(prog)
     used = []
     for t in tests:
@@ -230,8 +237,10 @@ def gen(out, prog="dosbench"):
                 c_str(t["file"]) if t["file"] else "NULL", flags, c_str(t["metric"]), c_str(t["unit"]),
                 t["weight"], t["secs"], c_str(t["derive"]), c_str(t["title"]), c_str(t["what"])))
     lines += ["DB_TIER(%s, %s)" % (c_str(t["id"]), c_str(t["tier"])) for t in tests if t["tier"]]
+    lines += ["DB_FLOOR(%s, %s)" % (c_str(t["id"]), c_str(t["floor"])) for t in tests if t["tier"] and t["floor"] != t["tier"]]
     sc = reg["score"]
     lines += ["#undef DB_IMPL", "#undef DB_GROUP", "#undef DB_PRESET", "#undef DB_SUITE", "#undef DB_TEST", "#undef DB_TIER",
+              "#undef DB_FLOOR",
               "#ifndef DB_SCORE_SCALE", "#define DB_SCORE_SCALE %.1f" % sc["scale"],
               "#define DB_SCORE_VER %d" % sc["scorever"], "#endif"]
     text = "\n".join(lines) + "\n"
@@ -292,11 +301,11 @@ def selftest():
         if got != want:
             print("registry selftest: %s (%s) -> %s, want %s" % (sel, prog, got, want))
             bad += 1
-    # every GLBENCH test is a smoke or a feature test, and "all" is the two groups in run order
-    every, groups = select("all", "glbench"), select("smoke,feature", "glbench")
+    # every GLBENCH test is a smoke, game or feature test, and "all" is the three groups in run order
+    every, groups = select("all", "glbench"), select("smoke,game,feature", "glbench")
     n += 1
-    if not every or every != groups or not every[0].startswith("GB0"):
-        print("registry selftest: glbench all -> %s, want smoke then feature (%s)" % (every, groups))
+    if not every or every != groups or not every[0].startswith("GB0") or select("game", "glbench") != ["GTOWN"]:
+        print("registry selftest: glbench all -> %s, want smoke, game, then feature (%s)" % (every, groups))
         bad += 1
     print("registry selftest: %d cases, %d failures" % (n, bad))
     return bad

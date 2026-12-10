@@ -320,31 +320,37 @@ int r_mesh_draws(const r_mesh *m)
     return caps.hw_tnl ? 1 : m->nspan;
 }
 
-/* The mesh's buffers bound and its arrays pointed at (uvs coordinate sets, normals, colours): the indices' base. */
-static const char *arrays_for(const r_mesh *m, int uvs, int nrm, int col)
+/* The mesh's buffers bound and its arrays pointed at: unit 0's coordinates from set src0 and unit 1's from src1
+ * (0 uv0, 1 uv1, -1 none), normals, colours: the indices' base. */
+static const char *arrays_map(const r_mesh *m, int src0, int src1, int nrm, int col)
 {
     const char *base = m->vbo ? NULL : (const char *)m->v;
     const GLsizei stride = (GLsizei)sizeof(r_vtx);
-    if (uvs > c.units)
-        uvs = c.units;
+    if (c.units < 2)
+        src1 = -1;
     bind_buffer(GL_ARRAY_BUFFER_ARB, m->vbo);
     bind_buffer(GL_ELEMENT_ARRAY_BUFFER_ARB, m->ibo);
-    r_arrays(R_ARR_POS | (col ? R_ARR_COL : 0) | (nrm ? R_ARR_NRM : 0) | (uvs > 0 ? R_ARR_UV0 : 0) |
-             (uvs > 1 ? R_ARR_UV1 : 0));
+    r_arrays(R_ARR_POS | (col ? R_ARR_COL : 0) | (nrm ? R_ARR_NRM : 0) | (src0 >= 0 ? R_ARR_UV0 : 0) |
+             (src1 >= 0 ? R_ARR_UV1 : 0));
     glVertexPointer(3, GL_FLOAT, stride, base + offsetof(r_vtx, pos));
     if (col)
         glColorPointer(4, GL_UNSIGNED_BYTE, stride, base + offsetof(r_vtx, rgba));
     if (nrm)
         glNormalPointer(GL_FLOAT, stride, base + offsetof(r_vtx, nrm));
-    if (uvs > 0) {
+    if (src0 >= 0) {
         client_unit(0);
-        glTexCoordPointer(2, GL_FLOAT, stride, base + offsetof(r_vtx, uv0));
+        glTexCoordPointer(2, GL_FLOAT, stride, base + (src0 ? offsetof(r_vtx, uv1) : offsetof(r_vtx, uv0)));
     }
-    if (uvs > 1) {
+    if (src1 >= 0) {
         client_unit(1);
-        glTexCoordPointer(2, GL_FLOAT, stride, base + offsetof(r_vtx, uv1));
+        glTexCoordPointer(2, GL_FLOAT, stride, base + (src1 ? offsetof(r_vtx, uv1) : offsetof(r_vtx, uv0)));
     }
     return m->ibo ? NULL : (const char *)m->idx;
+}
+
+static const char *arrays_for(const r_mesh *m, int uvs, int nrm, int col)
+{
+    return arrays_map(m, uvs > 0 ? 0 : -1, uvs > 1 ? 1 : -1, nrm, col);
 }
 
 static void draw_range(int vmin, int vmax, int first, int count, const char *ibase)
@@ -358,9 +364,8 @@ static void draw_range(int vmin, int vmax, int first, int count, const char *iba
     dgk_gfx_draws++;
 }
 
-void r_mesh_draw_col(const r_mesh *m, int uvs, int nrm, int col)
+static void draw_spans(const r_mesh *m, const char *ibase)
 {
-    const char *ibase = arrays_for(m, uvs, nrm, col);
     int s;
     if (caps.hw_tnl || m->nspan <= 1) {             /* one draw: the card transforms, or one span anyway */
         draw_range(0, m->nv ? m->nv - 1 : 0, 0, m->ni, ibase);
@@ -368,6 +373,16 @@ void r_mesh_draw_col(const r_mesh *m, int uvs, int nrm, int col)
     }
     for (s = 0; s < m->nspan; s++)
         draw_range(m->span[s].vmin, m->span[s].vmax, m->span[s].first, m->span[s].count, ibase);
+}
+
+void r_mesh_draw_map(const r_mesh *m, int src0, int src1, int nrm, int col)
+{
+    draw_spans(m, arrays_map(m, src0, src1, nrm, col));
+}
+
+void r_mesh_draw_col(const r_mesh *m, int uvs, int nrm, int col)
+{
+    draw_spans(m, arrays_for(m, uvs, nrm, col));
 }
 
 void r_mesh_draw(const r_mesh *m, int uvs, int nrm)
@@ -468,6 +483,11 @@ GLuint r_tex_make(const uint8_t *rgba, int w, int h, int flags)
         {
             uint8_t *dst = cur == a ? b : a;     /* ping-pong between two buffers, a level each */
             tu_mip(cur, w, h, dst);
+            if (flags & R_TEX_CUTOUT) {         /* a cut-out stays one: alpha 0 or 1 at every level */
+                long k, n = (long)(w > 1 ? w / 2 : 1) * (h > 1 ? h / 2 : 1);
+                for (k = 0; k < n; k++)
+                    dst[k * 4 + 3] = dst[k * 4 + 3] >= 128 ? 255 : 0;
+            }
             cur = dst;
         }
         w = w > 1 ? w / 2 : 1;

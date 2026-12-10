@@ -12,6 +12,11 @@ frames. OSMesa lists no GL_DGL_hw_tnl, so GLBENCH_FAKE_TNL=1 lets the tests that
   e      two modes in one run (--modes): an H line and a T line each
   f      without GLBENCH_FAKE_TNL: the hardware-transform tests skipped with why=needs_GL_DGL_hw_tnl
   g      -samples 4 (OSMesa has none): the MSAA test skipped with why=needs_samples:asked_4_got_0
+  h      GTOWN (the DX6 game test, GTOWN.PAK from build/data) held to the base tier by GLBENCH_TIER=base: its
+         fallback (the lightmaps a second pass) drawn, the same frame as d's --tier base
+
+GTOWN in a and b: its record (group game, tier dx6, one pass, its draws and triangles a frame within budget), the
+same frame both times, a picture neither dark nor blank; the S line its score.
 
 Standard library only; reads the records as tools/report.py does.
 """
@@ -26,6 +31,7 @@ import registry  # noqa: E402
 import report  # noqa: E402
 
 EXE = os.path.join(ROOT, "build", "host", "glbench")
+DATA = os.path.join(ROOT, "build", "data")            # GTOWN.PAK (make build/data/GTOWN.PAK)
 OUT = os.path.join(ROOT, "out", "glbench-test")
 FRAMES = 6
 H_KEYS = ("run", "prog", "ver", "build", "tag", "api", "impl", "card", "mode", "vsync", "submit", "timer", "cpu_mhz",
@@ -54,6 +60,7 @@ def run(name, args, env=None):
     e = dict(os.environ)
     e.pop("GLBENCH_TIER", None)
     e["GLBENCH_FAKE_TNL"] = "1"
+    e["DGK_DATA_DIR"] = DATA
     e.update(env or {})
     p = subprocess.run([EXE] + args + ["--out", out], cwd=ROOT, env=e, capture_output=True, text=True, timeout=600)
     with open(os.path.join(out, "log.txt"), "w") as f:
@@ -108,12 +115,12 @@ TIERS = ("base", "dx6", "dx7", "dx9")
 
 def held(name, recs, ta, tier, tier_card):
     """A run held to tier: the tests above it skipped with why=needs_<their tier>:... and forced=tier, the rest
-    drawn as in a (but GB0SMK at the base tier: one unit). The records by test."""
+    drawn as in a (but at the base tier GB0SMK on one unit, GTOWN by its fallback). The records by test."""
     tt = well_formed(name, recs, registry.select("all", "glbench"))
     check(recs["H"] and recs["H"][0].get("tier") == tier and recs["H"][0].get("tier_card") == tier_card,
           "%s: the H line says %s, forced from the card's tier" % (name, tier))
     for (tid, mode), t in tt.items():
-        need = registry.entry(tid)["tier"]
+        need = registry.entry(tid)["floor"]             # (the least tier it runs on: its own, or its fallback's)
         if TIERS.index(need) > TIERS.index(tier):
             why = str(t.get("why", ""))
             check(t["status"] == "skip" and why.startswith("needs_%s:" % need) and all(x in why for x in NEEDS[need])
@@ -123,11 +130,35 @@ def held(name, recs, ta, tier, tier_card):
         elif tid == "GB0SMK" and tier == "base":
             check(t["status"] == "ok" and t.get("units") == 1.0 and t.get("crc") != ta[(tid, mode)]["crc"],
                   "%s: the smoke test on one texture unit, a different frame" % name)
+        elif tid == "GTOWN" and tier == "base":
+            check(t["status"] == "ok" and t.get("passes") == 2.0 and t.get("forced") is None,
+                  "%s: GTOWN below its tier by its fallback (passes=2): %s passes=%s" % (name, t["status"],
+                                                                                      t.get("passes")))
         else:
             check(t["status"] == "ok" and t.get("crc") == ta[(tid, mode)].get("crc"),
                   "%s %s: ok and drawn as before (%s, crc %s against %s)" % (name, tid, t["status"], t.get("crc"),
                                                                            ta[(tid, mode)].get("crc")))
     return tt
+
+
+def town(recs, by, mode):
+    """GTOWN's record in a run of every test: one pass, its work a frame within the DX6 budget, a lit picture,
+    the S line its score."""
+    t = by.get(("GTOWN", mode), {})
+    check(t.get("status") == "ok" and t.get("group") == "game" and t.get("tier") == "dx6" and t.get("passes") == 1.0,
+          "a GTOWN: ok, group game, tier dx6, one pass (%s)" % {k: t.get(k) for k in ("status", "group", "passes")})
+    check(isinstance(t.get("draws"), float) and 20 <= t["draws"] <= 150 and t.get("draws_max", 999) <= 150,
+          "a GTOWN: draws a frame %s (max %s) within 150" % (t.get("draws"), t.get("draws_max")))
+    check(2000 <= t.get("tris_frame", 0) <= 7000 and t.get("tris_max", 99999) <= 7500,
+          "a GTOWN: %s triangles a frame (max %s) within the budget" % (t.get("tris_frame"), t.get("tris_max")))
+    path = os.path.join(OUT, "a", "BGTOWN.PPM")
+    if check(os.path.exists(path), "a GTOWN: its frame saved"):
+        data = open(path, "rb").read()
+        body = data[data.index(b"255\n") + 4:]
+        lum = sum(body[::97]) / max(1, len(body[::97]))
+        check(70 <= lum <= 220, "a GTOWN: its frame neither dark nor blank (mean %.0f)" % lum)
+    srec = [r for r in recs["S"] if "GTOWN" in r]
+    check(srec and srec[0].get("GTOWN") == t.get("fps"), "a: the S line scores GTOWN")
 
 
 def main():
@@ -162,12 +193,13 @@ def main():
     check(ta.get(("GF5OCC", mode), {}).get("queries") == 256.0 and ta[("GF5OCC", mode)].get("visible", 0) > 0,
           "a GF5OCC: 256 queries, some quads seen")
     check(ta.get(("GF2HLT", mode), {}).get("tnl") == 0.0, "a GF2HLT: tnl=0 (drawn by GLBENCH_FAKE_TNL)")
+    town(a, ta, mode)
 
     card = a["H"][0].get("tier") if a["H"] else "?"
     c, _ = run("c", common, {"GLBENCH_TIER": "dx6"})
     held("c", c, ta, "dx6", card)
     d, _ = run("d", common + ["--tier", "base"])
-    held("d", d, ta, "base", card)
+    d_by = held("d", d, ta, "base", card)
 
     e, _ = run("e", ["--tests", "GF1FIL", "--modes", "320x240,400x300", "--frames", "3", "-fixed"])
     te = well_formed("e", e, ["GF1FIL"], 3)
@@ -183,6 +215,14 @@ def main():
     tg = well_formed("g", g, ["GF5MSA"], 3)
     check(all(t["status"] == "skip" and t.get("why") == "needs_samples:asked_4_got_0" for t in tg.values()),
           "g: the MSAA test skipped when samples were asked for and none given")
+
+    h, _ = run("h", ["--tests", "GTOWN", "--frames", str(FRAMES), "-fixed"], {"GLBENCH_TIER": "base"})
+    th = well_formed("h", h, ["GTOWN"])
+    tg_d = d_by.get(("GTOWN", mode), {})
+    for t in th.values():
+        check(t["status"] == "ok" and t.get("passes") == 2.0 and t.get("crc") == tg_d.get("crc"),
+              "h: GTOWN at GLBENCH_TIER=base: the fallback, as --tier base drew it (crc %s, d's %s)" %
+              (t.get("crc"), tg_d.get("crc")))
 
     print("glbench test: %d checks, %d failures (records in %s)" % (checks, failures, os.path.relpath(OUT, ROOT)))
     return 1 if failures else 0

@@ -8,7 +8,8 @@ G1 built the runner, the tier detection, the first pieces of the tiered
 renderer and the smoke tests that prove the pipeline end to end; G2 added the
 feature tests (below and docs/tests.md): DOSBench's S1 to S4 rebuilt, and a
 test for each DOS-GL extension a card may have, timed and reported for the
-GPU rating. The game tests per tier and the GLOS front end come later.
+GPU rating. G3 added the first scored game test, the DX6 tier's: GTOWN, "Toy
+Town" (below). The DX7 and DX9 game tests and the GLOS front end come later.
 
 It shares DOSBench's core (`src/core/`): the timer (`timer.c`), the frame-time
 statistics (`stats.c`), the records (`results.c`), the score (`score.c`) and
@@ -19,7 +20,7 @@ DOSBench's and `tools/report.py` reads them as it reads BENCHGL's
 ## Running
 
     GLBENCH [--tests ID,...|all] [--preset default|high] [--modes WxH,...] [--secs S] [--frames N]
-            [--out DIR] [--session ID] [--tier base|dx6|dx7|dx9] [--shots] [--vsync] [--list]
+            [--out DIR] [--session ID] [--tier base|dx6|dx7|dx9] [--shots] [--story-shots F,...] [--vsync] [--list]
             [-mode WxH] [-colour 16|32] [-samples 2|4] [-stencil 8] [-novsync] [-fixed] [-test] [-noexit]
             [-shot F:NAME]
 
@@ -33,6 +34,7 @@ DOSBench's and `tools/report.py` reads them as it reads BENCHGL's
 | `--frames N` | exactly N timed frames for timed tests, at most N for fixed-count ones (quick runs, the host test); the H line says `quick=1` |
 | `--out` | where `RESULTS.TXT` and the saved frames go: default `C:\OUT` (`HX_OUT` if set), `out` off DOS |
 | `--shots` | save each test's fixed frame as `<out>\B<ID>.PPM` (first mode only: 8.3 names) |
+| `--story-shots F,...` | after each test's fixed frame, draw and save these frames of its story too (up to 16), as `<out>\<the ID's first 3><F, 5 digits>.PPM` (`GTO00450.PPM`), first mode only, never in the timing: the game tests' review frames |
 | `--tier`, `GLBENCH_TIER` | hold the card to a lower tier (below) |
 | `--session` | the H line's `session` (a profiling session's id) |
 | `--vsync` | swaps wait for the retrace (default off, as everywhere in DOSBench) |
@@ -80,7 +82,10 @@ and `tag=B`, plus:
   registry) whose baseline ran earlier in the same mode gets `us_change`:
   its average frame time less the baseline's, over its `changes`, in
   microseconds (what `tools/report.py` derives from any two records).
-- **S** only when a scored test ran: none are scored yet.
+- **S** only when a scored test ran: the game tests (GTOWN, weight 1 for now:
+  the weights are G7's, once the first cards are measured). It is DOSBench's
+  S line (`score.c`) over GLBENCH's own scored tests; `tools/report.py`
+  recomputes each program's from its own (`registry.score(..., prog)`).
 
 The same lines go to COM1 as `HX-STAT bench ...` under `-test` (stdout off DOS).
 
@@ -102,10 +107,13 @@ highest that holds:
   decides nothing: DOS-GL lists it on every card (buffers in system memory).
 - The software renderer lists nearly everything but is no card: `sw` runs
   every test, and its H line says `tier=sw`.
-- A test names the least tier it needs in the registry; on a card below it
-  the test is skipped (above). The tests also check the features they use,
-  and take lower paths where a feature is optional (the smoke test's second
-  texture unit, vertex buffers).
+- A test names the tier it is written for in the registry (`tier`); on a card
+  below it the test is skipped (above), unless the registry gives it a
+  `floor`: the least tier it runs on, by a fallback of its own (GTOWN, a DX6
+  test, draws its lightmaps as a second pass on one unit; its T line still
+  says `tier=dx6`, its note `passes=2`). The tests also check the features
+  they use, and take lower paths where a feature is optional (the smoke
+  test's second texture unit, vertex buffers).
 - **Forcing**: `GLBENCH_TIER=dx6` (or `--tier dx6`) holds a card to a lower
   tier: every feature above it is struck off (`dx6`: programs, framebuffer
   objects, depth textures and shadow compares, dot3, cube maps, hardware
@@ -156,14 +164,19 @@ The first pieces of the tiered renderer, which the tests draw through:
   one span, and are drawn so. A mesh draws whole (`r_mesh_draw`; without its
   colour array, `r_mesh_draw_col`), a range of its indices as one draw call
   (`r_mesh_draw_part`: a quad, a chunk of triangles), or in immediate mode
-  (`r_mesh_immediate`, unit 0's coordinates only).
+  (`r_mesh_immediate`, unit 0's coordinates only). `r_mesh_draw_map` puts
+  either UV set on either unit (a lightmap pass on one unit takes uv1 on unit
+  0). A mesh filled each frame (GTOWN's vehicles and glows) is drawn from
+  client arrays with spans of its own, each within 256 vertices.
 - **Textures**: RGBA8 uploads with every mipmap level box-filtered on the CPU
   (`texutil.c`'s), bilinear (`GL_LINEAR_MIPMAP_NEAREST`) or point sampled;
   DXT1 (`GL_COMPRESSED_RGB_S3TC_DXT1_EXT`, compressed here by `rimg.c`) where
   asked and `GL_EXT_texture_compression_s3tc` is listed; anisotropic
   filtering on mipmapped textures at the preset's level, clamped to the
-  card's; trilinear where asked (`R_TEX_TRILINEAR`). `r_tex_sub` replaces a
-  rectangle of level 0 (glTexSubImage2D), counted with the uploads.
+  card's; trilinear where asked (`R_TEX_TRILINEAR`); cut-outs keep one bit of
+  alpha at every mipmap level (`R_TEX_CUTOUT`: DOS-GL keeps them 1555 on the
+  Matrox, not 4444). `r_tex_sub` replaces a rectangle of level 0
+  (glTexSubImage2D), counted with the uploads.
 - **Programs**: ARB vertex and fragment programs from text; a failure names
   the position and `GL_PROGRAM_ERROR_STRING_ARB`'s message (a `GB-PROG` line).
 - **Render targets**: a colour texture (RGBA8) and a depth renderbuffer (24
@@ -183,10 +196,16 @@ GLBENCH needs RetroGPU's DOS-GL builds (`gl/build/lib/libGL.a`,
 `gl/build/sdl/dos/lib/libSDL3.a`, as they are: nothing is built in RetroGPU's
 tree) and dgk's checkout (`DGK`, default `~/dgk`, in `config.mk`).
 
-    make glbench          build/dos/GLBENCH.EXE (DJGPP, dgk on SDL3, DOS-GL's libGL.a)
+    make glbench          build/dos/GLBENCH.EXE (DJGPP, dgk on SDL3, DOS-GL's libGL.a) and build/data/GTOWN.PAK
     make glbench-host     build/host/glbench: dgk's headless platform on OSMesa, in RetroGPU's dev container
     make glbench-test     the host test (also the last step of make tests-host)
     make glbench-loopa CARD=g400   one Loop A run, every test: out/loopa-glbench-g400/
+
+GTOWN's content is `build/data/GTOWN.PAK`, made by `build/tools/towngen`
+(`tools/gen/`, host C, about 30 s: the baking) and put beside GLBENCH.EXE
+(`C:\TEST` in Loop A: the target passes `--file`); off DOS GLBENCH finds it in
+`DGK_DATA_DIR` (the host test sets `build/data`). Without it GTOWN fails with
+`why=no_GTOWN.PAK`.
 
 The host test (`tools/glbench_test.py`, in the dev container) runs every
 GLBENCH test headless with `-fixed` and 6 frames (`GLBENCH_FAKE_TNL=1`):
@@ -197,8 +216,11 @@ the same frame CRCs, saved frames and occlusion counts both times,
 `forced=`, the rest drawn exactly as before, the smoke test on one unit at
 the base tier), in two modes in one run, without the fake transform (GF2H16
 and GF2HLT skipped with `why=needs_GL_DGL_hw_tnl`) and with `-samples 4`
-(OSMesa has none: GF5MSA skipped). Its frames in `out/glbench-test/a/` are the
-feature tests' OSMesa references. `tests/unit/test_glb.c` checks the
+(OSMesa has none: GF5MSA skipped). GTOWN's record is checked in the first run
+(group `game`, `tier=dx6`, one pass, its draws and triangles a frame within the
+budget, a frame neither dark nor blank, the S line its score) and its base-tier
+fallback both ways (`--tier base`, and `GLBENCH_TIER=base` drawing the same
+frame). Its frames in `out/glbench-test/a/` are the tests' OSMesa references. `tests/unit/test_glb.c` checks the
 256-vertex spans, the DXT1 encoder and the procedural images (the normal map
 among them).
 
@@ -242,11 +264,87 @@ extension). GF2H16 and GF2HLT run only there, so their records name the
 card's transform and lighting; GF2V16 and GF5VP run either way, so the same
 card with `DGL_TNL=0` gives the CPU's figures beside them.
 
+## The game tests
+
+Scored, a story of fixed frames each (25 a second, frame *n* a pure function
+of *n*, every frame drawn), one per tier, the GLOS Bench score's measure
+(docs/tests.md). Their content is ours (CC0), made on the host by C tools in
+`tools/gen/` into a DGKP pack (dgk's `pak.h`) that the test loads whole and
+frees once its meshes and textures are with GL.
+
+### GTOWN, Toy Town (DX6)
+
+A toy town at golden-hour dusk after Fifth Wheel's look ("Transport Tycoon x
+Ignition x Fortnite"): `tools/gen/towngen.c` lays it out, `gtmesh.c` builds it
+(rounded lofts, prisms, cones and blobs for the props and vehicles, walls of
+facade bays), `gtpaint.c` paints its textures, `gtbake.c` lights it, and
+`src/glbench/gtown.h` is the plan and the pack's layout both sides share.
+
+- **The town**: 3 x 3 blocks of 52 m round a cobbled square with a fountain,
+  benches, flower beds, trees and lamps; the church north of it (nave, clock
+  tower at the square, spire); twelve shops facing the square (gables to the
+  street, striped awnings, signs: BAKERY, CAFE, TOYS...); 36 houses (plaster
+  in eight pastel tints or brick, pitched roofs in seven colours, chimneys,
+  door canopies, front gardens with paths and picket fences or hedges); a
+  ring road; meadows rolling up into low hills; lollipop and cone trees in
+  the gardens, the square, the churchyard and the fields. Kerbs, pavements, junctions, bold road markings.
+- **Textures** (256x256 at most, mipmapped, bilinear): grass, asphalt with its
+  markings, paving, cobbles, roof tiles (tinted), a house facade atlas and a
+  civic one (bays two storeys tall: windows with frames, glazing bars and
+  curtains, doors, shop fronts with goods, the church's stained glass, clock
+  and door), a props atlas (leaves, bark, wood, the fence's cut-out, awnings,
+  signs, a wheel's hub, glass), a glow, a shadow blob and a cloud.
+- **Light**, baked by a small ray tracer over every shadow caster: the sky's
+  light by what a surface sees of it (ambient occlusion, a warm bounce from
+  the ground), the sun 17 degrees up in the west-south-west by eight jittered
+  rays (long soft shadows), the 20 lamps' pools, lit windows' and shop
+  windows' glow on the pavements; on the walls lit windows glow whatever
+  falls on them. Into 13 lightmap pages (the 9 blocks' at 256x256, the four
+  strips round the ring road's at 256x64) for the ground, walls and roofs; into
+  vertex colours for the props and the land outside. Warm sun, cool
+  lavender shade, no darker than about half.
+- **Drawing**: per cell (the 9 blocks, the 4 strips, 4 quarters of land, the
+  sky), frustum-culled: each lightmapped batch with its base texture on unit
+  0 and the cell's page on unit 1, both `GL_MODULATE` over the vertex colour
+  (a tint): the G400's combiner. One texture unit (the base tier, `floor`):
+  the same batches, then the lightmap pass `GL_DST_COLOR, GL_ZERO` with depth
+  writes off and the fog's colour white (so the haze is applied once). The
+  props: the props atlas over baked colours, alpha-tested cut-outs, near and
+  far models by the cell's distance (42 m). Linear fog in the horizon's
+  colour from 100 m (thinning as the camera rises), on only for cells reaching
+  past its start (a fogged triangle leaves the Matrox's WARP for its fog
+  slicing). The sky (a gradient dome with far hills and soft clouds) round
+  the eye; the sun, lamps, headlights, their pools on the road and tail lamps
+  as additive sprites; a soft shadow under each vehicle (`GL_DST_COLOR`).
+- **Traffic**: 13 toy cars and a bus, each on a lane round a block
+  (clockwise, the block on its right) or round the ring road (the other way,
+  its outer lane), so no two lanes cross; built from the pack's models each
+  frame on the CPU (big wheels spinning and the front ones steering), lit by
+  the same sun and sky as the bake, darker in the buildings' shadows (a sun
+  map of the ground), with a plastic glint; plainer models past 45 m, no
+  wheels past 110 m.
+- **The story** (875 frames, 35 s): following the yellow car round the square
+  at street level past the church and the shop row (0-12 s), swinging round
+  the square to the fountain and the church across it (12-21 s), up to the
+  clock tower (21-27 s), rising into an overview of the town from the
+  south-west (27-35 s). Catmull-Rom keys every 2 s, the chase blended in.
+  Frame 450 is the fixed frame.
+- **Budget** (a Pentium II 400 with a G400: DOS-GL about 9,000 cycles a
+  triangle): about 5,100 triangles and 70 draws a frame over the story, at
+  most about 7,100 and 105 (the rise into the overview); the T line's
+  `tris_frame` is the average, its note `draws`, `draws_max`, `tris_max` and
+  `passes`. `GTOWN_LOG=1` logs each frame's (`GT-FRAME`).
+- The higher tiers draw it the same way: the test is the DX6 tier's.
+
+Its review frames: `--story-shots 75,240,330,450,560,650,760,874`.
+
 ## The registry
 
 GLBENCH's tests are rows of `src/core/tests.json` with `"prog": "glbench"`
-(groups too) and a `tier`. `tools/registry.py gen OUT --prog glbench` writes
-GLBENCH's header (`build/gen/glbench/registry.h`, with `DB_TIER` rows); the
+(groups too) and a `tier` (and a `floor` where a fallback runs it lower);
+`weight` scores the game tests (group `game`). `tools/registry.py gen OUT
+--prog glbench` writes GLBENCH's header (`build/gen/glbench/registry.h`, with
+`DB_TIER` and `DB_FLOOR` rows); the
 default header (BENCHG, BENCHGL, DBMENU) holds the other rows only, as
 before. `registry.py list SEL --prog glbench` lists a selection. A test's code
 is a `test_impl` (`src/core/reg.h`, shared with BENCHG and BENCHGL) in

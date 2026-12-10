@@ -53,7 +53,8 @@ NUMERIC = re.compile(r"^-?\d+(\.\d+)?$")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import registry  # noqa: E402
 
-GROUPS = [(g["id"], g["title"]) for g in registry.load()["groups"]] + [("game", registry.group_title("game"))]
+GROUPS = [(g["id"], g["title"]) for g in registry.load()["groups"]]
+GROUPS += [] if any(g == "game" for g, _ in GROUPS) else [("game", registry.group_title("game"))]
 
 
 def primary(test):
@@ -84,7 +85,7 @@ def score_rec(s):
 def rescore(s, tests, weights=None):
     """Problems with an S record against its run's T records (same run and mode), as text."""
     fps = {t["test"]: t.get("fps") for t in tests if t.get("status") == "ok"}
-    got = registry.score(fps, weights)
+    got = registry.score(fps, weights, "glbench" if s.get("prog") == "GLBENCH" else "dosbench")
     probs = []
     if s.get("scorever") != registry.load()["score"]["scorever"]:
         return ["scorever %s, the registry's is %s: recomputation skipped" %
