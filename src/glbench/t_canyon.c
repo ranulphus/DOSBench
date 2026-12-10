@@ -842,6 +842,7 @@ typedef struct place {
     float rot[9];                           /* a part's own turn before it (rows), and its place on the model */
     float part_at[3], scale;
     float sun, sky, spec, view[3];
+    float wrap;                             /* light wrapped round to the side away from the sun (0 none) */
 } place;
 
 static void place_frame(place *p, const float *at, const float *fwd, const float *up)
@@ -882,7 +883,16 @@ static int append(r_mesh *d, const cmodel *m, const place *pl)
         }
         o->uv0[0] = v->uv0[0], o->uv0[1] = v->uv0[1];
         o->uv1[0] = o->uv1[1] = 0;
-        light_at(o->nrm, pl->sun, pl->sky, light);
+        if (pl->wrap > 0) {             /* (the sun's light wrapped part way round: the far side not in deep shade) */
+            float nw[3], l = 0;
+            for (j = 0; j < 3; j++)
+                nw[j] = o->nrm[j] + L[j] * pl->wrap, l += nw[j] * nw[j];
+            l = 1.0f / (sqrtf(l) + 1e-6f);
+            for (j = 0; j < 3; j++)
+                nw[j] *= l;
+            light_at(nw, pl->sun, pl->sky, light);
+        } else
+            light_at(o->nrm, pl->sun, pl->sky, light);
         if (pl->spec > 0 && v->rgba[3] == 1) {  /* the dope's sheen */
             spec = o->nrm[0] * hx + o->nrm[1] * hy + o->nrm[2] * hz;
             spec = spec > 0 ? spec : 0;
@@ -997,6 +1007,7 @@ static void build_train(canyon *s, float time, const float pl[6][4], float *stac
         place_frame(&pc, c, f, up);
         pc.sun = maxf(sun_at(s, c), 0.9f);   /* (up on the bench and the trestle: the high sun) */
         pc.sky = maxf(sky_at(c), 0.85f);
+        pc.wrap = 0.8f;                 /* (its livery bright on the side the camera sees, too) */
         append(&s->dyn, m, &pc);
     }
 }

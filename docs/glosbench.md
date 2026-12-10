@@ -483,7 +483,8 @@ GLBENCH alike.
   sunlit rock's warm bounce into what the sky can't reach. Into the vertex
   colours (MODULATE with the texture): orange-red sunlit walls, cool violet shadows. The craft, the train and the hawks are lit the
   same way on the CPU each frame, in the canyon's shadow where the ground grid's
-  height of sun says so, the craft's dope with a glint.
+  height of sun says so, the craft's dope with a glint, the train's sides in the
+  sun's light wrapped part way round (its livery bright from either side).
 - **Drawing (the DX5 way)**: one pass a surface on one texture unit, MODULATE
   over the vertex colours, the same picture at every tier. No GL fog (it costs
   the Matrox cards CPU): past 650 m the vertex colours are drawn towards the
