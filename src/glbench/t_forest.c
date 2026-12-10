@@ -514,8 +514,8 @@ static void spray_make(forest *s)
     int k, c;
 #define RND() (r = r * 1664525u + 1013904223u, (float)(r >> 8) / 16777216.0f)
     for (k = 0; k < NSPRAY; k++) {
-        const float *fl = gf_falls[k % GF_NFALLS];
-        float x = fl[0] - 0.25f - 1.1f * RND(), p[3], vel[3], size = (0.25f + 0.35f * RND()) * (0.6f + 0.4f * fl[1]), ph = RND();
+        const float *fl = gf_falls[k % 5 < 3 ? 1 : k % 5 == 3 ? 0 : 2];
+        float x = fl[0] - 0.25f - 1.8f * RND(), p[3], vel[3], size = (0.12f + 0.16f * RND()) * (0.6f + 0.4f * fl[1]), ph = RND();
         p[0] = x, p[1] = gf_floor_y(fl[0] - 1.0f) - GF_WATER_DROP + 0.15f * RND(), p[2] = gf_stream_z(x) + (RND() * 2 - 1) * 1.9f;
         vel[0] = -(0.4f + 0.9f * RND()), vel[1] = (0.35f + 0.8f * RND()) * fl[1], vel[2] = (RND() * 2 - 1) * 0.3f;
         for (c = 0; c < 4; c++) {
@@ -870,6 +870,7 @@ static void set_env(const view *v)
     venv(14, v->up[0], v->up[1], v->up[2], 0);
     venv(15, t * 0.10f, 0.0f, t * 0.30f, t * 0.02f);  /* (the stream flows west: its ripples go with it) */
     venv(16, TREE_MID - CARD_GROW, 1.0f / CARD_GROW, 0, 0);
+    venv(19, t * 1.6f, 0, 0, 0);
     venv(20, GF_SUNC_R * SHAFT_GAIN, GF_SUNC_G * SHAFT_GAIN, GF_SUNC_B * SHAFT_GAIN, 0);
     {                                   /* the mist at the eye's height over its plane */
         float he = v->eye[1] - GF_MIST_SLOPE * v->eye[0] - GF_MIST_Y0, e = -he / GF_MIST_FALL;
@@ -882,7 +883,8 @@ static void set_env(const view *v)
     for (i = 0; i < 4; i++)
         fenv(4 + i, off[i][0] * 1.25f / SHADOW_N, off[i][1] * 1.25f / SHADOW_N, 0, 0);
     fenv(8, K, 1.0f + kbias, 0.25f, 0);
-    fenv(9, 0.22f, 0.15f, 0.07f, 0);      /* the stream's body: tea */
+    fenv(9, 0.07f, 0.10f, 0.085f, 0);     /* the stream's body: cool, a hint of green-brown */
+    fenv(18, 0.065f, 0.075f, 0.07f, 0);   /* the fill under every surface's light: nothing goes black */
     fenv(10, 0.50f, 0.62f, 0.18f, 0);
     fenv(11, cool[0], cool[1], cool[2], 0);
     fenv(12, warm[0] - cool[0], warm[1] - cool[1], warm[2] - cool[2], 0);
@@ -1267,7 +1269,7 @@ static void main_pass(forest *s, view *v)
     bind(s, 1, s->tex[GF_T_GRASS]);
     bind(s, 2, s->tex[GF_T_LITTER]);
     bind(s, 3, s->tex[GF_T_MOSS]);
-    bind(s, 4, s->tex[GF_T_ROCK]);
+    bind(s, 4, s->tex[GF_T_PEBBLE]);
     bind(s, 5, s->tex[GF_T_GROUND_N]);
     bind(s, 6, s->shadow.tex);
     draw_static(s, v, v->pn, GF_M_GROUND, 0);
@@ -1329,6 +1331,15 @@ static void main_pass(forest *s, view *v)
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);        /* (premultiplied: the bed shows through, tinted) */
     r_depth(1, 0);
     draw_static(s, v, v->pn, GF_M_WATER, 0);
+    r_cull(0);                                          /* the falls' sheets of water, streaming */
+    use(s, GF_VP_FALL, GF_FP_FALL);
+    bind(s, 0, s->tex[GF_T_STREAK]);
+    bind(s, 1, s->shadow.tex);
+    draw_static(s, v, v->pn, GF_M_FALL, 0);
+    use(s, GF_VP_MIST, GF_FP_MIST);                     /* mist banks low over the stream */
+    bind(s, 0, s->tex[GF_T_CLOUD]);
+    draw_static(s, v, v->pf, GF_M_MIST, 0);
+    r_cull(1);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);  /* (the cache's alpha blend again) */
     mark(s, CAT_WATER);
     /* spray over the falls, the light shafts in the mist, motes in the sun, birds overhead */

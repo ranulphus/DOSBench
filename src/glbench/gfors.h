@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 #define GF_PACK         "GFORS.PAK"
-#define GF_VERSION      2
+#define GF_VERSION      3
 #define GF_FRAMES       1000            /* the story: 40 s at 25 frames a second */
 #define GF_FPS          25.0f
 
@@ -103,6 +103,9 @@ enum {
     GF_T_SKYMAP,                /* the sky and the banks seen from the water, upper hemisphere, 256 x 256 */
     GF_T_CANOPY,                /* the far forest's roof from above, 256 x 256 RGB */
     GF_T_MOTE,                  /* a soft dot (the motes, the birds' blur), 32 x 32 RGBA */
+    GF_T_STREAK,                /* falling water's streaks, 64 x 256 RGBA, tiling (v along the fall) */
+    GF_T_CLOUD,                 /* a soft billow of mist, 128 x 128 RGBA (the mist banks) */
+    GF_T_PEBBLE,                /* the stream's bed and screes: pebbles in sand, 512 x 512 RGB */
     GF_T_COUNT
 };
 enum { GF_IMG_MIPMAP = 1, GF_IMG_CUTOUT = 2, GF_IMG_CLAMP = 4, GF_IMG_NORMAL = 8, GF_IMG_DXT = 16 };
@@ -134,6 +137,9 @@ enum {
     GF_M_FARCARD,               /* far trees on the ridges: cards from the foliage atlas */
     GF_M_SKY,                   /* the dome round the eye */
     GF_M_LEAFY,                 /* static cut-out foliage: ivy on the chapel, grass on its walls' tops */
+    GF_M_FALL,                  /* the falls' sheets of water: GF_T_STREAK scrolling down them (uv.v along the fall,
+                                   aux.x its speed), the vertex alpha their thickness (fading at their sides) */
+    GF_M_MIST,                  /* mist banks low over the stream and in the hollows: GF_T_CLOUD, lit by the sun */
     GF_M_TREECARD,              /* the trees past GF_TREE_MID: two crossed cards each from the foliage atlas, a
                                    chunk's in one mesh; a card's vertex is its tree's foot (pos) and its corner's
                                    offset from it (aux xyz), which the vertex program shrinks to nothing nearer */

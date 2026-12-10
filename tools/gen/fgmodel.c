@@ -200,7 +200,7 @@ static void spruce(int lod)
             float az = az0 + (float)k / nb * 2 * FG_PI + rng_range(&r, -0.3f, 0.3f), droop = 0.25f + 0.25f * (1 - t);
             float out[3] = { cosf(az), 0, sinf(az) }, base[3] = { out[0] * 0.15f, y, out[2] * 0.15f }, mid[3], tip[3];
             float side[3], ph = rng_f(&r), len = L * rng_range(&r, 0.85f, 1.1f);
-            int j, half;
+            int j, hk;
             v3(mid, out[0] * len * 0.5f, y - droop * len * 0.25f, out[2] * len * 0.5f);
             v3(tip, out[0] * len, y - droop * len * 0.3f + 0.15f * len * (1 - t), out[2] * len);
             if (!lod && t < 0.6f) {
@@ -212,9 +212,11 @@ static void spruce(int lod)
             }
             cross3(side, out, UP);
             norm3(side);
-            for (half = 0; half < (lod ? 2 : 3); half++) {     /* two cards in a shallow V along the branch, and
-                                                                     * (near) a skirt of sprays hanging under it */
-                float tilt = half == 2 ? 1.35f : (half ? 1 : -1) * 0.42f, s2[3], pts[3][3], sd[3][3], wv[3];
+            for (hk = 0; hk < (lod ? 3 : 4); hk++) {   /* two cards in a shallow V along the branch, (near) a skirt
+                                                     * of sprays hanging under it, and a card upright through it
+                                                     * (seen edge-on, the V's are strips: the upright one isn't) */
+                int half = hk < 2 ? hk : lod ? 3 : hk;
+                float tilt = half == 3 ? 1.5708f : half == 2 ? 1.35f : (half ? 1 : -1) * 0.42f, s2[3], pts[3][3], sd[3][3], wv[3];
                 float nv[3][3], tv[3] = { 0, 1, 1 };
                 float sw[3], ao[3], face[3];
                 int i;
@@ -230,6 +232,8 @@ static void spruce(int lod)
                         sd[i][j] = s2[j];
                     }
                     wv[i] = len * (lod ? 0.46f - 0.1f * tv[i] : 0.44f - 0.12f * tv[i]) + 0.3f;
+                    if (half == 3)              /* (the upright card: narrower) */
+                        wv[i] *= 0.6f;
                     if (half == 2) {            /* (the skirt: its top edge along the branch) */
                         wv[i] *= 0.55f;
                         for (j = 0; j < 3; j++)
@@ -559,23 +563,24 @@ void rock_shape(fmesh *m, const float *c, const float *rad, float yaw, int detai
                       0.12f * vn3(vt[i][0] * 4 + 3, vt[i][1] * 4, vt[i][2] * 4, seed + 1);
             float x, y, z, u[3];
             int k;
-            if (cuts) {                         /* angular: less swelling, then the cuts */
+            if (cuts) {                         /* angular: less swelling, then the cuts, each point pulled in along
+                                                 * its own direction onto the nearest plane (so no facet folds over) */
                 d = 0.86f + 0.22f * vn3(vt[i][0] * 1.3f + 7, vt[i][1] * 1.3f, vt[i][2] * 1.3f, seed) +
                     0.04f * vn3(vt[i][0] * 6 + 3, vt[i][1] * 6, vt[i][2] * 6, seed + 1);
-                for (k = 0; k < 3; k++)
-                    u[k] = vt[i][k] * d;
                 for (k = 0; k < cuts; k++) {
-                    float n[3], o, dd;
+                    float n[3], o, dn;
                     uint32_t h = seed * 31u + (uint32_t)k * 977u;
                     v3(n, hashf(h, 1) * 2 - 1, hashf(h, 2) * 1.6f - 0.45f, hashf(h, 3) * 2 - 1);
                     norm3(n);
                     o = 0.58f + 0.3f * hashf(h, 4);
-                    dd = dot3(u, n) - o;
-                    if (dd > 0)
-                        u[0] -= n[0] * dd, u[1] -= n[1] * dd, u[2] -= n[2] * dd;
+                    dn = dot3(vt[i], n);
+                    if (dn > 1e-3f && o / dn < d)
+                        d = o / dn;
                 }
-                if (u[1] < -0.35f)
-                    u[1] = -0.35f - (u[1] + 0.35f) * 0.15f;
+                if (vt[i][1] < -1e-3f && -0.35f / vt[i][1] < d)     /* (a flat foot) */
+                    d = -0.35f / vt[i][1];
+                for (k = 0; k < 3; k++)
+                    u[k] = vt[i][k] * d;
                 x = u[0] * rad[0], y = u[1] * rad[1], z = u[2] * rad[2];
             } else {
                 x = vt[i][0] * rad[0] * d, y = vt[i][1] * rad[1] * d, z = vt[i][2] * rad[2] * d;
@@ -744,7 +749,10 @@ static float opening_top(const opening *o, float dist)
 }
 
 /* a quad p[4] (in order round it) wound to face n; uv per corner; ao by height over ybase; moss on it */
-static void quadn(fmesh *m, const float (*p)[3], const float *n, const float (*uv)[2], float ybase, float moss)
+/* the same weathered: its top corners (2, 3) darkened by streak (rain running down from a wall's top or a sill), its
+ * corners near the ground green and dark (damp, moss) */
+static void quadw(fmesh *m, const float (*p)[3], const float *n, const float (*uv)[2], float ybase, float moss,
+                  float streak)
 {
     float e1[3], e2[3], c[3];
     int k, b = m->nv;
@@ -752,14 +760,21 @@ static void quadn(fmesh *m, const float (*p)[3], const float *n, const float (*u
         e1[k] = p[1][k] - p[0][k], e2[k] = p[3][k] - p[0][k];
     cross3(c, e1, e2);
     for (k = 0; k < 4; k++) {
-        float ao = 0.62f + 0.38f * smoothstepf(ybase, ybase + 1.6f, p[k][1]);
-        int vi = fm_v(m, p[k], n, rgba_of(1, 1, 1, ao), uv[k][0], uv[k][1]);
+        float ao = 0.62f + 0.38f * smoothstepf(ybase, ybase + 1.6f, p[k][1]), d = k >= 2 ? 1 - streak : 1.0f;
+        float base = 1 - smoothstepf(ybase + 0.1f, ybase + 0.9f, p[k][1]);
+        int vi = fm_v(m, p[k], n, rgba_of(d * (1 - 0.32f * base), d * (1 - 0.18f * base), d * (1 - 0.42f * base), ao),
+                      uv[k][0], uv[k][1]);
         fm_aux(m, vi, 0, 0, 0, moss);
     }
     if (dot3(c, n) >= 0)
         fm_quad(m, b, b + 1, b + 2, b + 3);
     else
         fm_quad(m, b, b + 3, b + 2, b + 1);
+}
+
+static void quadn(fmesh *m, const float (*p)[3], const float *n, const float (*uv)[2], float ybase, float moss)
+{
+    quadw(m, p, n, uv, ybase, moss, 0);
 }
 
 /* intervals: up to 4 [lo, hi) pieces */
@@ -834,13 +849,15 @@ static void ruin_wall(fmesh *m, fmesh *leafy, const float *a, const float *b, fl
             float ya = col[i].lo[k], yb = col[i].hi[k], q[4][3], uv[4][2], n[3], tn[3];
             int side, istop = k == col[i].n - 1 && yb >= fmaxf(hb[i], hb[i + 1]) - 1e-3f;
             float y0e = istop ? hb[i] : yb, y1e = istop ? hb[i + 1] : yb;       /* (the top piece slopes) */
-            for (side = -1; side <= 1; side += 2) {     /* the faces */
+            for (side = -1; side <= 1; side += 2) {     /* the faces: rain streaks down from their tops */
+                float st = (0.12f + 0.35f * hashf(seed + (uint32_t)side, (uint32_t)(s0 * 41.0f + 3))) *
+                           (k < col[i].n - 1 ? 1.4f : 1.0f);
                 P(q[0], s0, side * T * 0.5f, ya), P(q[1], s1, side * T * 0.5f, ya);
                 P(q[2], s1, side * T * 0.5f, y1e), P(q[3], s0, side * T * 0.5f, y0e);
                 uv[0][0] = uv[3][0] = (uoff + s0) * 0.5f, uv[1][0] = uv[2][0] = (uoff + s1) * 0.5f;
                 uv[0][1] = uv[1][1] = -ya * 0.5f, uv[2][1] = -y1e * 0.5f, uv[3][1] = -y0e * 0.5f;
                 v3(n, nn[0] * side, 0, nn[2] * side);
-                quadn(m, (const float (*)[3])q, n, (const float (*)[2])uv, y0, 0.3f);
+                quadw(m, (const float (*)[3])q, n, (const float (*)[2])uv, y0, 0.3f, clampf(st, 0, 0.6f));
             }
             P(q[0], s0, -T * 0.5f, y0e), P(q[1], s1, -T * 0.5f, y1e), P(q[2], s1, T * 0.5f, y1e), P(q[3], s0, T * 0.5f, y0e);
             uv[0][0] = uv[3][0] = (uoff + s0) * 0.5f, uv[1][0] = uv[2][0] = (uoff + s1) * 0.5f;
@@ -991,31 +1008,59 @@ static void gravestone(fmesh *m, const float *foot, float yaw, float w, float h,
     }
 }
 
-/* ivy: a patch of cards flat on a wall's face (centre c, the face's normal n, along it ax), size about sz */
-static void ivy_patch(fmesh *leafy, const float *c, const float *n, const float *ax, float sz, rng *r)
+/* ivy climbing a wall's face from the ground: a card from the foot (the cell's bottom at the ground) up to h, a second
+ * above it for a tall one, each turned a little about the wall's normal (ragged), standing just off the face */
+static void ivy_climb(fmesh *leafy, const float *foot, const float *n, const float *ax, float h, float w, rng *r)
 {
     const float *cell = fa_cells[GF_FA_IVY];
-    int k, q;
-    for (k = 0; k < 4; k++) {
-        float a = rng_f(r) * 2 * FG_PI, hw = sz * rng_range(r, 0.3f, 0.5f), hh = sz * rng_range(r, 0.3f, 0.55f);
-        float u[3], v[3], cc[3], off = 0.03f + 0.02f * k, nrm[3];
-        int b = leafy->nv, j;
+    float y = 0, hh = h > 2.4f ? h * 0.6f : h;
+    int k, q, j;
+    for (k = 0; k < (h > 2.4f ? 2 : 1); k++) {
+        float a = rng_range(r, -0.18f, 0.18f), u[3], v[3], cc[3], off = 0.04f + 0.02f * k, nrm[3], ww = w * (k ? 0.75f : 1.0f);
+        int b = leafy->nv;
         for (j = 0; j < 3; j++) {
             u[j] = ax[j] * cosf(a) + UP[j] * sinf(a);
             v[j] = -ax[j] * sinf(a) + UP[j] * cosf(a);
-            cc[j] = c[j] + n[j] * off + ax[j] * rng_range(r, -0.3f, 0.3f) * sz + UP[j] * rng_range(r, -0.3f, 0.3f) * sz;
+            cc[j] = foot[j] + n[j] * off + UP[j] * y + ax[j] * rng_range(r, -0.15f, 0.15f);
             nrm[j] = n[j] + UP[j] * 0.3f;
         }
         norm3(nrm);
         for (q = 0; q < 4; q++) {
-            float su = q == 1 || q == 2 ? 1.0f : -1.0f, sv = q >= 2 ? 1.0f : -1.0f, p[3];
+            float su = q == 1 || q == 2 ? 1.0f : -1.0f, top = q >= 2 ? 1.0f : 0.0f, p[3];
             int vi;
             for (j = 0; j < 3; j++)
-                p[j] = cc[j] + u[j] * hw * su + v[j] * hh * sv;
-            vi = fm_v(leafy, p, nrm, leaf_tint(r, 0.9f, 0.92f, 0.85f) | 0xFFu, su < 0 ? cell[0] : cell[2], sv < 0 ? cell[3] : cell[1]);
+                p[j] = cc[j] + u[j] * ww * 0.5f * su + v[j] * (top * hh - 0.08f);
+            vi = fm_v(leafy, p, nrm, leaf_tint(r, 0.92f, 0.94f, 0.88f) | 0xFFu, su < 0 ? cell[0] : cell[2],
+                      top > 0 ? cell[1] : cell[3]);
             fm_aux(leafy, vi, 0, 0, 0, 0);
         }
         fm_quad(leafy, b, b + 1, b + 2, b + 3);
+        y += hh * 0.75f;
+        hh = h - y + 0.2f;
+    }
+}
+
+/* grass and nettles along a wall's foot from a to b (on the ground), out on the side n */
+static void wall_weeds(fmesh *leafy, const float *a, const float *b, const float *n, float (*ground)(float, float), rng *r)
+{
+    float ax[3] = { b[0] - a[0], 0, b[2] - a[2] }, len = norm3(ax), s;
+    for (s = 0.2f; s < len - 0.2f; s += rng_range(r, 0.45f, 0.9f)) {
+        float p[3], d[3] = { 0, 1, 0 }, gn[3] = { n[0] * 0.3f, 1, n[2] * 0.3f }, h, rot_ = rng_range(r, -0.3f, 0.3f), sd[3];
+        int nettle = rng_f(r) < 0.3f, j;
+        for (j = 0; j < 3; j++)
+            p[j] = a[j] + ax[j] * s + n[j] * rng_range(r, 0.12f, 0.35f);
+        p[1] = ground(p[0], p[2]) - 0.04f;
+        norm3(gn);
+        v3(sd, ax[0] * cosf(rot_) + n[0] * sinf(rot_), 0, ax[2] * cosf(rot_) + n[2] * sinf(rot_));
+        h = nettle ? rng_range(r, 0.5f, 0.85f) : rng_range(r, 0.25f, 0.45f);
+        card(leafy, p, d, sd, h, nettle ? h * 0.8f : rng_range(r, 0.6f, 1.0f), gn,
+             fa_cells[nettle ? GF_FA_GRASS1 : (rng_f(r) < 0.3f ? GF_FA_SWARD1 : GF_FA_SWARD0)], ALONG_V,
+             rgba_of(0.95f, 0.95f, 0.9f, 1), 0, 0, 0.6f, 1.0f, 0);
+        if (nettle) {                           /* (crossed) */
+            v3(sd, -sd[2], 0, sd[0]);
+            card(leafy, p, d, sd, h, h * 0.8f, gn, fa_cells[GF_FA_GRASS1], ALONG_V, rgba_of(0.95f, 0.95f, 0.9f, 1), 0, 0,
+                 0.6f, 1.0f, 0);
+        }
     }
 }
 
@@ -1090,28 +1135,50 @@ void chapel_add(fmesh *m, fmesh *wood, fmesh *leafy, float cx, float cy, float c
             gravestone(m, f, yaw + FG_PI * 0.5f + gs[k][4] * 0.5f, gs[k][2], gs[k][3], 0.12f, gs[k][4]);
         }
     }
-    {                                           /* ivy on the north wall's outside and the west gable's */
-        float n[3], ax[3], c[3];
-        for (k = 0; k < 9; k++) {
-            float s = rng_range(&r, -6.0f, 6.0f), y = rng_range(&r, 0.4f, 2.4f);
-            if (s > -0.7f && s < 3.0f && y > 1.0f)      /* (the gap in it) */
+    {                                           /* ivy climbing from the ground: the north wall, the gables */
+        float n[3], ax[3], f[3];
+        for (k = 0; k < 6; k++) {
+            float sx = -5.6f + k * 2.1f + rng_range(&r, -0.5f, 0.5f);
+            if (sx > -0.4f && sx < 3.2f)        /* (the gap in it) */
                 continue;
             v3(n, sa, 0, -ca), v3(ax, ca, 0, sa);
-            LOC(c, s, cy + y, -W * 0.5f);
-            ivy_patch(leafy, c, n, ax, rng_range(&r, 0.9f, 1.6f), &r);
+            LOC(f, sx, 0, -W * 0.5f);
+            f[1] = ground(f[0], f[2]);
+            ivy_climb(leafy, f, n, ax, rng_range(&r, 1.6f, 3.4f), rng_range(&r, 1.5f, 2.2f), &r);
         }
-        for (k = 0; k < 4; k++) {               /* and up the east gable's corners */
-            float s = (k & 1 ? 1.0f : -1.0f) * rng_range(&r, 2.3f, 3.1f), y = rng_range(&r, 0.4f, 2.0f);
+        for (k = 0; k < 2; k++) {               /* the east gable's corners */
             v3(n, ca, 0, sa), v3(ax, -sa, 0, ca);
-            LOC(c, L * 0.5f, cy + y, s);
-            ivy_patch(leafy, c, n, ax, rng_range(&r, 0.9f, 1.4f), &r);
+            LOC(f, L * 0.5f, 0, (k ? 1.0f : -1.0f) * rng_range(&r, 2.4f, 3.0f));
+            f[1] = ground(f[0], f[2]);
+            ivy_climb(leafy, f, n, ax, rng_range(&r, 1.8f, 3.4f), rng_range(&r, 1.0f, 1.4f), &r);
         }
-        for (k = 0; k < 6; k++) {
-            float s = rng_range(&r, -3.0f, 3.0f), y = rng_range(&r, 0.4f, 3.2f);
+        for (k = 0; k < 3; k++) {               /* the west gable */
             v3(n, -ca, 0, -sa), v3(ax, -sa, 0, ca);
-            LOC(c, -L * 0.5f, cy + y, s);
-            ivy_patch(leafy, c, n, ax, rng_range(&r, 0.9f, 1.5f), &r);
+            LOC(f, -L * 0.5f, 0, -2.8f + k * 2.6f + rng_range(&r, -0.4f, 0.4f));
+            if (fabsf(-2.8f + k * 2.6f) < 0.8f)
+                continue;
+            f[1] = ground(f[0], f[2]);
+            ivy_climb(leafy, f, n, ax, rng_range(&r, 1.6f, 3.6f), rng_range(&r, 1.1f, 1.6f), &r);
         }
+    }
+    {                                           /* grass and nettles along the walls' feet, both sides */
+        static const float wl[4][4] = { { -1, -1, 1, -1 }, { -1, 1, 1, 1 }, { 1, -1, 1, 1 }, { -1, -1, -1, 1 } };
+        int side;
+        for (k = 0; k < 4; k++)
+            for (side = -1; side <= 1; side += 2) {
+                float a[3], b[3], n[3], dx, dz, l;
+                LOC(a, wl[k][0] * (L - T) * 0.5f, 0, wl[k][1] * (W - T) * 0.5f);
+                LOC(b, wl[k][2] * (L - T) * 0.5f, 0, wl[k][3] * (W - T) * 0.5f);
+                dx = b[0] - a[0], dz = b[2] - a[2], l = sqrtf(dx * dx + dz * dz);
+                v3(n, -dz / l * side, 0, dx / l * side);
+                {
+                    float o = T * 0.5f, a2[3], b2[3];
+                    int j;
+                    for (j = 0; j < 3; j++)
+                        a2[j] = a[j] + n[j] * o, b2[j] = b[j] + n[j] * o;
+                    wall_weeds(leafy, a2, b2, n, ground, &r);
+                }
+            }
     }
 #undef LOC
 }

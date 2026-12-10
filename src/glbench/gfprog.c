@@ -271,6 +271,9 @@ static const char vp_far[] =
     VP_POS VP_MIST
     "MUL result.texcoord[0].xy, wp.xzzz, 0.034;\n"
     "MOV result.texcoord[1], iu;\n"
+    "MUL t.xy, wp.xzzz, 0.0123;\n"
+    "MAD result.texcoord[3].x, wp.z, 0.0071, t.x;\n"
+    "MAD result.texcoord[3].y, wp.x, -0.0071, t.y;\n"
     "MOV result.texcoord[2].xyz, in;\n"
     "MOV result.texcoord[2].w, f.x;\n"
     "MOV result.color, ic;\n"
@@ -429,7 +432,7 @@ static const char vp_spray[] =
     "SUB t.w, 1.0, t.x;\n"
     "MUL t.w, t.w, t.x;\n"
     "MUL t.w, t.w, 4.0;\n"
-    "MUL result.color, { 0.16, 0.17, 0.18, 1.0 }, t.w;\n"
+    "MUL result.color, { 0.09, 0.095, 0.10, 1.0 }, t.w;\n"
     "MOV result.texcoord[0], iu;\n"
     "END\n";
 
@@ -447,6 +450,42 @@ static const char vp_sleaf[] =
     "MUL t.x, t.x, t.x;\n"
     "MAD result.texcoord[3].x, t.x, 0.6, 0.05;\n"
     "MOV result.color, ic;\n"
+    "END\n";
+
+/* the falls' sheets: placed as they are, their streaks scrolling down (uv.y by the time and the sheet's speed, ia.x);
+ * their alpha the vertex's; lit by the sky and the sun through them */
+static const char vp_fall[] =
+    VP_HEAD
+    "PARAM fl = program.env[19];\n"
+    "MOV wp, ip;\n"
+    VP_POS VP_SHADOW VP_MIST
+    "MUL t.x, fl.x, ia.x;\n"
+    "SUB result.texcoord[0].y, iu.y, t.x;\n"
+    "MOV result.texcoord[0].x, iu.x;\n"
+    "MOV result.texcoord[2].xyz, in;\n"
+    "MOV result.texcoord[2].w, f.x;\n"
+    "DP3 t.x, v, sun;\n"
+    "MAX t.x, t.x, 0.0;\n"
+    "MAD result.texcoord[3].x, t.x, 0.8, 0.2;\n"
+    "MOV result.color, ic;\n"
+    "END\n";
+
+/* mist banks: lying flat, faded where seen edge-on and close to, their colour the mist's (warmer towards the sun) */
+static const char vp_mist[] =
+    VP_HEAD
+    "MOV wp, ip;\n"
+    VP_POS VP_SHADOW VP_MIST
+    "MAD t.xyz, md, t.y, mc;\n"
+    "ABS d.x, v.y;\n"
+    "MAD d.x, d.x, 3.0, -0.12;\n"
+    "MAD d.y, d.z, 0.033, -0.55;\n"
+    "MIN d.xy, d, 1.0;\n"
+    "MAX d.xy, d, 0.0;\n"
+    "MUL d.x, d.x, d.y;\n"
+    "MUL d.x, d.x, ic.w;\n"
+    "MOV t.w, 1.0;\n"
+    "MUL result.color, t, d.x;\n"
+    "MOV result.texcoord[0], iu;\n"
     "END\n";
 
 /* ---- Fragment programs ---------------------------------------------------------------------------------------- */
@@ -497,6 +536,7 @@ static const char fp_ground[] =
     "ATTRIB sc = fragment.texcoord[1];\n"
     "ATTRIB nf = fragment.texcoord[2];\n"
     "ATTRIB mu = fragment.texcoord[3];\n"
+    "PARAM fill = program.env[18];\n"
     FP_LIGHT FP_TAPS
     "TEMP a, b, c, d, m, n, s0, s1, s2, s3, q, l;\n"
     "TEX a, uv, texture[1], 2D;\n"
@@ -523,6 +563,7 @@ static const char fp_ground[] =
     "MUL l.y, l.y, l.z;\n"
     "MAD l.w, n.y, 0.5, 0.5;\n"
     "LRP a.xyz, l.w, sky, gnd;\n"
+    "ADD a.xyz, a, fill;\n"
     "MAD a.xyz, sunc, l.y, a;\n"
     "MUL b.xyz, b, a;\n"
     "MUL b.xyz, b, 1.333;\n"
@@ -538,6 +579,7 @@ static const char fp_ground_lite[] =
     "ATTRIB sc = fragment.texcoord[1];\n"
     "ATTRIB nf = fragment.texcoord[2];\n"
     "ATTRIB mu = fragment.texcoord[3];\n"
+    "PARAM fill = program.env[18];\n"
     FP_LIGHT
     "TEMP a, b, d, m, s0, l;\n"
     "TEX a, uv, texture[1], 2D;\n"
@@ -555,6 +597,7 @@ static const char fp_ground_lite[] =
     "MUL l.y, l.y, l.z;\n"
     "MAD l.w, nf.y, 0.5, 0.5;\n"
     "LRP a.xyz, l.w, sky, gnd;\n"
+    "ADD a.xyz, a, fill;\n"
     "MAD a.xyz, sunc, l.y, a;\n"
     "MUL b.xyz, b, a;\n"
     "MUL b.xyz, b, 1.333;\n"
@@ -576,6 +619,7 @@ static const char fp_solid[] =
     "ATTRIB hv = fragment.texcoord[5];\n"
     FP_LIGHT FP_TAPS
     "PARAM ex = { 40.0, 0.0, 0.0, 0.0 };\n"
+    "PARAM fill = program.env[18];\n"
     "TEMP a, nm, mo, s0, s1, s2, s3, p, q, l, h, c;\n"
     "TEX a, uv, texture[0], 2D;\n"
     "TEX nm, uv, texture[1], 2D;\n"
@@ -606,9 +650,11 @@ static const char fp_solid[] =
     "MUL h.w, h.w, l.z;\n"
     "MAD l.w, p.y, 0.5, 0.5;\n"
     "LRP c.xyz, l.w, sky, gnd;\n"
-    "MUL c.xyz, c, tint.w;\n"
+    "MAD c.xyz, c, tint.w, fill;\n"
     "MAD c.xyz, sunc, l.y, c;\n"
     "MUL a.xyz, a, c;\n"
+    "MUL l.x, uv.w, 0.16;\n"
+    "MAD a.xyz, sky, l.x, a;\n"
     "MAD a.xyz, sunc, h.w, a;\n"
     "LRP result.color.xyz, nf.w, mist, a;\n"
     "MOV result.color.w, 1.0;\n"
@@ -622,6 +668,7 @@ static const char fp_solid_lite[] =
     "ATTRIB sc = fragment.texcoord[1];\n"
     "ATTRIB nf = fragment.texcoord[2];\n"
     FP_LIGHT
+    "PARAM fill = program.env[18];\n"
     "TEMP a, s0, l, c;\n"
     "TEX a, uv, texture[0], 2D;\n"
     "TEX s0, sc, texture[3], 2D;\n"
@@ -636,7 +683,7 @@ static const char fp_solid_lite[] =
     "MUL l.y, l.y, l.z;\n"
     "MAD l.w, nf.y, 0.5, 0.5;\n"
     "LRP c.xyz, l.w, sky, gnd;\n"
-    "MUL c.xyz, c, tint.w;\n"
+    "MAD c.xyz, c, tint.w, fill;\n"
     "MAD c.xyz, sunc, l.y, c;\n"
     "MUL a.xyz, a, c;\n"
     "LRP result.color.xyz, nf.w, mist, a;\n"
@@ -655,6 +702,7 @@ static const char fp_leaf[] =
     "ATTRIB tr = fragment.texcoord[3];\n"
     FP_LIGHT FP_TAPS
     "PARAM trc = program.env[10];\n"
+    "PARAM fill = program.env[18];\n"
     "TEMP a, n, s0, s1, s2, s3, q, l, c;\n"
     "TEX a, uv, texture[0], 2D;\n"
     FP_TAP4("1")
@@ -665,10 +713,11 @@ static const char fp_leaf[] =
     "MAD_SAT l.y, l.y, 0.65, 0.35;\n"
     FP_SHADE4
     "MUL l.y, l.y, l.z;\n"
-    "MUL l.w, tr.x, l.z;\n"
+    "MAD l.w, l.z, 0.7, 0.3;\n"
+    "MUL l.w, tr.x, l.w;\n"
     "MAD c.x, n.y, 0.5, 0.5;\n"
     "LRP c.xyz, c.x, sky, gnd;\n"
-    "MUL c.xyz, c, tint.w;\n"
+    "MAD c.xyz, c, tint.w, fill;\n"
     "MAD c.xyz, sunc, l.y, c;\n"
     "MAD c.xyz, trc, l.w, c;\n"
     "MUL a.xyz, a, tint;\n"
@@ -687,6 +736,7 @@ static const char fp_leaf_lite[] =
     "ATTRIB tr = fragment.texcoord[3];\n"
     FP_LIGHT
     "PARAM trc = program.env[10];\n"
+    "PARAM fill = program.env[18];\n"
     "TEMP a, s0, l, c;\n"
     "TEX a, uv, texture[0], 2D;\n"
     "TEX s0, sc, texture[1], 2D;\n"
@@ -694,10 +744,11 @@ static const char fp_leaf_lite[] =
     "MAD_SAT l.y, l.y, 0.65, 0.35;\n"
     FP_SHADE1
     "MUL l.y, l.y, l.z;\n"
-    "MUL l.w, tr.x, l.z;\n"
+    "MAD l.w, l.z, 0.7, 0.3;\n"
+    "MUL l.w, tr.x, l.w;\n"
     "MAD c.x, nf.y, 0.5, 0.5;\n"
     "LRP c.xyz, c.x, sky, gnd;\n"
-    "MUL c.xyz, c, tint.w;\n"
+    "MAD c.xyz, c, tint.w, fill;\n"
     "MAD c.xyz, sunc, l.y, c;\n"
     "MAD c.xyz, trc, l.w, c;\n"
     "MUL a.xyz, a, tint;\n"
@@ -753,7 +804,7 @@ static const char fp_water[] =
     "DP3_SAT e.z, r, sun;\n"
     "POW e.z, e.z, ex.x;\n"
     "MUL e.z, e.z, l.z;\n"
-    "MAD e.w, foam.x, 0.42, 0.14;\n"
+    "MAD e.w, foam.x, 0.30, 0.07;\n"
     "SUB e.y, 1.0, e.x;\n"
     "MUL e.w, e.w, e.y;\n"
     "MAD l.x, l.z, 0.6, 0.4;\n"
@@ -804,7 +855,7 @@ static const char fp_water_lite[] =
     "MUL e.y, e.y, e.y;\n"
     "MUL e.x, e.x, e.y;\n"
     "MAD e.x, e.x, 0.96, 0.03;\n"
-    "MAD e.w, foam.x, 0.55, 0.12;\n"
+    "MAD e.w, foam.x, 0.30, 0.07;\n"
     "SUB e.y, 1.0, e.x;\n"
     "MUL e.w, e.w, e.y;\n"
     "MUL col.xyz, body, sunc;\n"
@@ -826,8 +877,12 @@ static const char fp_far[] =
     "ATTRIB uv = fragment.texcoord[0];\n"
     "ATTRIB nf = fragment.texcoord[2];\n"
     FP_LIGHT
-    "TEMP a, l, c;\n"
+    "TEMP a, b, l, c;\n"
     "TEX a, uv, texture[0], 2D;\n"
+    "TEX b, fragment.texcoord[3], texture[0], 2D;\n"
+    "ADD a, a, b;\n"
+    "MUL a.xyz, a, fragment.color.primary;\n"
+    "LRP a.xyz, fragment.color.primary.w, { 0.40, 0.39, 0.36, 1.0 }, a;\n"
     "DP3_SAT l.y, nf, sun;\n"
     "MAD l.w, nf.y, 0.5, 0.5;\n"
     "LRP c.xyz, l.w, sky, gnd;\n"
@@ -1008,25 +1063,72 @@ static const char fp_spray[] =
     "TEX s0, sc, texture[1], 2D;\n"
     "MAD l.x, sc.z, -sk.x, sk.y;\n"
     "MAD_SAT l.z, s0.x, sk.x, l.x;\n"
-    "MAD l.z, l.z, 1.6, 0.4;\n"
+    "MAD l.z, l.z, 0.8, 0.5;\n"
     "MUL a, c, a.w;\n"
     "MUL result.color, a, l.z;\n"
     "END\n";
 
+/* a fall's sheet: its streaks' alpha by the vertex's, white water lit by the sky, the sun through it where the
+ * shadow lets it, the mist; premultiplied */
+static const char fp_fall[] =
+    "!!ARBfp1.0\n"
+    "ATTRIB w = fragment.color.primary;\n"
+    "ATTRIB mist = fragment.color.secondary;\n"
+    "ATTRIB uv = fragment.texcoord[0];\n"
+    "ATTRIB sc = fragment.texcoord[1];\n"
+    "ATTRIB nf = fragment.texcoord[2];\n"
+    "ATTRIB tr = fragment.texcoord[3];\n"
+    FP_LIGHT
+    "PARAM fill = program.env[18];\n"
+    "TEMP a, s0, l, c;\n"
+    "TEX a, uv, texture[0], 2D;\n"
+    "TEX s0, sc, texture[1], 2D;\n"
+    FP_SHADE1
+    "MAD c.xyz, sky, 0.95, fill;\n"
+    "MUL l.w, tr.x, l.z;\n"
+    "MUL l.w, l.w, 0.6;\n"
+    "MAD c.xyz, sunc, l.w, c;\n"
+    "MUL c.xyz, c, a;\n"
+    "LRP c.xyz, nf.w, mist, c;\n"
+    "MUL c.w, a.w, w.w;\n"
+    "MUL result.color.xyz, c, c.w;\n"
+    "MOV result.color.w, c.w;\n"
+    "END\n";
+
+/* a mist bank: its billow's alpha, its colour lit by the sun where the shadow lets it; premultiplied */
+static const char fp_mist[] =
+    "!!ARBfp1.0\n"
+    "ATTRIB c = fragment.color.primary;\n"
+    "ATTRIB uv = fragment.texcoord[0];\n"
+    "ATTRIB sc = fragment.texcoord[1];\n"
+    "PARAM sk = program.env[8];\n"
+    "TEMP a, s0, l;\n"
+    "TEX a, uv, texture[0], 2D;\n"
+    "TEX s0, sc, texture[1], 2D;\n"
+    "MAD l.x, sc.z, -sk.x, sk.y;\n"
+    "MAD_SAT l.z, s0.x, sk.x, l.x;\n"
+    "LRP l.z, sc.w, l.z, 1.0;\n"
+    "MAD l.z, l.z, 0.45, 0.65;\n"
+    "MUL a.w, a.w, c.w;\n"
+    "MUL a.xyz, c, l.z;\n"
+    "MUL result.color.xyz, a, a.w;\n"
+    "MOV result.color.w, a.w;\n"
+    "END\n";
+
 static const char *const vps[GF_VP_COUNT] = { vp_ground, vp_solid, vp_bark, vp_leaf, vp_grass, vp_water, vp_far,
                                               vp_sky, vp_depth, vp_depth_inst, vp_post, vp_mote, vp_card,
-                                              vp_card_depth, vp_shaft, vp_spray, vp_sleaf };
+                                              vp_card_depth, vp_shaft, vp_spray, vp_sleaf, vp_fall, vp_mist };
 static const char *const vp_names[GF_VP_COUNT] = { "vp_ground", "vp_solid", "vp_bark", "vp_leaf", "vp_grass",
                                                    "vp_water", "vp_far", "vp_sky", "vp_depth", "vp_depth_inst",
                                                    "vp_post", "vp_mote", "vp_card", "vp_card_depth", "vp_shaft",
-                                                   "vp_spray", "vp_sleaf" };
+                                                   "vp_spray", "vp_sleaf", "vp_fall", "vp_mist" };
 static const char *const fps[GF_FP_COUNT][2] = {
     { fp_ground, fp_ground_lite }, { fp_solid, fp_solid_lite }, { fp_leaf, fp_leaf_lite }, { fp_water, fp_water_lite },
     { fp_far, NULL }, { fp_farcard, NULL }, { fp_sky, NULL }, { fp_sunmask, NULL }, { fp_blur, NULL },
-    { fp_comp, NULL }, { fp_mote, NULL }, { fp_shaft, NULL }, { fp_spray, NULL } };
+    { fp_comp, NULL }, { fp_mote, NULL }, { fp_shaft, NULL }, { fp_spray, NULL }, { fp_fall, NULL }, { fp_mist, NULL } };
 static const char *const fp_names[GF_FP_COUNT] = { "fp_ground", "fp_solid", "fp_leaf", "fp_water", "fp_far",
                                                    "fp_farcard", "fp_sky", "fp_sunmask", "fp_blur", "fp_comp",
-                                                   "fp_mote", "fp_shaft", "fp_spray" };
+                                                   "fp_mote", "fp_shaft", "fp_spray", "fp_fall", "fp_mist" };
 
 const char *gf_vp_text(int v) { return v >= 0 && v < GF_VP_COUNT ? vps[v] : NULL; }
 const char *gf_vp_name(int v) { return v >= 0 && v < GF_VP_COUNT ? vp_names[v] : "?"; }

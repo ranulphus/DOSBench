@@ -515,12 +515,20 @@ static void paint_stone(void)
                 c->ht[y * 1024 + x] = -1.5f + n;
                 continue;
             }
-            t = 0.72f + 0.42f * (float)(use & 255) / 255.0f, hue = (float)((use >> 8) & 255) / 255.0f;
-            p[0] = (0.36f + 0.06f * hue + 0.12f * n + 0.06f * g) * t;
-            p[1] = (0.36f + 0.02f * hue + 0.11f * n + 0.06f * g) * t;
-            p[2] = (0.35f - 0.02f * hue + 0.10f * n + 0.06f * g) * t;
-            if (((use >> 16) & 15) == 0)        /* a rusty one */
-                p[0] *= 1.12f, p[2] *= 0.85f;
+            t = 0.62f + 0.55f * (float)(use & 255) / 255.0f, hue = (float)((use >> 8) & 255) / 255.0f;
+            {                                   /* each stone its own: blue-grey, grey, brown, buff, dark */
+                static const float pal[5][3] = { { 0.33f, 0.35f, 0.38f }, { 0.38f, 0.37f, 0.35f }, { 0.36f, 0.30f, 0.24f },
+                                                 { 0.44f, 0.40f, 0.31f }, { 0.24f, 0.23f, 0.22f } };
+                const float *pc = pal[(use >> 16) % 5];
+                p[0] = (pc[0] + 0.03f * hue + 0.12f * n + 0.06f * g) * t;
+                p[1] = (pc[1] + 0.02f * hue + 0.11f * n + 0.06f * g) * t;
+                p[2] = (pc[2] + 0.10f * n + 0.06f * g) * t;
+            }
+            {                                   /* lichen: pale grey-green and orange crusts */
+                float li = smoothstepf(0.62f, 0.7f, fbm(u * 40, v * 40, 3, 40, 408)), lo = smoothstepf(0.7f, 0.76f, fbm(u * 55, v * 55, 2, 55, 409));
+                p[0] = lerpf(p[0], 0.58f, li * 0.35f), p[1] = lerpf(p[1], 0.60f, li * 0.35f), p[2] = lerpf(p[2], 0.50f, li * 0.35f);
+                p[0] = lerpf(p[0], 0.70f, lo * 0.45f), p[1] = lerpf(p[1], 0.48f, lo * 0.45f), p[2] = lerpf(p[2], 0.20f, lo * 0.45f);
+            }
             p[0] *= 0.78f + 0.22f * smoothstepf(0.07f, 0.2f, edge), p[1] *= 0.78f + 0.22f * smoothstepf(0.07f, 0.2f, edge);
             p[2] *= 0.78f + 0.22f * smoothstepf(0.07f, 0.2f, edge);
             c->ht[y * 1024 + x] = 2.4f * sqrtf(dome) + 1.2f * smoothstepf(0.07f, 0.16f, edge) + 0.8f * n + 0.25f * g;
@@ -588,7 +596,7 @@ static void paint_stone(void)
                     h->ht[y * 512 + x] = c->ht[y * 1024 + half * 512 + x];
                 }
             to_image(half ? GF_T_DRY : GF_T_STONE, h, 3, GF_IMG_MIPMAP | GF_IMG_DXT);
-            to_normals(half ? GF_T_DRY_N : GF_T_STONE_N, h, 1.0f);
+            to_normals(half ? GF_T_DRY_N : GF_T_STONE_N, h, half ? 1.0f : 0.55f);
         }
         cv_free(h);
     }
@@ -683,7 +691,7 @@ static void frond(cv *c, int ox, int oy, rng *r)
             float a = (sd < 0 ? FG_PI : 0) - sd * 0.32f, ex = px + cosf(a) * l, ey = py - fabsf(sinf(a)) * l * 0.55f;
             int j, nj = (int)(l / 7);
             float g = rng_f(r);
-            col4(k4, 0.11f + 0.07f * g + young * 0.7f, 0.29f + 0.09f * g + young, 0.08f + 0.03f * g, 1);
+            col4(k4, 0.13f + 0.07f * g + young * 0.7f, 0.33f + 0.09f * g + young, 0.09f + 0.03f * g, 1);
             cv_line(c, px, py, ex, ey, 1.4f, k4, 1, 1);
             for (j = 0; j < nj; j++) {          /* the pinnules along it */
                 float u = (j + 0.5f) / nj, qx = px + (ex - px) * u, qy = py + (ey - py) * u;
@@ -813,28 +821,59 @@ static void sward(cv *c, int ox, int oy, rng *r, float dry)
     }
 }
 
-/* ivy: a mat of small lobed leaves on thin stems, dark and glossy, ragged at its edges */
+/* ivy climbing from the cell's foot: a few stems branching upwards, small lobed leaves along them, dark and glossy,
+ * thinning towards the top: a ragged outline */
+static void ivy_stem(cv *c, float x, float y, float ang, float len, int depth, int ox, int oy, rng *r)
+{
+    float k4[4], x1 = x + cosf(ang) * len, y1 = y + sinf(ang) * len, cx = (x + x1) / 2 + rng_range(r, -12, 12);
+    float cy = (y + y1) / 2 + rng_range(r, -6, 6);
+    int k, n = (int)(len / 6);
+    x1 = clampf(x1, ox + 10, ox + 246), y1 = clampf(y1, oy + 6, oy + 250);
+    cv_stroke(c, x, y, cx, cy, x1, y1, depth == 0 ? 3.2f : 2.0f, 1.0f, col4(k4, 0.22f, 0.17f, 0.11f, 1), 1, 1);
+    for (k = 0; k < n; k++) {
+        float t = (k + rng_f(r)) / n, u = 1 - t, px = u * u * x + 2 * u * t * cx + t * t * x1, py = u * u * y + 2 * u * t * cy + t * t * y1;
+        float sz = rng_range(r, 12, 20) * (1.0f - 0.3f * (oy + 256 - py) / 256.0f), g = rng_f(r), tone = 0.75f + 0.5f * g;
+        float la = ang + (k & 1 ? 1.2f : -1.2f) + rng_range(r, -0.4f, 0.4f);
+        int l;
+        col4(k4, 0.07f * tone + 0.02f, 0.19f * tone + 0.03f, 0.06f * tone + 0.01f, 1);
+        for (l = 0; l < 5; l++)
+            cv_leaf(c, px, py, la + (l - 2) * 0.62f, sz * (l == 2 ? 1.0f : 0.7f), sz * 0.55f, 2, k4, 0.82f, 0, 1.0f + k * 0.01f);
+        col4(k4, 0.30f * tone, 0.42f * tone, 0.24f * tone, 0.5f);
+        cv_line(c, px, py, px + cosf(la) * sz * 0.8f, py + sinf(la) * sz * 0.8f, 0.8f, k4, 0, 0);
+    }
+    if (depth < 2)
+        for (k = 0; k < 2; k++)
+            ivy_stem(c, x1, y1, ang + (k ? 1.0f : -1.0f) * rng_range(r, 0.35f, 0.9f), len * rng_range(r, 0.5f, 0.7f), depth + 1, ox,
+                     oy, r);
+}
+
 static void ivy(cv *c, int ox, int oy, rng *r)
 {
+    int k;
+    for (k = 0; k < 6; k++)
+        ivy_stem(c, ox + 28 + k * 40 + rng_range(r, -10, 10), oy + 252, -FG_PI * 0.5f + (k - 2.5f) * 0.16f + rng_range(r, -0.3f, 0.3f),
+                 rng_range(r, 120, 170), 0, ox, oy, r);
+}
+
+/* a rough tuft with nettles: grass blades and three nettle stalks (paired, toothed leaves up an upright stem) */
+static void nettles(cv *c, int ox, int oy, rng *r)
+{
     float k4[4];
-    int k, l;
-    for (k = 0; k < 14; k++) {                  /* stems wandering across */
-        float x0 = ox + rng_f(r) * 256, y0 = oy + rng_f(r) * 256, a = rng_f(r) * 2 * FG_PI;
-        float x1 = x0 + cosf(a) * 120, y1 = y0 + sinf(a) * 120;
-        x1 = clampf(x1, ox + 4, ox + 252), y1 = clampf(y1, oy + 4, oy + 252);
-        cv_stroke(c, x0, y0, (x0 + x1) / 2 + rng_range(r, -30, 30), (y0 + y1) / 2 + rng_range(r, -30, 30), x1, y1, 2.2f,
-                  1.2f, col4(k4, 0.20f, 0.16f, 0.10f, 1), 1, 1);
-    }
-    for (k = 0; k < 230; k++) {
-        float a = rng_f(r) * 2 * FG_PI, d = sqrtf(rng_f(r)) * 118, cx = ox + 128 + cosf(a) * d, cy = oy + 128 + sinf(a) * d;
-        float sz = rng_range(r, 9, 16), g = rng_f(r), ang = rng_f(r) * 2 * FG_PI, tone = 0.75f + 0.5f * g;
-        col4(k4, 0.07f * tone + 0.02f, 0.19f * tone + 0.03f, 0.06f * tone + 0.01f, 1);
-        for (l = 0; l < 5; l++) {               /* a five-lobed leaf */
-            float la = ang + (l - 2) * 0.62f;
-            cv_leaf(c, cx, cy, la, sz * (l == 2 ? 1.0f : 0.72f), sz * 0.55f, 2, k4, 0.82f, 0, 1.0f + k * 0.01f);
+    int k, j;
+    tuft(c, ox, oy, r, 26, 0.25f);
+    for (k = 0; k < 3; k++) {
+        float bx = ox + 70 + k * 55 + rng_range(r, -12, 12), h = rng_range(r, 170, 240), lean = rng_range(r, -18, 18);
+        cv_stroke(c, bx, oy + 255, bx + lean * 0.4f, oy + 255 - h * 0.5f, bx + lean, oy + 255 - h, 3.2f, 1.6f,
+                  col4(k4, 0.20f, 0.30f, 0.12f, 1), 1, 1);
+        for (j = 0; j < 7; j++) {
+            float t = 0.2f + 0.11f * j, px = bx + lean * t, py = oy + 255 - h * t, sz = 34 * (1.05f - t * 0.7f), sd;
+            float g = rng_f(r);
+            col4(k4, 0.10f + 0.06f * g, 0.25f + 0.08f * g, 0.08f + 0.03f * g, 1);
+            for (sd = -1; sd <= 1; sd += 2) {
+                float a = (sd < 0 ? FG_PI : 0) - sd * 0.55f + (j & 1 ? 0.4f : 0);
+                cv_leaf(c, px, py, a, sz, sz * 0.55f, 0, k4, 0.8f, 1, 1.0f + j * 0.05f);
+            }
         }
-        col4(k4, 0.30f * tone, 0.42f * tone, 0.24f * tone, 0.5f);
-        cv_line(c, cx, cy, cx + cosf(ang) * sz * 0.8f, cy + sinf(ang) * sz * 0.8f, 0.8f, k4, 0, 0);
     }
 }
 
@@ -847,7 +886,7 @@ static void paint_foliage(void)
     cell_of(GF_FA_BIRCH, 2, 0), broadleaf(c, 512, 0, &r, 1);
     cell_of(GF_FA_FERN, 3, 0), frond(c, 768, 0, &r);
     cell_of(GF_FA_GRASS0, 0, 1), tuft(c, 0, 256, &r, 46, 0.06f);
-    cell_of(GF_FA_GRASS1, 1, 1), tuft(c, 256, 256, &r, 38, 0.22f);
+    cell_of(GF_FA_GRASS1, 1, 1), nettles(c, 256, 256, &r);
     cell_of(GF_FA_FLOWER0, 2, 1), flowers(c, 512, 256, &r, 0);
     cell_of(GF_FA_FLOWER1, 3, 1), flowers(c, 768, 256, &r, 1);
     cell_of(GF_FA_FAR_SPRUCE, 0, 2), far_tree(c, 0, 512, &r, 0);
@@ -923,9 +962,9 @@ static void paint_skymap(void)
             if (el < edge) {
                 float g = fbm(az * 30, el * 30, 3, 0, 122);
                 float m = 1 - mist * 0.85f;     /* the low trunks are misty */
-                p[0] = lerpf(0.10f + 0.06f * g, 0.50f, m * 0.3f);
-                p[1] = lerpf(0.21f + 0.09f * g, 0.58f, m * 0.3f);
-                p[2] = lerpf(0.08f + 0.03f * g, 0.56f, m * 0.3f);
+                p[0] = lerpf(0.20f + 0.10f * g, 0.58f, m * 0.3f);
+                p[1] = lerpf(0.36f + 0.12f * g, 0.66f, m * 0.3f);
+                p[2] = lerpf(0.14f + 0.05f * g, 0.62f, m * 0.3f);
                 if (s > 0.5f)                   /* the sun through them */
                     p[0] += 0.25f * powf(s, 8), p[1] += 0.2f * powf(s, 8), p[2] += 0.12f * powf(s, 8);
             }
@@ -973,6 +1012,86 @@ static void paint_mote(void)
     cv_free(c);
 }
 
+/* falling water: thin bright streaks down v (tiling 64 x 256), varying in brightness and thickness, gaps between */
+static void paint_streak(void)
+{
+    cv *c = cv_new(64, 256, 1, 1, 1, 1, 0);
+    int x, y;
+    for (y = 0; y < 256; y++)
+        for (x = 0; x < 64; x++) {
+            float u = x / 64.0f, v = y / 256.0f, s = 0, *p = &c->c[(y * 64 + x) * 4];
+            int k;
+            for (k = 0; k < 3; k++) {           /* streaks: noise across, stretched far along */
+                float per = (float)(12 << k), n = fbm(u * per, v * 2.0f * (k + 1), 2, (int)per, 701u + (uint32_t)k);
+                s += smoothstepf(0.45f, 0.75f, n) * (0.55f - 0.12f * k);
+            }
+            s += 0.25f * fbm(u * 32, v * 32, 2, 32, 710);
+            p[0] = 0.92f + 0.08f * s, p[1] = 0.95f + 0.05f * s, p[2] = 1.0f;
+            p[3] = clampf(0.18f + 0.9f * s, 0, 1);
+        }
+    to_image(GF_T_STREAK, c, 4, GF_IMG_MIPMAP);
+    cv_free(c);
+}
+
+/* a billow of mist: soft lumpy alpha fading well inside the edges */
+static void paint_cloud(void)
+{
+    cv *c = cv_new(128, 128, 0, 1, 1, 1, 0);
+    int x, y;
+    for (y = 0; y < 128; y++)
+        for (x = 0; x < 128; x++) {
+            float dx = (x + 0.5f) / 64.0f - 1, dy = (y + 0.5f) / 64.0f - 1, d = sqrtf(dx * dx + dy * dy);
+            float n = fbm(x / 22.0f, y / 22.0f, 4, 0, 720), edge = 1 - smoothstepf(0.35f, 0.98f, d + (n - 0.5f) * 0.5f);
+            c->c[(y * 128 + x) * 4 + 3] = clampf(edge * (0.55f + 0.6f * n), 0, 1);
+        }
+    to_image(GF_T_CLOUD, c, 4, GF_IMG_MIPMAP | GF_IMG_CLAMP);
+    cv_free(c);
+}
+
+/* the stream's bed: rounded pebbles in greys, buffs and a few dark green-browns over coarse sand, lit from the top
+ * left, a dark crease round each */
+static void paint_pebble(void)
+{
+    cv *c = cv_new(512, 512, 1, 0, 0, 0, 1);
+    rng r = { 730 };
+    float k4[4];
+    int x, y, k;
+    for (y = 0; y < 512; y++)
+        for (x = 0; x < 512; x++) {
+            float n = fbm(x * 64 / 512.0f, y * 64 / 512.0f, 3, 64, 731), g = fbm(x * 170 / 512.0f, y * 170 / 512.0f, 2, 170, 732);
+            float *p = &c->c[(y * 512 + x) * 4];
+            p[0] = 0.50f + 0.10f * n + 0.08f * g, p[1] = 0.45f + 0.09f * n + 0.08f * g, p[2] = 0.35f + 0.07f * n + 0.06f * g;
+        }
+    for (k = 0; k < 700; k++) {
+        float x0 = rng_f(&r) * 512, y0 = rng_f(&r) * 512, rx = rng_range(&r, 4, 16), ry = rx * rng_range(&r, 0.6f, 0.95f);
+        float a = rng_f(&r) * FG_PI, pick = rng_f(&r), t = rng_range(&r, 0.75f, 1.15f), cr, cg, cb;
+        int rep;
+        if (pick < 0.35f)
+            cr = 0.52f, cg = 0.52f, cb = 0.50f;        /* grey */
+        else if (pick < 0.6f)
+            cr = 0.62f, cg = 0.55f, cb = 0.42f;        /* buff */
+        else if (pick < 0.8f)
+            cr = 0.38f, cg = 0.37f, cb = 0.36f;        /* dark */
+        else if (pick < 0.92f)
+            cr = 0.40f, cg = 0.42f, cb = 0.30f;        /* green-brown */
+        else
+            cr = 0.66f, cg = 0.48f, cb = 0.36f;        /* rusty */
+        for (rep = 0; rep < 4; rep++) {         /* (drawn at the wrapped places too) */
+            float ox = (rep & 1) ? (x0 < 256 ? 512.0f : -512.0f) : 0, oy = (rep & 2) ? (y0 < 256 ? 512.0f : -512.0f) : 0;
+            if ((rep & 1) && x0 > rx + 2 && x0 < 512 - rx - 2)
+                continue;
+            if ((rep & 2) && y0 > ry + 2 && y0 < 512 - ry - 2)
+                continue;
+            cv_ellipse(c, x0 + ox + 1.2f, y0 + oy + 1.2f, rx * 1.12f, ry * 1.12f, a, col4(k4, 0.18f, 0.15f, 0.11f, 0.8f), 0, 0);
+            cv_ellipse(c, x0 + ox, y0 + oy, rx, ry, a, col4(k4, cr * t, cg * t, cb * t, 1), 2.0f, 1);
+            cv_ellipse(c, x0 + ox - rx * 0.28f, y0 + oy - ry * 0.3f, rx * 0.5f, ry * 0.42f, a,
+                       col4(k4, fminf(1, cr * t * 1.3f), fminf(1, cg * t * 1.3f), fminf(1, cb * t * 1.3f), 0.55f), 0, 0);
+        }
+    }
+    to_image(GF_T_PEBBLE, c, 3, GF_IMG_MIPMAP | GF_IMG_DXT);
+    cv_free(c);
+}
+
 void paint_textures(void)
 {
     cv *lit;
@@ -997,4 +1116,7 @@ void paint_textures(void)
     paint_skymap();
     paint_canopy();
     paint_mote();
+    paint_streak();
+    paint_cloud();
+    paint_pebble();
 }

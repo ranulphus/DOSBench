@@ -276,7 +276,7 @@ static void make_camera(void)
     key(11, bridge_a[0] + ax * 1.0f, bridge_a[2] + az * 1.0f, deck - land_h(bridge_a[0] + ax, bridge_a[2] + az) + 1.65f,
         -32.0f, gf_stream_z(-32) - 10.0f, 1.5f, 60);
     /* on the north bank below the second fall: the fall, the bridge behind it, into the sun */
-    key(12, -42.0f, gf_stream_z(-42) - 3.4f, 1.4f, -30.0f, gf_stream_z(-30) + 0.3f, 1.2f, 60);
+    key(12, -38.8f, gf_stream_z(-38.8f) - 6.6f, 2.3f, -34.0f, gf_stream_z(-34.0f) + 0.8f, -0.3f, 58);
     /* west along the north bank under the trees, the sun from behind; a look south across the stream, side-lit */
     key(13, -51.0f, gf_stream_z(-51) - 8.0f, 1.65f, -67.0f, gf_stream_z(-67) - 16.0f, 3.0f, 60);
     key(14, -61.0f, gf_stream_z(-61) - 8.4f, 1.65f, -60.0f, gf_stream_z(-60) + 14.0f, 3.0f, 60);
@@ -518,6 +518,21 @@ static float roof_h(float x, float z)
     return (14.0f + 6.0f * fbm(x / 30.0f, z / 30.0f, 2, 0, 51)) * smoothstepf(10, 70, b) * smoothstepf(8, 30, d);
 }
 
+/* the far land's colour (half of it neutral: the program doubles it): the forest's mix (darker spruce, lighter
+ * broadleaf), clearings, rock bands where it is steep */
+static uint32_t far_tint(float x, float y, float z, const float *n)
+{
+    float mix = smoothstepf(0.35f, 0.65f, fbm(x / 220.0f + 3, z / 220.0f, 3, 0, 81));
+    float clear = smoothstepf(0.6f, 0.66f, fbm(x / 95.0f + 9, z / 95.0f, 3, 0, 82)) * smoothstepf(0.72f, 0.85f, n[1]);
+    float rock = smoothstepf(0.86f, 0.72f, n[1]) * smoothstepf(0.45f, 0.8f, 0.5f + 0.5f * sinf(y * 0.11f + 6 * fbm(x / 60.0f, z / 60.0f, 2, 0, 83)));
+    float rgb[3];
+    rgb[0] = lerpf(0.40f, 0.58f, mix), rgb[1] = lerpf(0.44f, 0.55f, mix), rgb[2] = lerpf(0.47f, 0.42f, mix);
+    rgb[0] = lerpf(rgb[0], 0.95f, clear), rgb[1] = lerpf(rgb[1], 0.95f, clear), rgb[2] = lerpf(rgb[2], 0.55f, clear);
+    rgb[0] = lerpf(rgb[0], 1.0f, rock), rgb[1] = lerpf(rgb[1], 1.0f, rock), rgb[2] = lerpf(rgb[2], 1.0f, rock);
+    return (uint32_t)(clampf(rgb[0], 0, 1) * 255) << 24 | (uint32_t)(clampf(rgb[1], 0, 1) * 255) << 16 |
+           (uint32_t)(clampf(rgb[2], 0, 1) * 255) << 8 | (uint32_t)(clampf(rock, 0, 1) * 255);
+}
+
 static void far_land(void)
 {
     static float xs[160], zs[160];
@@ -537,7 +552,7 @@ static void far_land(void)
                        (valley(x, z - e) + roof_h(x, z - e)) - (valley(x, z + e) + roof_h(x, z + e)));
                     norm3(nr);
                     v3(p, x, y, z);
-                    fm_v(m, p, nr, 0xFFFFFFFFu, 0, 0);
+                    fm_v(m, p, nr, far_tint(x, y, z, nr), 0, 0);
                 }
             for (j = j0; j < j1; j++)
                 for (i = i0; i < i1; i++) {
@@ -579,7 +594,7 @@ static void far_land(void)
                 static const int spr[3] = { GF_FA_FAR_SPRUCE, GF_FA_FAR_SPRUCE2, GF_FA_FAR_SPRUCE3 };
                 cell = fa_cells[kind ? GF_FA_FAR_BROAD : spr[rng_int(&r, 3)]];
             }
-            h = (kind ? 21.0f : 26.0f) * rng_range(&r, 0.65f, 1.35f);
+            h = (kind ? 21.0f : 26.0f) * rng_range(&r, 0.55f, 1.5f);
             sec = ((x > 0) + 2 * (z > 0)) * 4 + (d < 500 ? 0 : d < 800 ? 1 : d < 1100 ? 2 : 3);
             {
                 float tv = rng_range(&r, 0.78f, 1.12f), hue = rng_range(&r, -0.08f, 0.08f);
@@ -613,7 +628,9 @@ static void water(void)
         fmesh *m = fm_new(GF_K_STATIC, GF_M_WATER, 0, 0, chunk_of(x0 + 1, gf_stream_z(x0 + 1)));
         const int across = 4;
         int rows = 0, i;
-        for (x = x0; x <= x0 + GF_CHUNK + 1e-3f; rows++) {
+        static float rx[256];
+        for (x = x0; x <= x0 + GF_CHUNK + 1e-3f && rows < 256; rows++) {
+            rx[rows] = x;
             float zc = gf_stream_z(x), y = gf_floor_y(x) - GF_WATER_DROP, foam = 0, slope = 0;
             float half = GF_STREAM_HALF + 0.5f;
             int k;
@@ -643,8 +660,11 @@ static void water(void)
             }
         }
         for (i = 0; i + 1 < rows; i++) {
-            int k;
-            for (k = 0; k < across; k++) {
+            int k, face = 0;
+            for (k = 0; k < GF_NFALLS; k++)     /* (a fall's face: its sheets instead) */
+                if (rx[i] > gf_falls[k][0] - 0.3f && rx[i + 1] < gf_falls[k][0] + 0.32f)
+                    face = 1;
+            for (k = 0; k < across && !face; k++) {
                 int a = i * (across + 1) + k;
                 fm_quad(m, a, a + 1, a + across + 2, a + across + 1);
             }
@@ -708,6 +728,107 @@ static void tree_cards(void)
     }
 }
 
+/* ---- The falls' sheets: several thin ribbons of water each, curving over the lip and falling to the pool ---------- */
+static void falls_build(void)
+{
+    rng r = { 9601 };
+    int f, sh, i, j;
+    for (f = 0; f < GF_NFALLS; f++) {
+        float xf = gf_falls[f][0], h = gf_falls[f][1], xl = xf + 0.22f;
+        float ytop = gf_floor_y(xf + 0.4f) - GF_WATER_DROP, nsheet = 4 + (h > 1.0f);
+        fmesh *m = fm_new(GF_K_STATIC, GF_M_FALL, 0, 0, chunk_of(xf, gf_stream_z(xf)));
+        for (sh = 0; sh < nsheet; sh++) {
+            float zc = gf_stream_z(xf) + (sh - (nsheet - 1) * 0.5f) * 0.85f + rng_range(&r, -0.2f, 0.2f);
+            float w = rng_range(&r, 1.0f, 1.6f), D = rng_range(&r, 0.18f, 0.42f) * (0.6f + 0.4f * h);
+            float sag = rng_range(&r, -0.15f, 0.15f), uo = rng_f(&r), speed = rng_range(&r, 0.8f, 1.3f);
+            float len = 0;
+            const int NR = 9, NA = 4;
+            int base = m->nv;
+            float prev[3] = { 0, 0, 0 };
+            for (i = 0; i <= NR; i++) {        /* row 0: lying on the upper water before the lip; then the fall */
+                float t = i == 0 ? 0 : (float)(i - 1) / (NR - 1), x, y, tx, ty, nx, ny, l, along;
+                if (i == 0)
+                    x = xl + 0.5f, y = ytop + 0.03f, tx = -1, ty = 0;
+                else {
+                    x = xl - D * t, y = ytop + 0.03f - (h + 0.12f) * t * t;
+                    tx = -D, ty = -2 * (h + 0.12f) * t;
+                }
+                l = sqrtf(tx * tx + ty * ty);
+                tx /= l, ty /= l;
+                nx = ty < 0 ? -ty : ty, ny = -tx;   /* (facing downstream and up) */
+                if (i > 0)
+                    len += sqrtf((x - prev[0]) * (x - prev[0]) + (y - prev[1]) * (y - prev[1]));
+                prev[0] = x, prev[1] = y;
+                along = i == 0 ? 0.35f : i == NR ? 0.0f : 0.85f - 0.25f * t;
+                for (j = 0; j <= NA; j++) {
+                    float a = (float)j / NA, side = (a - 0.5f) * w, p[3], n[3], edge = sinf(FG_PI * a);
+                    uint32_t alpha;
+                    int vi;
+                    v3(p, x, y - sag * edge * t, zc + side);
+                    v3(n, nx, ny, 0);
+                    norm3(n);
+                    alpha = (uint32_t)(clampf(along * powf(edge, 0.7f), 0, 1) * 255);
+                    vi = fm_v(m, p, n, 0xFFFFFF00u | alpha, uo + a * w * 0.8f, len * 0.9f);
+                    fm_aux(m, vi, speed, 0, 0, 0);
+                }
+            }
+            for (i = 0; i < NR; i++)
+                for (j = 0; j < NA; j++) {
+                    int a = base + i * (NA + 1) + j;
+                    fm_quad(m, a, a + 1, a + NA + 2, a + NA + 1);
+                }
+        }
+    }
+}
+
+/* ---- Mist banks: soft sheets low over the stream, out along the valley far to the west -------------------------- */
+static void mist_build(void)
+{
+    rng r = { 9701 };
+    fmesh *m = fm_new(GF_K_STATIC, GF_M_MIST, 0, 0, -1);
+    float x;
+    for (x = 120.0f; x > -900.0f; x -= rng_range(&r, 8.0f, 13.0f)) {
+        float far = x < -GF_HALF_X ? (-GF_HALF_X - x) / 300.0f : 0, sx = 13.0f + 10.0f * far, sz = 8.0f + 6.0f * far;
+        float z = gf_stream_z(x) + rng_range(&r, -3.0f, 3.0f), y = gf_floor_y(x) + 1.9f + 0.6f * rng_f(&r) + 3.0f * far;
+        float dz = gf_stream_z(x + 1) - gf_stream_z(x - 1), a = atan2f(dz, 2.0f) + rng_range(&r, -0.2f, 0.2f);
+        float ca = cosf(a), sa = sinf(a), strength = clampf(rng_range(&r, 0.35f, 0.65f) * (1 + 0.7f * far), 0, 1);
+        int b = m->nv, q;
+        for (q = 0; q < 4; q++) {
+            float u = q == 1 || q == 2 ? 1.0f : 0.0f, v = q >= 2 ? 1.0f : 0.0f, lx = (u - 0.5f) * 2 * sx, lz = (v - 0.5f) * 2 * sz;
+            float p[3], n[3] = { 0, 1, 0 };
+            v3(p, x + lx * ca - lz * sa, y, z + lx * sa + lz * ca);
+            fm_v(m, p, n, 0xFFFFFF00u | (uint32_t)(strength * 255), u, v);
+        }
+        fm_quad(m, b, b + 3, b + 2, b + 1);
+    }
+}
+
+/* the falls' lip stones (each side of the lip) and stones round their pools */
+static void fall_stones(fmesh *(*rocks_in)(float, float, int))
+{
+    rng r = { 9801 };
+    int f, k;
+    for (f = 0; f < GF_NFALLS; f++) {
+        float xf = gf_falls[f][0], h = gf_falls[f][1];
+        for (k = 0; k < 6; k++) {
+            float side = k & 1 ? 1.0f : -1.0f, x, z, s, c[3], rad[3];
+            if (k < 4) {                        /* the lip's sides */
+                x = xf + rng_range(&r, 0.1f, 0.9f);
+                z = gf_stream_z(x) + side * rng_range(&r, 1.9f, 2.6f);
+                s = rng_range(&r, 0.55f, 0.85f) * (0.7f + 0.3f * h);
+            } else {                            /* the pool's edge */
+                x = xf - rng_range(&r, 1.6f, 3.2f);
+                z = gf_stream_z(x) + side * rng_range(&r, 2.1f, 2.8f);
+                s = rng_range(&r, 0.4f, 0.7f);
+            }
+            v3(rad, s * rng_range(&r, 1.0f, 1.4f), s * rng_range(&r, 0.7f, 0.95f), s * rng_range(&r, 0.9f, 1.2f));
+            v3(c, x, fmaxf(land_h(x, z) - rad[1] * 0.25f, gf_floor_y(x) - GF_WATER_DROP + rad[1] * 0.12f), z);  /* (bedded
+                                                 * in, its top out of the water) */
+            rock_shape(rocks_in(x, z, 1), c, rad, rng_f(&r) * 6.28f, 2, 5 + rng_int(&r, 3), 0.65f, 0.45f, rng_u32(&r));
+        }
+    }
+}
+
 /* ---- Rocks and logs, the chapel, the bridge, the wall --------------------------------------------------------- */
 static fmesh *rock_mesh[2][GF_CX * GF_CZ], *log_mesh[GF_CX * GF_CZ];
 
@@ -734,11 +855,11 @@ static void place_rocks(void)
             continue;
         d = fall > 0.5f && rng_f(&r) < 0.5f ? rng_range(&r, 0, GF_STREAM_HALF) : rng_range(&r, GF_STREAM_HALF - 1.4f, GF_STREAM_HALF + 2.2f);
         z = gf_stream_z(x) + side * d;
-        if (fabsf(x - BRIDGE_X) < 2.0f || in_corridor(x, z, 0.8f, 1.0f))
+        if (fabsf(x - BRIDGE_X) < 2.0f || in_corridor(x, z, 0.8f, 1.0f) || (fall > 0.3f && d < GF_STREAM_HALF - 0.4f))
             continue;
         s = fall > 0.5f ? rng_range(&r, 0.45f, 1.0f) : rng_range(&r, 0.18f, 0.7f);
         v3(rad, s * rng_range(&r, 0.9f, 1.5f), s * rng_range(&r, 0.5f, 0.85f), s * rng_range(&r, 0.8f, 1.3f));
-        v3(c, x, fmaxf(land_h(x, z), gf_floor_y(x) - 1.0f) + rad[1] * 0.1f, z);
+        v3(c, x, fmaxf(land_h(x, z), gf_floor_y(x) - 1.0f) - rad[1] * 0.15f, z);
         if (fall > 0.5f)                        /* the falls' lip */
             c[1] = fmaxf(c[1], gf_floor_y(x) - GF_WATER_DROP + rad[1] * 0.15f);
         wet = 1 - smoothstepf(0.0f, 0.6f, c[1] + rad[1] * 0.3f - (gf_floor_y(x) - GF_WATER_DROP));
@@ -925,7 +1046,7 @@ static void macro(void)
             rgb[0] *= 1.0f + 0.08f * (w - 0.5f), rgb[2] *= 1.0f - 0.08f * (w - 0.5f);
             k = 1 - 0.3f * wet;
             rgb[0] *= k, rgb[1] *= k, rgb[2] *= k;
-            rgb[0] *= 1 - 0.16f * bed, rgb[1] *= 1 - 0.30f * bed, rgb[2] *= 1 - 0.50f * bed;     /* the bed: tea-brown */
+            rgb[0] *= 1 - 0.06f * bed, rgb[1] *= 1 - 0.08f * bed, rgb[2] *= 1 - 0.22f * bed;     /* the bed: green-brown */
             if (clearing(wx, wz) > 0)
                 for (j = 0; j < 3; j++)
                     rgb[j] *= 1 - 0.04f * clearing(wx, wz);
@@ -1039,6 +1160,9 @@ int main(int argc, char **argv)
     water();
     sky();
     place_rocks();
+    fall_stones(rocks_in);
+    falls_build();
+    mist_build();
     place_logs();
     {
         fmesh *stone = fm_new(GF_K_STATIC, GF_M_STONE, 0, GF_MF_CAST | GF_MF_OCC, chunk_of(CHAPEL_X, CHAPEL_Z));
