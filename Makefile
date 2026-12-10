@@ -260,6 +260,17 @@ build/data/GFORS.PAK: build/tools/forestgen
 	$(Q)build/tools/forestgen $@ > build/data/forestgen.log
 glbench glbench-host: build/data/GFORS.PAK
 glbench-loopa: override LOOPA_FLAGS += --file build/data/GFORS.PAK
+# GFORS's programs against the cards' native limits, by DOS-GL's own compilers (tools/gen/gfprogcheck.c; opt in)
+GFCHECK_SRCS := $(addprefix $(DOSGL)/src/gl/,vertex.c buffer.c matrix.c state.c raster.c light.c texgen.c progff.c \
+                progparse.c) $(addprefix $(MGAHAL)/hal/src/,pir/pir.c radeon/r300fp.c tnt2/nvfp.c tnt2/nv40vp.c \
+                radeon/r500vs.c)
+build/tools/gfprogcheck: tools/gen/gfprogcheck.c src/glbench/gfprog.c src/glbench/gfprog.h
+	@mkdir -p $(dir $@)
+	$(Q)$(HOST_CC) -std=gnu11 -O1 -w -I$(DOSGL)/include -I$(MGAHAL)/hal/include -I$(DOSGL)/src/gl -Isrc/glbench \
+	  -o $@ tools/gen/gfprogcheck.c src/glbench/gfprog.c $(GFCHECK_SRCS) -lm
+gfors-progcheck: build/tools/gfprogcheck
+	$(Q)build/tools/gfprogcheck
+.PHONY: gfors-progcheck
 
 # ---- Content and runs -----------------------------------------------------
 data:

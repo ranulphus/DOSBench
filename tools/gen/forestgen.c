@@ -24,8 +24,8 @@
 #define CLEAR_X 40.0f
 #define CLEAR_Z 46.0f
 #define CLEAR_R 21.0f
-#define CHAPEL_X 68.0f
-#define CHAPEL_Z 50.5f
+#define CHAPEL_X 60.0f
+#define CHAPEL_Z 52.5f
 #define BRIDGE_X (-20.0f)
 #define BRIDGE_LEN 9.4f
 
@@ -36,6 +36,7 @@ static int nwall;
 static float stile_at[3], stile_yaw;
 static float bridge_a[3], bridge_b[3];
 static float chapel_y;
+static int chapel_set;                          /* (chapel_y found: the land flattens round it) */
 
 /* distance from (x, z) to the path's middle line, and the path's height there */
 static float path_dist(float x, float z, float *py)
@@ -113,11 +114,13 @@ static float land_base(float x, float z)
 {
     float y = valley(x, z), cm, km;
     cm = clearing(x, z);
-    if (cm > 0) {                               /* the clearing: a gentler lie of the land */
+    if (cm > 0) {                               /* the clearing: a bench in the slope, tipped towards the sun */
         float yc = valley(CLEAR_X, CLEAR_Z);
-        float plane = yc + (x - CLEAR_X) * 0.06f + (z - CLEAR_Z) * 0.16f;
-        y = lerpf(y, lerpf(plane, y, 0.25f), cm);
+        float plane = yc - (x - CLEAR_X) * 0.02f + (z - CLEAR_Z) * 0.09f;
+        y = lerpf(y, lerpf(plane, y, 0.3f), cm);
     }
+    if (!chapel_set)
+        return y;
     km = chapel_mask(x, z);
     if (km > 0)
         y = lerpf(y, chapel_y, km);
@@ -224,7 +227,7 @@ static int kept_clear(float x, float z, float margin)
         return 1;
     if (clearing(x, z) > 0.35f)
         return 1;
-    if (chapel_mask(x, z) > 0.05f)
+    if (chapel_mask(x, z) > 0.05f || (x - CHAPEL_X) * (x - CHAPEL_X) + (z - CHAPEL_Z) * (z - CHAPEL_Z) < 15.0f * 15.0f)
         return 1;
     if (fabsf(x - BRIDGE_X) < 7 && d < 9)
         return 1;
@@ -271,14 +274,14 @@ static void make_camera(void)
     /* up through the trees to the stile in the wall, into the clearing */
     key(9, -6.5f, 24.6f, 1.65f, 20.0f, 37.0f, 1.8f, 60);
     key(10, 12.5f, 33.6f, 1.75f, 36.0f, 44.0f, 1.6f, 60);
-    key(11, 29.0f, 41.4f, 1.8f, 55.0f, 49.0f, 2.2f, 60);
-    /* past the chapel */
-    key(12, 50.0f, 43.2f, 1.8f, 67.0f, 50.5f, 2.6f, 60);
-    key(13, 61.0f, 41.6f, 2.6f, 71.5f, 50.0f, 2.0f, 60);
+    key(11, 30.0f, 42.0f, 1.8f, 52.0f, 49.0f, 1.5f, 60);
+    /* past the chapel, then a look back at its sunlit east end */
+    key(12, 46.0f, 44.2f, 1.8f, 60.0f, 51.0f, 2.5f, 60);
+    key(13, 64.0f, 43.2f, 2.2f, 75.0f, 46.0f, 2.2f, 60);
+    key(14, 76.0f, 42.0f, 9.0f, 30.0f, 20.0f, 6.0f, 58);
     /* up over the canopy, turning to look down the valley to the west */
-    key(14, 76.0f, 40.5f, 10.0f, 20.0f, 12.0f, 4.0f, 58);
-    key(15, 92.0f, 36.0f, 31.0f, -40.0f, -2.0f, 6.0f, 56);
-    key(16, 106.0f, 30.0f, 48.0f, -190.0f, -18.0f, 0.0f, 54);
+    key(15, 88.0f, 40.0f, 27.0f, -20.0f, 0.0f, 6.0f, 56);
+    key(16, 100.0f, 32.0f, 46.0f, -190.0f, -18.0f, 0.0f, 54);
     /* sample the eye's path (as the test interpolates it) */
     ncam = 0;
     for (i = 0; i < GF_NKEYS - 1; i++) {
@@ -325,6 +328,14 @@ static void place_trees(void)
             gf_inst *in;
             if (kept_clear(px, pz, 0) || in_corridor(px, pz, 5.6f, 26.0f))
                 continue;
+            {                                   /* the clearing's gap towards the sun: it lies in full sun */
+                float hx = GF_SUN_X, hz = GF_SUN_Z, hl = sqrtf(hx * hx + hz * hz), ax, pr;
+                hx /= hl, hz /= hl;
+                ax = (px - CLEAR_X) * hx + (pz - CLEAR_Z) * hz;
+                pr = fabsf((px - CLEAR_X) * hz - (pz - CLEAR_Z) * hx);
+                if (ax > 0 && ax < 85.0f && pr < CLEAR_R * 0.85f + ax * 0.12f)
+                    continue;
+            }
             gap = fbm(px / 38.0f, pz / 38.0f, 3, 0, 31);
             keep = d < 16 ? 0.55f : 0.86f;
             keep *= smoothstepf(0.28f, 0.42f, gap);  /* glades: light pockets */
@@ -878,7 +889,7 @@ static void macro(void)
             rgb[0] *= k, rgb[1] *= k, rgb[2] *= k;
             if (clearing(wx, wz) > 0)
                 for (j = 0; j < 3; j++)
-                    rgb[j] *= 1 + 0.06f * clearing(wx, wz);
+                    rgb[j] *= 1 - 0.04f * clearing(wx, wz);
             /* the path: trodden earth and grit, lighter and greyer */
             rgb[0] = lerpf(rgb[0], 1.12f, path * 0.8f), rgb[1] = lerpf(rgb[1], 1.02f, path * 0.8f);
             rgb[2] = lerpf(rgb[2], 0.92f, path * 0.8f);
@@ -968,7 +979,8 @@ int main(int argc, char **argv)
         return 2;
     }
     paint_textures();
-    chapel_y = valley(CHAPEL_X, CHAPEL_Z) - 0.4f;
+    chapel_y = land_base(CHAPEL_X, CHAPEL_Z) - 0.3f;
+    chapel_set = 1;
     make_path();
     make_camera();
     place_trees();

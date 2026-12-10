@@ -391,6 +391,141 @@ and `src/glbench/gtown.h` is the plan and the pack's layout both sides share.
 
 Its review frames: `--story-shots 75,240,330,450,560,650,760,874`.
 
+### GFORS, Forest (DX9)
+
+A forest valley on an early misty morning, the DX9 tier's game test: cool
+greens and blue-grey mist in the hollows, a low sun's shafts through the
+canopy, dew-bright grass, warm lit patches on the forest floor.
+`tools/gen/forestgen.c` lays the valley out (the land, the stream, the path,
+the clearing, where everything stands, the far land, the camera's keys),
+`fgmodel.c` makes the models, `fgpaint.c` paints the textures, `fgutil.c` has
+the small maths; `src/glbench/gfors.h` is the plan and the pack's layout both
+sides share, `t_forest.c` draws it and `gfprog.c` holds its programs.
+`GFORS.PAK` (about 25 MB) is made in about 11 s.
+
+- **The valley**: 400 x 320 m in detail (10 x 8 chunks of 40 m, at 2.5, 5 and
+  10 m; a block of 2 x 2 chunks at the plainest), the far land round it to
+  2.6 km (ridges, the valley going on west, a forest roof over it, 1,150 far
+  trees as cards). A stream meanders down the floor over three small falls
+  (stones on their lips, foam); a path runs along its north bank under the
+  trees, over a plank footbridge, up through a stile in a dry-stone wall into a
+  meadow clearing (grass, daisies, buttercups, bluebells, campion), past a
+  ruined stone chapel (walls of courses with broken tops, a pointed east
+  window, a round-headed door, fallen blocks) and on up the slope. The
+  clearing lies in a gap in the forest towards the sun, in full sun.
+- **Trees**: about 1,430 spruces, 320 beeches and 125 birches (birches by the
+  water, spruce on the upper and north slopes), and 2,700 ferns, 4,700 patches
+  of grass and 50 of meadow (4 m square). A tree's near model (within 20 m) has
+  a trunk with a root flare and real branches: the spruce whorls of drooping
+  branches, each with sprays in a shallow V and a skirt of sprays under it
+  (about 1,100 triangles); the beech limbs branching three times to twigs with
+  leaf clusters (720); the birch a slender trunk with drooping twigs (900). A
+  plainer model to 64 m (200-290 triangles), then two crossed cards (each tree's
+  in a static batch a 2 x 2 block of chunks, its corners grown in the vertex
+  program from nothing at 58 m: no popping, no draw a tree). A camera corridor
+  and the bridge, wall, chapel and stream keep the way clear.
+- **Textures** (painted by code, CC0): grass, leaf litter, moss and rock for the
+  ground (512 x 512) with a ground normal map; a bark atlas (spruce's plates,
+  beech's smooth grey, birch's white with lenticels, planks) with its normal
+  map; dressed stone and dry stone with theirs; a 1024 x 1024 foliage atlas
+  (spruce sprays, beech and birch leaf clusters, a fern frond, grass tufts,
+  two flower tufts, three far trees), its cut-outs' mipmaps keeping their
+  coverage; the water's ripples (drawn out along the flow); the sky and the
+  banks as the water sees them (a paraboloid map); the far forest's roof; a
+  mote. A 1024 x 1024 macro texture over the detailed land holds the canopy's
+  shade, the path's earth and the wet banks; each ground vertex mixes grass,
+  moss and rock over the litter.
+- **The light**: the sun 18 degrees up, east by south, up the valley (so the
+  walk looks into it); warm sun, a cool sky hemisphere, a green bounce from the
+  ground.
+- **Drawing**, a frame (all through ARB programs, `gfprog.c`):
+  1. the sun's shadow map: a 1024 x 1024 depth texture (a framebuffer object)
+     drawn from the sun, an orthographic box round a point ahead of the eye
+     (76 m across, wider as the camera rises), polygon offset; the casters:
+     rocks, logs, the chapel, bridge, wall and stile, the trees (the plain
+     model within 30 m, cards further), cut-outs alpha-tested;
+  2. the god rays, when the sun is near the view: the sun's glow on the sky and
+     what hides it (the far land, the chapel, trees: plain models within 20 m,
+     cards further; only what lies within 43 degrees of the sun) black, into a
+     256 x 256 target; blurred towards the sun twice (eight samples, the second
+     pass's steps an eighth of the first's);
+  3. the frame in two depth ranges, so that a 16-bit depth buffer holds both:
+     the sky, the far land and its far trees (30 m to 3.4 km), then the depth
+     cleared and the valley (0.35 to 440 m): the ground, the rocks, stone and
+     wood, the trees' bark, their leaves, their cards, ferns, grass and meadow,
+     the stream (blended over its bed), motes, birds;
+  4. the god rays added over it.
+- **Instancing**: a model's vertices are copied eight times into its buffers,
+  each copy's slot in its second texture set; an instanced draw sets 16 local
+  parameters (eight instances' place and size, turn, phase and tint) and draws
+  as many copies as it has instances; the vertex program picks its instance's
+  two parameters by weights of 1 for its own slot and 0 for the others (no ARL:
+  DOS-GL's NV cards run programs with ARL on the CPU). The wind sways them in
+  the vertex program (two slow waves and a flutter, sines by parabolas, by each
+  vertex's sway weight and the time); grass patches lie on the ground by their
+  corners' heights (bilinear) and their tufts shrink to nothing at 21 m, ferns
+  at 28 m.
+- **Fragment programs**: the ground (four detail textures by the vertex
+  weights, the macro texture, a bump map laid flat, the sun, the shadow, the
+  sky); bark, rock, stone and wood (a normal map in a tangent frame the vertex
+  program makes, moss on what faces up, wet rocks darker with the sun's glint);
+  leaves (wrapped light, the sun shining through them towards it); the stream
+  (two ripple maps, the reflection of the sky and banks by Fresnel over a dark
+  body, the sun's glint, foam, clearer at its shallow edges); the far land and
+  cards; the sky (the mist's colour at the horizon, the sun's glow and disc).
+  The shadow is compared in the programs: four samples round the point, each
+  compared softly (a depth step of 1/K fades it), averaged and faded out at the
+  map's edge. The mist is the vertex programs': a layer whose density halves
+  every 7.5 m over a plane along the valley floor, integrated exactly along each
+  ray (so the valley's floor is misty seen from above), and a haze; its colour
+  cool blue-grey, warm towards the sun.
+- **The cheaper variants**: the ground, solid, leaf and water programs each
+  have one (one shadow sample, fewer textures, no bump or glint). A program is
+  loaded full; if `GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB` says it is past the
+  card's limits, its cheaper one instead (`GB-WARN` if that is past them too).
+  `GFORS_LITE=1` takes every cheaper one (or a mask, `GFORS_LITE=0x5`). The T
+  line's `lite` is the mask used (1 ground, 2 solid, 4 leaf, 8 water). By
+  DOS-GL's own compilers (`make gfors-progcheck`, `tools/gen/gfprogcheck.c`)
+  every full program fits the R300 family (the X700 and the X1650 Pro: at most
+  47 of its 64 ALU instructions, ten texture instructions, two indirections,
+  eight inputs), the NV30 (the FX 5200) and the NV40 (the 6200, the 7600 GT);
+  the vertex programs are at most 123 instructions on the NV30 (of 256) and
+  119 on the R300 (of 256).
+- **Samples**: where the screen has samples (`-samples 4`, the high preset),
+  the foliage's cut-outs are alpha to coverage, else the alpha test. Where
+  samples were asked for and the screen has none but the GL has
+  `GL_EXT_framebuffer_multisample` and `_blit` (Mesa's llvmpipe on the host),
+  the frame is drawn into a multisampled framebuffer and resolved onto the
+  screen. The T line's `samples` is what the frame got.
+- **The story** (1000 frames, 40 s): low on the bank below the first fall
+  looking up the stream into the sun (0-5 s); up onto the path and east along
+  it under the trees, the shafts ahead (5-15 s); over the footbridge, a look
+  upstream at the second fall (15-20 s); up through the trees to the stile in
+  the wall (20-26 s); into the clearing among the flowers, the chapel against
+  the sun (26-30 s); past the chapel (30-33 s); up over the canopy, turning to
+  look down the misty valley to the west (33-40 s). Catmull-Rom keys every
+  2.5 s, in the pack. Frame 550 (up the path from the bridge, the sun through
+  the trees) is the fixed frame.
+- **Budget** (the host's count over the whole story at 640x480): 54,700
+  triangles and 130 draws a frame on average, at most 67,700 triangles (frame
+  302) and 165 draws (frame 116); of the average, the shadow map 11,700
+  triangles and 23 draws, the god rays 6,400 and 19, the far land 6,000 and 20,
+  the ground 6,600 and 22, rocks and stone 6,300 and 12, the trees' models
+  7,400 and 10, their cards 3,300 and 9, ferns and grass 3,900 and 4.
+  `GFORS_LOG=1` logs each frame's work by what (`GF-FRAME`). The T line's
+  `tris_frame` is the average, its note `draws`, `draws_max`, `tris_max`,
+  `lite` and `samples`.
+- The host test also runs it held to DX7 (skipped with `why=needs_dx9:...`),
+  with `GFORS_LITE=1` (`lite=15`, another frame, the same twice) and with
+  `-samples 4` (`samples=4`, the same frame twice).
+
+Its review frames: `--story-shots 50,300,375,550,625,680,760,999`. In Loop A
+it runs on DOS-GL's software renderer only (86Box has no DX9 card):
+`GLBENCH_LOOPA=gfors-soft GLBENCH_ARGS="--tests GFORS --modes 320x240
+--frames 2 -fixed -test" LOOPA_FLAGS='--pre "SET DGL_DEVICE=mem" --idle 1800
+--mem 128 --timeout 7200'`; `glbench-loopa` puts `GFORS.PAK` beside the
+program.
+
 ## The registry
 
 GLBENCH's tests are rows of `src/core/tests.json` with `"prog": "glbench"`

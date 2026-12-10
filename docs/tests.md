@@ -141,6 +141,14 @@ rising into the overview), within a Pentium II 400 and G400's budget for
 DOS-GL. docs/glosbench.md describes it; its review frames are
 `--story-shots 75,240,330,450,560,650,760,874`.
 
+| ID | Tier | Scene | Reported |
+|---|---|---|---|
+| GFORS | dx9 | Forest (GFORS.PAK, `tools/gen/forestgen.c`), 1000 frames: a forest valley on an early misty morning; by the stream below a fall into the sun, along the path under the trees through the sun's shafts, over the footbridge, through the stile into a meadow clearing, past a ruined chapel, up over the canopy to look down the misty valley. The sun's shadow map (a depth framebuffer, compared softly in the fragment programs), trees, ferns and grass instanced eight a draw by their slots picking program locals, swaying in the vertex program, three levels of detail (the far trees cards grown in by the vertex program), normal-mapped bark, rock and stone, leaves lit from behind, wet rocks, a reflecting stream, height mist, god rays (a 256 x 256 target blurred towards the sun), alpha to coverage with samples. Each fragment family's cheaper variant past a card's native limits or with `GFORS_LITE=1`. Frame 550 saved | fps (scored, weight 1); `tris_frame`; notes `draws`, `draws_max`, `tris_max`, `lite` (the families on their cheaper variant: 1 ground, 2 solid, 4 leaf, 8 water), `samples` |
+
+About 54,700 triangles and 130 draw calls a frame (at most about 67,700 and
+165) counting its shadow map and god rays. docs/glosbench.md describes it; its
+review frames are `--story-shots 50,300,375,550,625,680,760,999`.
+
 ### Feature tests
 
 Timed micro-tests of what each card does at DOS-GL's level, reported and not

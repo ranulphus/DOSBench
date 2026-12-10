@@ -33,7 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CAPTURE 640                     /* the fixed frame: through the stile into the clearing */
+#define CAPTURE 550                     /* the fixed frame: up the path from the bridge, the sun through the trees */
 #define NEAR_Z 0.35f
 #define NEAR_FAR 440.0f                 /* the valley's depth range */
 #define FAR_NEAR 30.0f                  /* the far land's */
