@@ -1,7 +1,7 @@
 # DOSBench: a Glide 2.x and OpenGL 1.1 benchmark for DOS (docs/).
 #
 #   make                  BENCHG.EXE (Glide), BENCHGL.EXE (OpenGL), DBMENU.EXE
-#   make glbench          GLBENCH.EXE: DOS-GL's feature tiers on dgk (docs/glosbench.md), and GTOWN.PAK beside it
+#   make glbench          GLBENCH.EXE: DOS-GL's feature tiers on dgk (docs/glosbench.md), GTOWN.PAK and GCANY.PAK beside it
 #   make glbench-host     build/host/glbench: the same on OSMesa, headless (RetroGPU's dev container)
 #   make glbench-loopa CARD=g400   GLBENCH.EXE's tests in 86Box, a few frames each: out/loopa-glbench-CARD/
 #   make tests-host       host unit tests, and glbench-test (glbench-host's records, determinism, tiers)
@@ -198,7 +198,7 @@ build/dos/GLBENCH.EXE: $(GB_DJ_OBJS) $(DOSGL)/build/sdl/dos/lib/libSDL3.a $(DOSG
 	$(Q)$(DJCC) -o $@ $(GB_DJ_OBJS) $(DOSGL)/build/sdl/dos/lib/libSDL3.a $(DOSGL)/build/lib/libGL.a -lm
 	@if [ -e "$(@:.EXE=.exe)" ] && ! [ "$(@:.EXE=.exe)" -ef "$@" ]; then rm -f "$(@:.EXE=.exe)"; fi
 glbench: check-deps-glbench
-	$(Q)$(MAKE) -s build/dos/GLBENCH.EXE build/data/GTOWN.PAK build/data/GHARB.PAK
+	$(Q)$(MAKE) -s build/dos/GLBENCH.EXE build/data/GTOWN.PAK build/data/GHARB.PAK build/data/GCANY.PAK
 
 # GTOWN's content (src/glbench/gtown.h, tools/gen/): made, lit and packed on the host, deterministic; GTOWN.PAK
 # goes beside GLBENCH.EXE (DGK_DATA_DIR off DOS).
@@ -226,6 +226,20 @@ build/data/GHARB.PAK: build/tools/harbgen
 	$(Q)echo "  GEN     $@"
 	$(Q)build/tools/harbgen $@ > build/data/harbgen.log
 
+# GCANY's content (src/glbench/gcany.h, tools/gen/canyongen.c): the same way; GCANY.PAK beside it. gcpath.c (the
+# river and the flight) is built into both the generator and GLBENCH.
+CANYONGEN_SRCS := tools/gen/canyongen.c tools/gen/cgterrain.c tools/gen/cgbake.c tools/gen/cgpaint.c \
+                  tools/gen/cgmodel.c tools/gen/cgmesh.c src/glbench/gcpath.c
+build/tools/canyongen: $(CANYONGEN_SRCS) tools/gen/cg.h src/glbench/gcany.h $(DGK)/tools/pakw.c $(DGK)/src/base.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  CC      $@"
+	$(Q)$(HOST_CC) -std=gnu99 -O2 -Wall -Wextra -Werror -ffp-contract=off -Isrc/glbench -Itools/gen \
+	  -I$(DGK)/include -I$(DGK)/tools -o $@ $(CANYONGEN_SRCS) $(DGK)/tools/pakw.c $(DGK)/src/base.c -lm
+build/data/GCANY.PAK: build/tools/canyongen
+	@mkdir -p $(dir $@)
+	$(Q)echo "  GEN     $@"
+	$(Q)build/tools/canyongen $@ > build/data/canyongen.log
+
 build/gb/host/dgk/%.o: $(DGK)/src/%.c
 	@mkdir -p $(dir $@)
 	$(Q)$(HOST_CC) $(GB_HOST_CFLAGS) -MMD -c -o $@ $<
@@ -236,7 +250,7 @@ build/host/glbench: $(GB_HOST_OBJS)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  CC      $@"
 	$(Q)$(HOST_CC) -o $@ $(GB_HOST_OBJS) -lOSMesa -lm
-glbench-host: check-deps-glbench build/gen/glbench/registry.h build/data/GTOWN.PAK build/data/GHARB.PAK
+glbench-host: check-deps-glbench build/gen/glbench/registry.h build/data/GTOWN.PAK build/data/GHARB.PAK build/data/GCANY.PAK
 	$(Q)MGA_EXTRA_DIR=$(DGK) $(DEV) $(MAKE) -s IN_DEV=1 build/host/glbench
 # The host test (tools/glbench_test.py): every GLBENCH test headless with -fixed and a few frames, twice, and
 # once held to DX6: well-formed records, the same frame CRCs both times, the DX9 test skipped with why=.
@@ -254,7 +268,7 @@ GLBENCH_LOOPA ?= glbench-$(CARD)
 LOOPA_FLAGS ?=
 glbench-loopa: glbench
 	$(Q)$(DEV) python3 $(RETROGPU)/tools/loopa/run.py --name $(GLBENCH_LOOPA) --card $(CARD) \
-	  --exe build/dos/GLBENCH.EXE --file build/data/GTOWN.PAK --file build/data/GHARB.PAK --args="$(GLBENCH_ARGS)" \
+	  --exe build/dos/GLBENCH.EXE --file build/data/GTOWN.PAK --file build/data/GHARB.PAK --file build/data/GCANY.PAK --args="$(GLBENCH_ARGS)" \
 	  --out $(CURDIR)/out/loopa-$(GLBENCH_LOOPA) \
 	  --idle 300 --timeout 1500 $(LOOPA_FLAGS); cat out/loopa-$(GLBENCH_LOOPA)/status
 

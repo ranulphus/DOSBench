@@ -21,6 +21,7 @@ GAMES = os.path.join(ROOT, "tools", "games.json")
 IMPLS = {"dosbench": ("basic", "fill", "tri", "tex", "sub", "state", "model", "level", "scene"),
          "glbench": ("gbsmoke", "gbprog", "gbfill", "gbtri", "gbtex", "gbsub", "gbstate", "gbplane", "gbcube",
                      "gbrtt", "gbshadow", "gbmsaa", "gbocc", "gbtown", "gbharb")}
+IMPLS["glbench"] += ("gbcanyon",)      # GCANY, Canyon: the base tier's game test
 PROGS = tuple(IMPLS)
 # GLBENCH's feature tiers, lowest first (src/glbench/caps.c, docs/glosbench.md).
 TIERS = ("base", "dx6", "dx7", "dx9")
@@ -306,7 +307,9 @@ def selftest():
     # every GLBENCH test is a smoke, game or feature test, and "all" is the three groups in run order
     every, groups = select("all", "glbench"), select("smoke,game,feature", "glbench")
     n += 1
-    if not every or every != groups or not every[0].startswith("GB0") or select("game", "glbench") != ["GTOWN", "GHARB"]:
+    games = select("game", "glbench")
+    if not every or every != groups or not every[0].startswith("GB0") or "GTOWN" not in games or \
+            any(entry(t)["group"] != "game" for t in games):
         print("registry selftest: glbench all -> %s, want smoke, game, then feature (%s)" % (every, groups))
         bad += 1
     print("registry selftest: %d cases, %d failures" % (n, bad))

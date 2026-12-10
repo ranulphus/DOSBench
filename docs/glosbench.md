@@ -12,6 +12,11 @@ GPU rating. G3 added the first scored game test, the DX6 tier's: GTOWN, "Toy
 Town" (below). G4 added the DX7 tier's: GHARB, "Harbour" (below). The DX9
 game test and the GLOS front end come later.
 
+GCANY, "Canyon", is the base tier's game test (DX5: one texture unit), so the
+lowest cards (the G100 and G200, the ViRGE, later the Permedia 2, SiS 6326 and
+Rage Pro) have a scene of their own: it runs on every card and is scored
+(below).
+
 It shares DOSBench's core (`src/core/`): the timer (`timer.c`), the frame-time
 statistics (`stats.c`), the records (`results.c`), the score (`score.c`) and
 the registry (`tests.json` through `tools/registry.py`), so its records are
@@ -221,6 +226,13 @@ GHARB's is `build/data/GHARB.PAK` (13.5 MB), made by `build/tools/harbgen`
 cube, hemisphere and sphere maps), beside GLBENCH.EXE the same way (`--file` in Loop A);
 without it GHARB fails with `why=no_GHARB.PAK`.
 
+GCANY's is `build/data/GCANY.PAK` (3.6 MB), made the same way by
+`build/tools/canyongen` (`tools/gen/canyongen.c` and its `cg*.c`, about 15 s)
+and put beside it too (the Loop A target passes both); without it GCANY fails
+with `why=no_GCANY.PAK`. `canyongen OUT.PAK MAP.PPM` also draws a map of the
+land, the river, the flight and the plants, and its log the flight's clearance
+over the land a second at a time.
+
 The host test (`tools/glbench_test.py`, in the dev container) runs every
 GLBENCH test headless with `-fixed` and 6 frames (`GLBENCH_FAKE_TNL=1`):
 twice (well-formed H and T records, every test ok with its registry metric,
@@ -249,7 +261,13 @@ triangles within the DX7 budget, a lit frame, the S line), skipped below DX7
 overlaps another or a wall in any frame; a boat under way keeps 5 m from any
 hull and 3 m from any wall, any two hulls 2 m apart, a moored one 0.3 m off
 its wall).
-Its frames in `out/glbench-test/a/` are the tests' OSMesa references. `tests/unit/test_glb.c` checks the
+
+frame). GCANY's record is checked in the first run the same way (group
+`game`, `tier=base`, one pass, a frame neither dark nor blank, the S line), its
+whole story in a run of its own (875 frames: its triangles and draws a frame
+within the budget below) and its frame at every tier (DX6 and the base tier in
+the runs held there, DX7 by `--tier`, DX9 by `GLBENCH_TIER`) the same as the
+first run's. Its frames in `out/glbench-test/a/` are the tests' OSMesa references. `tests/unit/test_glb.c` checks the
 256-vertex spans, the DXT1 encoder and the procedural images (the normal map
 among them).
 
@@ -259,6 +277,9 @@ GTOWN's whole story with its review frames takes about 6 minutes there and
 reports only at its end, past run.py's idle limit:
 `GLBENCH_ARGS="--tests GTOWN --frames 875 -fixed -test --story-shots
 75,240,330,450,560,650,760,874" LOOPA_FLAGS="--idle 1800 --timeout 3600"`.
+GCANY's likewise: `GLBENCH_LOOPA=gcany-g200 GLBENCH_ARGS="--tests GCANY
+--frames 875 -fixed -test --story-shots 75,170,330,400,505,610,760,874"`, with
+the same `LOOPA_FLAGS`.
 `GLBENCH_LOOPA` names the run and `LOOPA_FLAGS` passes run.py's own, after
 the target's (`--idle`, `--timeout` override them): DOS-GL's software
 renderer is `GLBENCH_LOOPA=glbench-soft LOOPA_FLAGS='--pre "SET
@@ -634,6 +655,135 @@ bakes the reflections, `hbmodel.c` builds the boats and machines; and
   while building them).
 
 Its review frames: `--story-shots 100,250,420,500,600,650,800,949`.
+
+### GCANY, Canyon (base: DX5)
+
+A desert canyon at midday behind a red biplane, for one texture unit and a
+Pentium II with a G200. `tools/gen/canyongen.c` lays it out, `cgterrain.c` makes
+the land and its meshes, `cgmodel.c` the craft, the train, the hawks and what
+stands in the canyon, `cgpaint.c` paints the textures, `cgbake.c` lights it;
+`src/glbench/gcany.h` is the plan and the pack's layout both sides share, and
+`gcpath.c` the river's line and the flight, built into the generator and
+GLBENCH alike.
+
+- **The land**: a plateau of red and buff sandstone with mesas and buttes
+  (lobed outlines, a sheer caprock, a ledge and a talus apron), a dirt road;
+  dry washes from both rims out over the plateau (branching, oblique to the
+  canyon, their margins grown with brush), low swells of slickrock ringed with
+  varnish, patches of darker red-brown desert pavement, low rock ledges,
+  clusters of juniper, sage and rabbitbrush; the canyon cut along a meandering river: an inner gorge (the river's bed and
+  green banks, a floor, talus, a sheer inner wall) under a bench, then outer
+  walls (talus, cliff) up to the rim. The canyon's widths wander by smooth
+  noise over the land (no seams where a bend's nearest point jumps) and swell or
+  narrow at the places the story visits; the outer walls follow the river's
+  line smoothed, the gorge the river itself. A far ring of the same land, and
+  great mesas and buttes, to 7 km.
+- **In the canyon**: a natural bridge over the gorge; hoodoos on a wide floor
+  (columns of soft rock bulging and pinching in to a neck, leaning, each its own
+  height and colour, under an overhanging cap of darker rock, smooth-shaded);
+  the river in five columns across (lighter shallows, a dark channel, riffles at
+  the bends and white water in patches, the sky's colour at grazing angles from
+  the CPU each frame), low domed sandbars with wet rims at the bends; a railway
+  along the benches, over
+  the gorge on a timber trestle (a lattice of bents and braces, a deck) where a
+  little train (a green engine with brass, a red cab, a green tender, yellow
+  cars, smoke) crosses as the
+  craft passes under; a ranch on a floodplain (false fronts with their signs, a
+  barn, an adobe house, a windmill pump with a turning wheel, a water tank, a
+  corral); cottonwoods along the river (near ones a trunk and limbs with clumps
+  of leaves on them); saguaros old and young, barrel cactus, prickly pear, sage,
+  rabbitbrush and junipers on the desert and the benches; hawks circling.
+- **The craft**: a biplane (a lofted fuselage, two wings, struts, a tailplane
+  and fin, a cowling and spinner, landing gear, the pilot in his helmet and
+  goggles, a number on its sides, a two-bladed propeller turning and its faint
+  blur), 366 triangles near, 83 far; banked into its turns.
+- **The meshes**: the land outside the canyon is a right-triangle network
+  (after Martini's) over a 2 m heightfield, its error the height's and the
+  baked light's (so shadows' edges get vertices), in 128 m chunks at two levels
+  of detail; the far level keeps the near one's vertices on the chunks' borders,
+  so the two meet without cracks or skirts. The canyon, whose sheer walls such a
+  network spends thousands of slivers on, is its own strip of cross-sections
+  along its line (every 24 m near; a segment of 96 m far is its two end columns,
+  which both levels share), each a knot where the profile's pieces meet and
+  more where its height or light bends, and stitched by the pieces' rank across
+  the canyon; a segment's level goes by its distance to the canyon itself, not
+  to the plateau either side. The mesas are rays out from their middles the
+  same way, in cells of their own with a third, very coarse level past 650 m.
+  The ring is a coarse network and simple mesas.
+- **Textures** (square, at most 256 x 256, mipmapped, bilinear): banded strata
+  (its period 48 m up the walls: pale massive beds and red thin-bedded slopes,
+  ledges, cross-bedding, joints, streaks of desert varnish), sand and grit
+  with pebbles and tufts (tinted green on the floodplain by the vertex
+  colours), rippled water, a wood atlas (boards, tin, shingles, the false
+  fronts with SALOON, HOTEL, STORE and ASSAY, the track's ties, the deck, the
+  tank), a cut-out atlas (saguaro, sage, prickly pear, cottonwood, juniper, the
+  windmill's wheel and vane, the corral's fence), the trestle's lattice (a
+  cut-out that repeats), a craft atlas (doped fabric with its ribs, the number,
+  the pilot, the propeller, the engine, the cars, a hawk's feathers), a cumulus,
+  and a soft puff at four opacities.
+- **Light**, baked: the sun 52 degrees up from the south-south-west, its
+  shadows by marching the heightfield and tracing the casters (the bridge, the
+  hoodoos, the trestle's deck, the buildings); the deep blue sky by what each
+  point sees of it (and a little scattered into the deepest shade); the
+  sunlit rock's warm bounce into what the sky can't reach. Into the vertex
+  colours (MODULATE with the texture): orange-red sunlit walls, cool violet shadows. The craft, the train and the hawks are lit the
+  same way on the CPU each frame, in the canyon's shadow where the ground grid's
+  height of sun says so, the craft's dope with a glint, the train's sides in the
+  sun's light wrapped part way round (its livery bright from either side).
+- **Drawing (the DX5 way)**: one pass a surface on one texture unit, MODULATE
+  over the vertex colours, the same picture at every tier. No GL fog (it costs
+  the Matrox cards CPU): past 650 m the vertex colours are drawn towards the
+  horizon's pale blue on the CPU, the hazed batches copied into a few shared
+  windows of 256 vertices; before that, past 120 m, the ground's greens and the
+  water are drawn towards a dull olive and a slate grey-green (the rock and the
+  cool shade left alone) (aerial perspective: the far
+  river a quiet ribbon, no bright bands in 16-bit). Cut-outs (the plants as billboards turned to the
+  camera about the vertical, the lattices, the fence, the wheel) are one bit
+  of alpha, blended SRC_ALPHA, ONE_MINUS_SRC_ALPHA with no alpha test, depth
+  writes off, sorted back to front; the soft things (the craft's blob shadow,
+  dust from its shadow over sand, the engine's smoke, the propeller's blur)
+  likewise, from a puff texture whose cells are four opacities so the vertex
+  alpha stays 1. The sky is a dome of vertex colours by elevation alone (no
+  term round the sun: its large triangles never show) with blended cumulus
+  whose alpha is exactly 0 for the outer 12 of their 128 texels on every side
+  (the generator checks it: no rectangle shows round them at any angle).
+- **Card limits designed round**: every texture square (the ViRGE pads others)
+  and no larger than 256; no second texture unit, no combiners; one blend,
+  SRC_ALPHA with ONE_MINUS_SRC_ALPHA (the ViRGE's only one; the G100 stipples
+  it), so no additive or multiplying blends; no alpha test (the ViRGE has none;
+  the G100 keys only 1-bit alpha); MODULATE's alpha never the product of the
+  texel's and the vertex's (the ViRGE takes one or the other); no fog; colours
+  bold and bright for RGB565 and the ViRGE's RGB555.
+- **Culling**: the frustum a cell at a time; from inside the canyon (below the
+  rim) the plateau's flat chunks, the far ring, the mesas whose tops the rim
+  hides and the canyon's own segments that rays over the ground grid find
+  hidden; from outside it, a far segment's interior on the eye's own side when
+  the sight line crosses that rim below it (the bench's far edge hidden: the
+  eye further out from the rim's line than 2.3 times its height), with the
+  river, the sandbars, the hoodoos, the bridge and the ranch at its bottom; the
+  train when the rim hides it, its last cars past 350 m. The far levels are
+  copied into the shared windows of 256 vertices with the hazed ones (fewer
+  draws).
+- **The story** (875 frames, 35 s, the craft at 46 m/s on a Catmull-Rom path by
+  arc length): low over the desert among the cacti, its shadow raising dust
+  (0-6 s); over the rim and down into the canyon (6-11 s); under the natural
+  bridge, watched from the river beyond it (11-15 s); between the hoodoos
+  (15-18 s); under the trestle as the train crosses, watched from the bank
+  (18-22 s); past the ranch (22-26 s); a climb out over the north rim and a turn
+  along it, the camera close behind and out over the canyon, looking ahead and
+  down past the craft: the sunlit wall, the river far below, the mesas (27-35
+  s). Frame 505 (the trestle) is the fixed frame.
+- **Budget** (a Pentium II 266 with a G200: DOS-GL about 120,000 triangles a
+  second): about 3,030 triangles and 40 draws a frame over the story (the
+  desert about 3,000, the canyon 2,950, the climb 2,750), at most about 4,850
+  and 57 draws (crossing the rim and diving, frames 160-260 average 3,800: the
+  canyon and the plateau to the horizon in view at once). The T line's
+  `tris_frame` is the average, its note `draws`, `draws_max`, `tris_max` and
+  `passes` (always 1). `GCANY_LOG=1` logs each frame's (`GC-FRAME`: the sky,
+  the land near and far, the ring, the plateau, the canyon and the mesas, the
+  cut-outs, the soft things, the models).
+
+Its review frames: `--story-shots 75,170,330,400,505,610,760,874`.
 
 ## The registry
 

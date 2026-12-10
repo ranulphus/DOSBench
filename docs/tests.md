@@ -134,6 +134,7 @@ a test to skip. Neither is scored.
 
 | ID | Tier | Scene | Reported |
 |---|---|---|---|
+| GCANY | base | Canyon (GCANY.PAK, `tools/gen/canyongen.c`), 875 frames: a desert canyon at midday behind a red biplane: low over the desert among the cacti (dust from its shadow), over the rim and down into the canyon, under a natural bridge, between hoodoos, under a timber trestle as a little train crosses it, past a ranch on the river, a climb out and a turn along the north rim into a panorama of mesas. One texture unit over baked vertex light (banded strata, cool shadows, the rock's warm bounce), vertex-colour haze (no fog), blended cut-outs (no alpha test), a blob shadow, hawks. One pass at every tier. Frame 505 saved | fps (scored, weight 1); `tris_frame`; notes `passes`, `draws`, `draws_max`, `tris_max` |
 | GTOWN | dx6 (runs on base by its fallback) | Toy Town (GTOWN.PAK, `tools/gen/towngen.c`), 875 frames: a toy town at dusk in its farmland; the camera follows a yellow car round the square at street level past the church and the shops, crosses the square (a compass rose, planters, market stalls, a cafe, people) into the sun, swings round to the church, rises into an overview of the town, its fields, river and windmill. Two-unit lightmaps (base texture and baked lightmap, both modulated; the farmland's colours baked into its pages), baked vertex light on the props, trees and people by distance (models near, billboards far), linear haze in the sky's colour, a dusk sky with lit clouds, cars, vans, trucks and a bus with spinning, steering wheels and headlights, additive glows and lamp pools. On one unit the lightmaps are a second pass (`passes=2`). Frame 450 saved | fps (scored, weight 1); `tris_frame`; notes `passes`, `draws`, `draws_max`, `tris_max` |
 
 About 5,100 triangles and 70 draw calls a frame (at most about 7,100 and 105,
@@ -149,6 +150,12 @@ About 16,600 triangles and 137 draw calls a frame (at most about 22,500 and
 194, the wide views): the DX7 tier's transform engines' showcase, the cranes'
 lattice most of it. docs/glosbench.md describes it; its review frames are
 `--story-shots 100,250,420,500,600,650,800,949`.
+
+GCANY is the base tier's: it runs on every card, the lowest ones (G100, G200,
+ViRGE) included, and is drawn the DX5 way (docs/glosbench.md). About 3,030
+triangles and 40 draw calls a frame (at most about 4,850 and 57, crossing the
+rim), within a Pentium II 266 and G200's budget for DOS-GL; its review frames
+are `--story-shots 75,170,330,400,505,610,760,874`.
 
 ### Feature tests
 
