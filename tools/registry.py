@@ -22,6 +22,7 @@ IMPLS = {"dosbench": ("basic", "fill", "tri", "tex", "sub", "state", "model", "l
          "glbench": ("gbsmoke", "gbprog", "gbfill", "gbtri", "gbtex", "gbsub", "gbstate", "gbplane", "gbcube",
                      "gbrtt", "gbshadow", "gbmsaa", "gbocc", "gbtown", "gbharb")}
 IMPLS["glbench"] += ("gbcanyon",)      # GCANY, Canyon: the base tier's game test
+IMPLS["glbench"] += ("gbforest",)      # GFORS, Forest: the DX9 tier's game test
 PROGS = tuple(IMPLS)
 # GLBENCH's feature tiers, lowest first (src/glbench/caps.c, docs/glosbench.md).
 TIERS = ("base", "dx6", "dx7", "dx9")

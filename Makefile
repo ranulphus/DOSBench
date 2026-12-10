@@ -272,6 +272,32 @@ glbench-loopa: glbench
 	  --out $(CURDIR)/out/loopa-$(GLBENCH_LOOPA) \
 	  --idle 300 --timeout 1500 $(LOOPA_FLAGS); cat out/loopa-$(GLBENCH_LOOPA)/status
 
+# GFORS's content (src/glbench/gfors.h, tools/gen/forestgen.c and its fg*.c): made on the host, deterministic, as
+# GTOWN.PAK is; GFORS.PAK goes beside GLBENCH.EXE (C:\TEST in Loop A), DGK_DATA_DIR off DOS.
+FORESTGEN_SRCS := tools/gen/forestgen.c tools/gen/fgutil.c tools/gen/fgpaint.c tools/gen/fgmodel.c
+build/tools/forestgen: $(FORESTGEN_SRCS) tools/gen/fg.h src/glbench/gfors.h $(DGK)/tools/pakw.c $(DGK)/src/base.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  CC      $@"
+	$(Q)$(HOST_CC) -std=gnu99 -O2 -Wall -Wextra -Werror -ffp-contract=off -Isrc/glbench -Itools/gen \
+	  -I$(DGK)/include -I$(DGK)/tools -o $@ $(FORESTGEN_SRCS) $(DGK)/tools/pakw.c $(DGK)/src/base.c -lm
+build/data/GFORS.PAK: build/tools/forestgen
+	@mkdir -p $(dir $@)
+	$(Q)echo "  GEN     $@"
+	$(Q)build/tools/forestgen $@ > build/data/forestgen.log
+glbench glbench-host: build/data/GFORS.PAK
+glbench-loopa: override LOOPA_FLAGS += --file build/data/GFORS.PAK
+# GFORS's programs against the cards' native limits, by DOS-GL's own compilers (tools/gen/gfprogcheck.c; opt in)
+GFCHECK_SRCS := $(addprefix $(DOSGL)/src/gl/,vertex.c buffer.c matrix.c state.c raster.c light.c texgen.c clip.c \
+                progff.c progparse.c) $(addprefix $(MGAHAL)/hal/src/,pir/pir.c radeon/r300fp.c tnt2/nvfp.c tnt2/nv40vp.c \
+                radeon/r500vs.c)
+build/tools/gfprogcheck: tools/gen/gfprogcheck.c src/glbench/gfprog.c src/glbench/gfprog.h
+	@mkdir -p $(dir $@)
+	$(Q)$(HOST_CC) -std=gnu11 -O1 -w -I$(DOSGL)/include -I$(MGAHAL)/hal/include -I$(DOSGL)/src/gl -Isrc/glbench \
+	  -o $@ tools/gen/gfprogcheck.c src/glbench/gfprog.c $(GFCHECK_SRCS) -lm
+gfors-progcheck: build/tools/gfprogcheck
+	$(Q)build/tools/gfprogcheck
+.PHONY: gfors-progcheck
+
 # ---- Content and runs -----------------------------------------------------
 data:
 	$(PYTHON) tools/assets.py fetch convert
