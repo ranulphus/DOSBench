@@ -132,6 +132,12 @@ a test to skip. Neither is scored.
 
 ### Game tests (scored)
 
+They make the GLOS Bench score: 10 x the weighted sum of their average frame
+rates (`scorever` 1; weights provisional until the first cards are measured).
+A game test above the card's tier is skipped and counts 0, as in 3DMark2001,
+so every card gets a score; any other skip leaves it incomplete
+(docs/glosbench.md, "The score").
+
 | ID | Tier | Scene | Reported |
 |---|---|---|---|
 | GCANY | base | Canyon (GCANY.PAK, `tools/gen/canyongen.c`), 875 frames: a desert canyon at midday behind a red biplane: low over the desert among the cacti (dust from its shadow), over the rim and down into the canyon, under a natural bridge, between hoodoos, under a timber trestle as a little train crosses it, past a ranch on the river, a climb out and a turn along the north rim into a panorama of mesas. One texture unit over baked vertex light (banded strata, cool shadows, the rock's warm bounce), vertex-colour haze (no fog), blended cut-outs (no alpha test), a blob shadow, hawks. One pass at every tier. Frame 505 saved | fps (scored, weight 1); `tris_frame`; notes `passes`, `draws`, `draws_max`, `tris_max` |
@@ -274,7 +280,7 @@ The catalogue is `tools/games.json`.
 | Q2D1M | the same with multitexture lightmaps | Q2D1; skipped until DOS-GL has `GL_ARB_multitexture` |
 | Q2D1P | the same with 8-bit paletted textures | Q2D1, looser: Quake 2 re-quantises its textures to the palette |
 | Q2D2 | Quake 2 `demo2`: id's own (Pumping Station 1) | the first card |
-| HLD1 | Half-Life (WON) `hlbench1`: the c0a0 tram ride, world geometry (recorded by DOS-GL's `tools/halflife/run.sh record`); 128 MB PC, no sound | the first card |
+| HLD1 | Half-Life (WON) `hlbench1`: the c0a0 tram ride, world geometry (recorded by DOS-Ports' `tools/halflife/run.sh record`); 128 MB PC, no sound | the first card |
 | HLD2 | Half-Life (WON) `hlbench2`: c1a2, the map with the most monsters, MP5 fire | the first card |
 | HLD1V | HLD1 on Xash3D's VBO path (`gl_vbo 1`): world lightmaps in the second texture unit, one pass (G400/G450: DOS-GL's buffer objects and combine) | HLD1 |
 | HLD2V | HLD2 on the VBO path | HLD2 |
@@ -283,7 +289,7 @@ The catalogue is `tools/games.json`.
 | FW3 | Fifth Wheel's mission, highlights: one deterministic job by the job autopilot (`-job 6:0:0 -autojob -highlights`), depot 6 to depot 0 bay 0, the same at every preset; three records: `FW3-couple` (reversing under the trailer in depot 6's yard, 875 frames), `FW3-town` (1.65 km through the middle of town 4 with the traffic, 1,539) and `FW3-dock` (the reverse into the bay, 1,442); the drive between them fast-forwarded, not timed. The game writes nothing on serial without `-test`: DOSBench reads `RESULTS.TXT` | the first card |
 | FW3L, FW3H | FW3 at the LOW and HIGH detail presets (`-detail`); records `FW3L-*`, `FW3H-*` | none: they bracket FW3 |
 | FWP | Fifth Wheel's performance probe: one record per case, `FWP-<tris>-arr`/`-list`/`-imm` (1,000-8,000 triangles through vertex arrays, display lists, immediate mode), `-arr-tex` (textured), `FWP-2000-d<draws>` (50-400 draw calls), and an `FWP` summary; the game writes them itself (`dgk/bench.h`) | none: the records feed Fifth Wheel's budget model (its `docs/perf.md`) |
-| PBD1 | PrBoom-plus (DOS-GL's `tools/doom`: the fork on SDL3 and DOS-GL) Doom II `demo1` (MAP11) on the OpenGL renderer: compatibility mode, the sky as a screen quad; the owner's IWADs, 640x480, no sound; the game writes its own H/T lines (`-dosbench`) | the first card |
+| PBD1 | PrBoom-plus (DOS-Ports' doom: the fork on SDL3 and DOS-GL) Doom II `demo1` (MAP11) on the OpenGL renderer: compatibility mode, the sky as a screen quad; the owner's IWADs, 640x480, no sound; the game writes its own H/T lines (`-dosbench`) | the first card |
 | PBD1S | the same demo on the software renderer (8-bit VESA mode: the CPU's work, GL idle) | the first card |
 | PBD2 | PrBoom-plus The Ultimate Doom `demo4` (E4M2) on the OpenGL renderer | the first card |
 | PBD2S | the same demo on the software renderer | the first card |
