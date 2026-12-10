@@ -118,6 +118,14 @@ def select(sel, prog="dosbench"):
     return [t["id"] for t in tests_in_order(prog) if not t["suite"] and selected(t, sel)]
 
 
+def score_sum(pairs, scale):
+    """scale x the weighted sum of [(weight, fps)], an fps of 0 counting 0; 0 if a weight is not positive
+    (score.c's score_sum)."""
+    if not pairs or any(w <= 0 or f < 0 for w, f in pairs):
+        return 0.0
+    return scale * sum(w * f for w, f in pairs)
+
+
 def derived_pairs():
     """{test: baseline}: state-change cost = (test avg_ms - baseline avg_ms) / changes."""
     return {t["id"]: t["derive"] for t in tests_in_order() if t["derive"]}
@@ -128,16 +136,27 @@ def scored(prog="dosbench"):
     return [t["id"] for t in tests_in_order(prog) if t["weight"] > 0]
 
 
-def score(fps_by_id, weights=None, prog="dosbench"):
-    """The score from {test: fps}; None unless every scored test (of the program) has a positive fps.
-    weights {test: weight} replaces the registry's (report.py's selftest)."""
+def score_spec(prog="dosbench"):
+    """A program's score block: DOSBench's geometric mean ("score"), GLOS Bench's weighted sum ("glbench_score")."""
     reg = load()
+    return reg["glbench_score"] if prog == "glbench" else reg["score"]
+
+
+def score(fps_by_id, weights=None, prog="dosbench"):
+    """The score from {test: fps}; None unless every scored test (of the program) has a positive fps. Under a
+    sum (GLBENCH) an fps of 0 is a test above the card's tier, counting 0; a missing one still gives None.
+    weights {test: weight} replaces the registry's (report.py's selftest)."""
+    sc = score_spec(prog)
     if weights is None:
         weights = {i: entry(i)["weight"] for i in scored(prog)}
     ws = [(w, fps_by_id.get(i)) for i, w in weights.items()]
+    if sc["mean"] == "sum":
+        if not ws or any(f is None or f < 0 for _, f in ws):
+            return None
+        return score_sum(ws, sc["scale"])
     if not ws or any(f is None or f <= 0 for _, f in ws):
         return None
-    return score_of(ws, reg["score"]["scale"])
+    return score_of(ws, sc["scale"])
 
 
 def check():
@@ -242,11 +261,12 @@ def gen(out, prog="dosbench"):
                 t["weight"], t["secs"], c_str(t["derive"]), c_str(t["title"]), c_str(t["what"])))
     lines += ["DB_TIER(%s, %s)" % (c_str(t["id"]), c_str(t["tier"])) for t in tests if t["tier"]]
     lines += ["DB_FLOOR(%s, %s)" % (c_str(t["id"]), c_str(t["floor"])) for t in tests if t["tier"] and t["floor"] != t["tier"]]
-    sc = reg["score"]
+    sc = score_spec(prog)
     lines += ["#undef DB_IMPL", "#undef DB_GROUP", "#undef DB_PRESET", "#undef DB_SUITE", "#undef DB_TEST", "#undef DB_TIER",
               "#undef DB_FLOOR",
               "#ifndef DB_SCORE_SCALE", "#define DB_SCORE_SCALE %.1f" % sc["scale"],
-              "#define DB_SCORE_VER %d" % sc["scorever"], "#endif"]
+              "#define DB_SCORE_VER %d" % sc["scorever"], "#define DB_SCORE_SUM %d" % (sc["mean"] == "sum"),
+              "#endif"]
     text = "\n".join(lines) + "\n"
     if not os.path.exists(out) or open(out).read() != text:   # keep the date: no needless rebuilds
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
@@ -263,7 +283,7 @@ def score_of(pairs, scale=None):
 
 
 def selftest_score():
-    """tests/fixtures/score.txt: 'w:fps ... -> score' per line."""
+    """tests/fixtures/score.txt (geometric) and score_sum.txt (GLOS Bench's sum): 'w:fps ... -> score' per line."""
     bad = n = 0
     for line in open(os.path.join(ROOT, "tests", "fixtures", "score.txt")):
         line = line.split("#", 1)[0].strip()
@@ -274,6 +294,16 @@ def selftest_score():
         n += 1
         if round(score_of(pairs, 100.0)) != int(want):
             print("registry selftest: score %s = %.1f, want %s" % (left.strip(), score_of(pairs, 100.0), want.strip()))
+            bad += 1
+    for line in open(os.path.join(ROOT, "tests", "fixtures", "score_sum.txt")):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        left, _, want = line.partition("->")
+        pairs = [(float(w), float(f)) for w, f in (x.split(":") for x in left.split())]
+        n += 1
+        if round(score_sum(pairs, 10.0)) != int(want):
+            print("registry selftest: sum %s = %.1f, want %s" % (left.strip(), score_sum(pairs, 10.0), want.strip()))
             bad += 1
     print("registry selftest: %d score cases, %d failures" % (n, bad))
     return bad

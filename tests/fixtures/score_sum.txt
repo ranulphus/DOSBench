@@ -1,0 +1,8 @@
+# GLOS Bench's score: weight:fps pairs -> 10 x the weighted sum, rounded; an fps of 0 is a game test above the
+# card's tier (it counts 0). Checked by tests/unit/test_score.c (score.c's score_sum) and tools/registry.py selftest.
+1:40 1:50 1:60 1:30 -> 1800
+1:60.43 1:0 1:0 1:0 -> 604
+1:120 1:75.5 1:0 1:0 -> 1955
+1:400 2:250 3:150 6:60 -> 17100
+1:12.5 -> 125
+1:0 1:0 -> 0

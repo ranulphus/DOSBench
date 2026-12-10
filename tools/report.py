@@ -75,7 +75,8 @@ def parse_line(line):
 
 def score_rec(s):
     """An S line as a record: the scenes' fps under "fps", the rest as is."""
-    fixed = ("run", "prog", "tag", "api", "mode", "scorever", "status", "score", "scenes", "missing")
+    fixed = ("run", "prog", "tag", "api", "mode", "scorever", "status", "score", "scenes", "missing", "zero", "tier",
+             "tier_card", "forced")
     rec = {k: v for k, v in s.items() if k in fixed}
     rec["fps"] = {k: v for k, v in s.items() if k.isupper()}      # test ids are upper case
     rec["rec"] = "score"
@@ -84,18 +85,34 @@ def score_rec(s):
 
 def rescore(s, tests, weights=None):
     """Problems with an S record against its run's T records (same run and mode), as text."""
+    prog = "glbench" if s.get("prog") == "GLBENCH" else "dosbench"
+    spec = registry.score_spec(prog)
     fps = {t["test"]: t.get("fps") for t in tests if t.get("status") == "ok"}
-    got = registry.score(fps, weights, "glbench" if s.get("prog") == "GLBENCH" else "dosbench")
     probs = []
-    if s.get("scorever") != registry.load()["score"]["scorever"]:
-        return ["scorever %s, the registry's is %s: recomputation skipped" %
-                (s.get("scorever"), registry.load()["score"]["scorever"])]
+    if s.get("scorever") != spec["scorever"]:
+        return ["scorever %s, the registry's is %s: recomputation skipped" % (s.get("scorever"), spec["scorever"])]
+    zero = [z for z in str(s.get("zero", "")).split(",") if z]
+    if zero and spec["mean"] != "sum":
+        probs.append("zero=%s under a geometric mean" % ",".join(zero))
+    for z in zero:                              # (above the card's tier: its T line a skip why=needs_<tier>)
+        t = [t for t in tests if t["test"] == z]
+        if not t or t[0].get("status") != "skip" or not str(t[0].get("why", "")).startswith("needs_"):
+            probs.append("%s counted 0, but its T line is %s" % (z, "missing" if not t else
+                         "%s %s" % (t[0].get("status"), t[0].get("why", ""))))
+        elif spec["mean"] == "sum":
+            fps[z] = 0.0
+    got = registry.score(fps, weights, prog)
     for tid, f in s["fps"].items():
         if fps.get(tid) is None or abs(fps[tid] - f) > 0.011:
             probs.append("%s %.2f fps, its T line %s" % (tid, f, fps.get(tid)))
     if s.get("status") in ("ok", "quick"):
-        # (within 1, and what the T lines' fps rounded to 0.01 can move a geometric mean: slow tests move it most)
-        tol = 1 + (got or 0) * 0.0051 * sum(1.0 / f for f in s["fps"].values() if f > 0) / max(1, len(s["fps"]))
+        # (within 1, and what the T lines' fps rounded to 0.01 can move the score: a geometric mean's slow tests
+        # most; a sum by scale x the weights' total x 0.005)
+        if spec["mean"] == "sum":
+            ws = weights or {i: registry.entry(i)["weight"] for i in registry.scored(prog)}
+            tol = 1 + spec["scale"] * sum(ws.values()) * 0.0051
+        else:
+            tol = 1 + (got or 0) * 0.0051 * sum(1.0 / f for f in s["fps"].values() if f > 0) / max(1, len(s["fps"]))
         if got is None or abs(got - s.get("score", 0)) > tol:
             probs.append("score %s, recomputed %s" % (s.get("score"), "none" if got is None else "%.0f" % got))
     elif s.get("score") is not None:
@@ -251,11 +268,15 @@ def score_cell(r):
     """('4356', 'quick run, 4/4 scenes') or ('incomplete', 'G2RACE skip') for a score record."""
     if r is None:
         return None, ""
-    if r.get("scorever") != registry.load()["score"]["scorever"]:
+    if r.get("scorever") != registry.score_spec("glbench" if r.get("prog") == "GLBENCH" else "dosbench")["scorever"]:
         return "old", "score version %s" % r.get("scorever")
     st = r.get("status")
+    zero = [z for z in str(r.get("zero", "")).split(",") if z]
+    zero = ", %s above the tier" % " ".join(zero) if zero else ""
+    if r.get("forced"):
+        zero += ", forced to %s" % r.get("tier")
     if st in ("ok", "quick") and r.get("score") is not None:
-        return "%.0f" % r["score"], ("quick run, " if st == "quick" else "") + "%s scenes" % r.get("scenes")
+        return "%.0f" % r["score"], ("quick run, " if st == "quick" else "") + "%s scenes%s" % (r.get("scenes"), zero)
     why = ", ".join(m.replace(":", " ") for m in str(r.get("missing", "")).split(",") if m)
     return st, why or "%s scenes" % r.get("scenes")
 
@@ -729,6 +750,24 @@ def cmd_selftest(a):
     if cells.get("00000001") != ("6000", "2/2 scenes") or cells.get("00000003") != ("incomplete", "XB skip"):
         print("report selftest: score cells %s" % cells)
         bad += 1
+    # GLOS Bench's sum, the registry's own weights (tests/fixtures/results_glbench.txt)
+    gpath = os.path.join(ROOT, "tests", "fixtures", "results_glbench.txt")
+    gexpect = {}
+    for line in open(gpath):
+        rec = parse_line(line.strip())
+        if rec and rec["kind"] == "S":
+            gexpect[rec["run"]] = int(rec.get("expect", 0))
+    found.clear()
+    grecs = read_results(gpath, warn)
+    for run, n in sorted(gexpect.items()):
+        if found.get(run, 0) != n:
+            print("report selftest: glbench run %s: %d problems, want %d" % (run, found.get(run, 0), n))
+            bad += 1
+    gcells = {r["run"]: score_cell(r) for r in grecs if r.get("rec") == "score"}
+    if gcells.get("0000a001") != ("1955", "2/4 scenes, GHARB GFORS above the tier"):
+        print("report selftest: glbench score cells %s" % gcells)
+        bad += 1
+    expect.update(gexpect)
     print("report selftest: %d score lines, %d failures" % (len(expect), bad))
     views = selftest_views()
     return 1 if bad or views else 0

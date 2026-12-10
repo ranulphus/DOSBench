@@ -88,10 +88,11 @@ and `tag=B`, plus:
   registry) whose baseline ran earlier in the same mode gets `us_change`:
   its average frame time less the baseline's, over its `changes`, in
   microseconds (what `tools/report.py` derives from any two records).
-- **S** only when a scored test ran: the game tests (GTOWN and GHARB, weight 1 for now:
-  the weights are G7's, once the first cards are measured). It is DOSBench's
-  S line (`score.c`) over GLBENCH's own scored tests; `tools/report.py`
-  recomputes each program's from its own (`registry.score(..., prog)`).
+- **S** when a scored test was selected: the game tests' GLOS Bench score
+  (below, "The score"), from `score.c` under GLBENCH's own rule; then the
+  run's `tier`, and `forced=1 tier_card=..` when a lower tier was forced.
+  `tools/report.py` recomputes each program's from its own T lines
+  (`registry.score(..., prog)`).
 
 The same lines go to COM1 as `HX-STAT bench ...` under `-test` (stdout off DOS).
 
@@ -146,6 +147,33 @@ highest that holds:
 Each card's own GL_EXTENSIONS decide; the H line's `tier` and `caps` record
 what a run found (Mesa's llvmpipe on the host: `dx9`; `caps` adds `shad` for
 `GL_ARB_shadow` and `occ` for `GL_ARB_occlusion_query`).
+
+## The score
+
+The GLOS Bench score (`scorever` 1, the registry's `glbench_score`) is 10 x
+the weighted sum of the four game tests' average frame rates, as
+3DMark2001's was:
+
+- A game test above the card's tier (skipped `why=needs_<tier>:...`) counts
+  **0** and the run is still complete: every card gets a number, a DX6 card
+  from Canyon and Toy Town, a DX9 card from all four. The S line lists them
+  in `zero=` and counts the tests that ran in `scenes=` (`scenes=2/4
+  zero=GHARB,GFORS` on a G400).
+- Any other skip or failure (a pack not installed: `why=no_GHARB.PAK`; a
+  render target the card refused) leaves the score **incomplete**, named in
+  `missing=`, with no number: a card that should run a test and doesn't is
+  something to look at, not a 0.
+- A forced lower tier (`--tier`, `GLBENCH_TIER`) scores the same way, its S
+  line saying `forced=1`: a check of the lower tiers' paths, not a card's
+  score.
+- `--frames` runs are `status=quick`; Esc gives `aborted` and no score.
+- **Weights and scale are provisional** (each test 1, scale 10) until the
+  first cards are measured: then they are set so that each tier contributes
+  comparably on a DX9 card, and `scorever` changes with any later change.
+- `tests/fixtures/score_sum.txt` (score.c's `score_sum` and
+  `tools/registry.py selftest`) and `tests/fixtures/results_glbench.txt`
+  (`tools/report.py selftest`: zeros must be tier skips) check the rule.
+  DOSBench's own score (BENCHG, BENCHGL) stays its geometric mean.
 
 ## The renderer (`src/glbench/r.c`)
 
@@ -639,7 +667,7 @@ bakes the reflections, `hbmodel.c` builds the boats and machines; and
   `tris_frame` the average, its note `passes`, `refl`, `draws`, `draws_max`,
   `tris_max`. `GHARB_LOG=1` logs each frame's (`HB-FRAME`, by material).
 - **Tiers**: the registry's `tier` and `floor` are `dx7`: below DX7 it
-  skips (`why=needs_dx7:...`) and counts nothing in the score, as
+  skips (`why=needs_dx7:...`) and counts 0 in the score, as
   3DMark2001's DX7 tests did. Its setup also needs `GL_ARB_texture_env_dot3`
   and `GL_ARB_texture_env_combine` (every DX7 card has them). At DX7 and up:
   cube maps where listed, else the sphere map; a third unit where offered,

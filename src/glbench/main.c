@@ -19,7 +19,7 @@
 #include "stats.h"
 #include "timer.h"
 #include "version.h"
-#include "registry.h"                   /* DB_SCORE_SCALE, DB_SCORE_VER */
+#include "registry.h"                   /* DB_SCORE_SCALE, DB_SCORE_VER, DB_SCORE_SUM */
 #include "dgk/app.h"
 #include "dgk/log.h"
 #include "dgk/path.h"
@@ -327,7 +327,7 @@ static int start_next(void)
                      caps.forced ? caps_tier_name(caps.tier) : "");
             record(&R.t, "skip", 0, 0, NULL, 0, 0, 0, extra);
             dgk_log("HX-TEST %s SKIP %s", d->id, why);
-            score_got(&R.acc, d, "skip", 0);
+            score_got(&R.acc, d, "tier", 0);    /* (above the card's tier: counts 0 in the GLOS Bench score) */
             R.d = NULL;
             continue;
         }
@@ -375,7 +375,9 @@ static void end_mode(void)
     char sline[400];
     double score;
     if (score_line(&R.acc, o.frames > 0, o.aborted, DB_SCORE_SCALE, DB_SCORE_VER, sline, sizeof sline, &score))
-        res_line("S run=%s prog=%s tag=%c api=opengl mode=%dx%d %s", run_id, DB_PROG, GB_TAG, gb.w, gb.h, sline);
+        res_line("S run=%s prog=%s tag=%c api=opengl mode=%dx%d %s tier=%s%s%s", run_id, DB_PROG, GB_TAG, gb.w,
+                 gb.h, sline, caps_tier_name(caps.tier), caps.forced ? " forced=1 tier_card=" : "",
+                 caps.forced ? caps_tier_name(caps.card_tier) : "");   /* (forced: not a card's own score) */
     R.phase = P_END;
     dgk_app.quit = 1;
 }
@@ -460,6 +462,7 @@ static int app_init(void *u)
         if (!(d->flags & T_SUITE) && reg_selected(d, o.tests))
             R.list[R.n++] = d;
     score_reset(&R.acc, db_tests, o.tests);
+    R.acc.sum = DB_SCORE_SUM;
     R.d = NULL;
     R.phase = P_NEXT;
     return 0;

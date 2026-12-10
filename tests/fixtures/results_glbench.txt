@@ -1,0 +1,30 @@
+# report.py selftest: GLBENCH's S lines (the GLOS Bench score: 10 x the weighted sum, the registry's weights,
+# a game test above the card's tier counting 0) checked against their run's T lines. expect=N problems each.
+# a DX6 card: Canyon and Toy Town ran, Harbour and Forest above its tier
+H run=0000a001 prog=GLBENCH ver=0.1 tag=L api=opengl mode=640x480 tier=dx6 tier_card=dx6
+T run=0000a001 prog=GLBENCH tag=L api=opengl mode=640x480 test=GCANY group=game status=ok fps=120.00 tier=base
+T run=0000a001 prog=GLBENCH tag=L api=opengl mode=640x480 test=GTOWN group=game status=ok fps=75.50 tier=dx6
+T run=0000a001 prog=GLBENCH tag=L api=opengl mode=640x480 test=GHARB group=game status=skip why=needs_dx7:GL_ARB_texture_env_dot3 tier=dx7
+T run=0000a001 prog=GLBENCH tag=L api=opengl mode=640x480 test=GFORS group=game status=skip why=needs_dx9:GL_ARB_fragment_program tier=dx9
+S run=0000a001 prog=GLBENCH tag=L api=opengl mode=640x480 scorever=1 status=ok score=1955 scenes=2/4 GCANY=120.00 GTOWN=75.50 zero=GHARB,GFORS tier=dx6 expect=0
+# a scene counted 0 that wasn't a tier skip (its pack missing): one problem, and the score doesn't follow
+H run=0000a002 prog=GLBENCH ver=0.1 tag=L api=opengl mode=640x480 tier=dx7 tier_card=dx7
+T run=0000a002 prog=GLBENCH tag=L api=opengl mode=640x480 test=GCANY group=game status=ok fps=120.00 tier=base
+T run=0000a002 prog=GLBENCH tag=L api=opengl mode=640x480 test=GTOWN group=game status=ok fps=75.50 tier=dx6
+T run=0000a002 prog=GLBENCH tag=L api=opengl mode=640x480 test=GHARB group=game status=skip why=no_GHARB.PAK tier=dx7
+T run=0000a002 prog=GLBENCH tag=L api=opengl mode=640x480 test=GFORS group=game status=skip why=needs_dx9:GL_ARB_fragment_program tier=dx9
+S run=0000a002 prog=GLBENCH tag=L api=opengl mode=640x480 scorever=1 status=ok score=1955 scenes=2/4 GCANY=120.00 GTOWN=75.50 zero=GHARB,GFORS tier=dx7 expect=2
+# the same run told truthfully: incomplete, no score
+H run=0000a003 prog=GLBENCH ver=0.1 tag=L api=opengl mode=640x480 tier=dx7 tier_card=dx7
+T run=0000a003 prog=GLBENCH tag=L api=opengl mode=640x480 test=GCANY group=game status=ok fps=120.00 tier=base
+T run=0000a003 prog=GLBENCH tag=L api=opengl mode=640x480 test=GTOWN group=game status=ok fps=75.50 tier=dx6
+T run=0000a003 prog=GLBENCH tag=L api=opengl mode=640x480 test=GHARB group=game status=skip why=no_GHARB.PAK tier=dx7
+T run=0000a003 prog=GLBENCH tag=L api=opengl mode=640x480 test=GFORS group=game status=skip why=needs_dx9:GL_ARB_fragment_program tier=dx9
+S run=0000a003 prog=GLBENCH tag=L api=opengl mode=640x480 scorever=1 status=incomplete scenes=2/4 GCANY=120.00 GTOWN=75.50 zero=GFORS missing=GHARB:skip tier=dx7 expect=0
+# a sum that doesn't follow from the fps
+H run=0000a004 prog=GLBENCH ver=0.1 tag=L api=opengl mode=640x480 tier=dx9 tier_card=dx9
+T run=0000a004 prog=GLBENCH tag=L api=opengl mode=640x480 test=GCANY group=game status=ok fps=400.00 tier=base
+T run=0000a004 prog=GLBENCH tag=L api=opengl mode=640x480 test=GTOWN group=game status=ok fps=250.00 tier=dx6
+T run=0000a004 prog=GLBENCH tag=L api=opengl mode=640x480 test=GHARB group=game status=ok fps=150.00 tier=dx7
+T run=0000a004 prog=GLBENCH tag=L api=opengl mode=640x480 test=GFORS group=game status=ok fps=60.00 tier=dx9
+S run=0000a004 prog=GLBENCH tag=L api=opengl mode=640x480 scorever=1 status=ok score=9000 scenes=4/4 GCANY=400.00 GTOWN=250.00 GHARB=150.00 GFORS=60.00 tier=dx9 expect=1

@@ -1,5 +1,5 @@
-/* test_score.c - score.c against tests/fixtures/score.txt (which
- * tools/registry.py selftest checks too), and the S line's rules. */
+/* test_score.c - score.c against tests/fixtures/score.txt and score_sum.txt
+ * (which tools/registry.py selftest checks too), and the S line's rules. */
 #include "unit.h"
 #include "score.h"
 #include <stdlib.h>
@@ -63,4 +63,47 @@ void unit_run(void)
     CHECK(strstr(buf, "missing=G2B:skip") != NULL);
     score_reset(&a, tbl, "none");
     CHECK(score_line(&a, 0, 0, 100, 1, buf, sizeof buf, &s) == 0);
+
+    /* GLOS Bench's sum (tests/fixtures/score_sum.txt, as tools/registry.py selftest checks it) */
+    f = fopen("tests/fixtures/score_sum.txt", "r");
+    CHECK(f != NULL);
+    cases = 0;
+    while (f && fgets(line, sizeof line, f)) {
+        char *arrow = strstr(line, "->"), *tok;
+        int w[16], n = 0;
+        double fps[16];
+        if (line[0] == '#' || !arrow)
+            continue;
+        *arrow = 0;
+        for (tok = strtok(line, " \t"); tok && n < 16; tok = strtok(NULL, " \t")) {
+            w[n] = atoi(tok);
+            fps[n] = atof(strchr(tok, ':') + 1);
+            n++;
+        }
+        s = score_sum(n, w, fps, 10.0);
+        CHECK((long)(s + 0.5) == atol(arrow + 2));
+        cases++;
+    }
+    if (f)
+        fclose(f);
+    CHECK(cases >= 5);
+
+    /* A test above the card's tier is complete and counts 0; any other skip leaves the score incomplete. */
+    score_reset(&a, tbl, "all");
+    a.sum = 1;
+    score_got(&a, &tbl[0], "ok", 60.5);
+    score_got(&a, &tbl[2], "tier", 0);
+    CHECK(score_line(&a, 0, 0, 10, 1, buf, sizeof buf, &s) == 1);
+    CHECK_NEAR(s, 605, 0.01);
+    CHECK(strstr(buf, "status=ok score=605 scenes=1/2 G1A=60.50 zero=G2B") != NULL && !strstr(buf, "missing="));
+    score_got(&a, &tbl[2], "skip", 0);         /* (e.g. why=no_GHARB.PAK: its pack not installed) */
+    score_line(&a, 0, 0, 10, 1, buf, sizeof buf, &s);
+    CHECK(s == 0 && strstr(buf, "status=incomplete scenes=1/2") && strstr(buf, "missing=G2B:skip") && !strstr(buf, "zero="));
+    score_got(&a, &tbl[0], "tier", 0);
+    score_got(&a, &tbl[2], "tier", 0);         /* every test above the tier: complete, but no score */
+    score_line(&a, 0, 0, 10, 1, buf, sizeof buf, &s);
+    CHECK(s == 0 && strstr(buf, "status=ok scenes=0/2 zero=G1A,G2B") && !strstr(buf, "score="));
+    a.sum = 0;                                  /* the geometric mean has no tier rule: "tier" is missing */
+    score_line(&a, 0, 0, 100, 1, buf, sizeof buf, &s);
+    CHECK(s == 0 && strstr(buf, "status=incomplete") && strstr(buf, "missing=G1A:tier,G2B:tier"));
 }

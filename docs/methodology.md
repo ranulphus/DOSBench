@@ -136,6 +136,14 @@ real games are reported beside the score, never in it. `scorever` is bumped
 whenever the scenes or the formula change; scores of different versions are
 not compared.
 
+GLBENCH's **GLOS Bench score** is its own (the registry's `glbench_score`,
+its own `scorever`): 10 x the weighted *sum* of the four game tests' frame
+rates, a test above the card's tier counting 0 and listed in `zero=`, so a
+DX6 card scores on its two tiers and a DX9 card on all four, as in
+3DMark2001. Any other skip still leaves it incomplete. Its weights are
+provisional until the first cards are measured (docs/glosbench.md, "The
+score").
+
 ## Output
 
 `<out>\RESULTS.TXT` (default `C:\OUT`), appended, one line per record,
@@ -156,7 +164,8 @@ space-separated `key=value`:
   after its last test: `run`, `prog`, `tag`, `api`, `mode`, `scorever`,
   `status` (ok, quick, incomplete, aborted), `score` (only when ok or
   quick), `scenes=k/n` (scenes with a result, of those scored), each scene's
-  fps as `ID=fps`, and `missing=ID:why,...`. `tools/report.py ingest`
+  fps as `ID=fps`, GLBENCH's `zero=ID,...` (above the card's tier) and `tier`,
+  and `missing=ID:why,...`. `tools/report.py ingest`
   recomputes each score from the run's `T` lines and reports a difference;
   `tests/fixtures/score.txt` holds cases the C code and `tools/registry.py`
   must both compute the same.
