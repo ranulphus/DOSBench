@@ -515,7 +515,7 @@ static const char fp_solid[] =
     "DP3 l.x, p, p;\n"
     "RSQ l.x, l.x;\n"
     "MUL p.xyz, p, l.x;\n"
-    "MAD_SAT l.x, p.y, 3.0, -1.0;\n"
+    "MAD_SAT l.x, p.y, 2.5, -0.6;\n"
     "MUL l.x, l.x, uv.z;\n"
     "LRP a.xyz, l.x, mo, a;\n"
     "MUL a.xyz, a, tint;\n"

@@ -550,8 +550,8 @@ void rock_add(fmesh *m, const float *c, const float *rad, float yaw, int detail,
             float tint = 0.9f + 0.2f * hashf(seed, 7);
             int vi;
             norm3(nrm[i]);
-            vi = fm_v(m, pos[i], nrm[i], rgba_of(tint, tint, tint * 0.97f, ao), (pos[i][0] + pos[i][2]) * 0.45f,
-                      -pos[i][1] * 0.45f + (pos[i][0] - pos[i][2]) * 0.15f);
+            vi = fm_v(m, pos[i], nrm[i], rgba_of(tint * 1.15f, tint * 1.13f, tint * 1.08f, ao),
+                      (pos[i][0] + pos[i][2]) * 0.8f, -pos[i][1] * 0.8f + (pos[i][0] - pos[i][2]) * 0.25f);
             fm_aux(m, vi, 0, wet, 0, moss);
         }
         for (i = 0; i < nt; i++)
