@@ -596,9 +596,12 @@ static void quad_idx(r_mesh *d, int base)
 }
 
 /* ---- Haze: a batch copied, its colours drawn to the horizon's by distance, its water scrolled ------------- */
-/* (water: drawn towards the sky's colour at grazing angles, as it reflects it) */
+/* (aerial perspective first: past the near level's reach, green plants and water are drawn towards a dull olive
+ * and a slate grey-green, so the far river is a quiet ribbon, not bands of yellow-green and teal; then water
+ * towards the sky's colour at grazing angles, as it reflects it; then the haze) */
 static void haze_append(canyon *s, r_mesh *d, const r_mesh *src, float vscroll, int water)
 {
+    static const float OLIVE[3] = { 0.72f, 0.80f, 0.56f }, SLATE[3] = { 0.56f, 0.68f, 0.70f };
     static const float SKY[3] = { 0.66f * 255, 0.78f * 255, 0.96f * 255 };
     static const float H[3] = { GC_HAZE_R * 255, GC_HAZE_G * 255, GC_HAZE_B * 255 };
     const float h0 = GC_HAZE_START * GC_HAZE_START;
@@ -615,6 +618,14 @@ static void haze_append(canyon *s, r_mesh *d, const r_mesh *src, float vscroll, 
             float dx = v->pos[0] - s->eye[0], dy = v->pos[1] - s->eye[1], dz = v->pos[2] - s->eye[2], d2 = dx * dx + dy * dy + dz * dz;
             *o = *v;
             o->uv0[1] += vscroll;
+            if (d2 > 120.0f * 120.0f && (water || o->rgba[1] > o->rgba[0] || o->rgba[2] > o->rgba[0])) {
+                float a = smooth01((sqrtf(d2) - 120.0f) / 380.0f) * (water ? 0.55f : 0.5f);
+                float l = 0.30f * o->rgba[0] + 0.59f * o->rgba[1] + 0.11f * o->rgba[2];
+                const float *tc = water ? SLATE : OLIVE;
+                o->rgba[0] = c8(o->rgba[0] + (l * tc[0] - o->rgba[0]) * a);
+                o->rgba[1] = c8(o->rgba[1] + (l * tc[1] - o->rgba[1]) * a);
+                o->rgba[2] = c8(o->rgba[2] + (l * tc[2] - o->rgba[2]) * a);
+            }
             if (water) {
                 float g = 1.0f - fabsf(dy) / (sqrtf(d2) + 1e-3f), f;
                 g = g * g, g = g * g;
