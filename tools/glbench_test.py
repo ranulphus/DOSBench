@@ -149,7 +149,7 @@ def town(recs, by, mode):
           "a GTOWN: ok, group game, tier dx6, one pass (%s)" % {k: t.get(k) for k in ("status", "group", "passes")})
     check(isinstance(t.get("draws"), float) and 20 <= t["draws"] <= 150 and t.get("draws_max", 999) <= 150,
           "a GTOWN: draws a frame %s (max %s) within 150" % (t.get("draws"), t.get("draws_max")))
-    check(2000 <= t.get("tris_frame", 0) <= 7000 and t.get("tris_max", 99999) <= 7500,
+    check(2000 <= t.get("tris_frame", 0) <= 6000 and t.get("tris_max", 99999) <= 7500,
           "a GTOWN: %s triangles a frame (max %s) within the budget" % (t.get("tris_frame"), t.get("tris_max")))
     path = os.path.join(OUT, "a", "BGTOWN.PPM")
     if check(os.path.exists(path), "a GTOWN: its frame saved"):

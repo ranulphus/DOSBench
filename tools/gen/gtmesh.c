@@ -11,7 +11,7 @@ chart *charts;
 int ncharts;
 gt_window *windows;
 int nwindows;
-int page_w[32], page_h[32];
+int page_w[MAXCELLS], page_h[MAXCELLS];
 
 static int capb, capc, capw;
 
@@ -93,6 +93,13 @@ uint32_t rgb_mul(uint32_t a, uint32_t b)
     return r << 16 | g << 8 | (a & 255) * (b & 255) / 255;
 }
 
+void rgb_f(uint32_t c, float *out)
+{
+    out[0] = ((c >> 16) & 255) / 255.0f;
+    out[1] = ((c >> 8) & 255) / 255.0f;
+    out[2] = (c & 255) / 255.0f;
+}
+
 uint32_t rgb_mix(uint32_t a, uint32_t b, float t)
 {
     int k, out = 0;
@@ -140,6 +147,26 @@ void occ_add(const float *a, const float *b, const float *c)
     memcpy(occ_tris + nocc_tris * 9 + 3, b, 12);
     memcpy(occ_tris + nocc_tris * 9 + 6, c, 12);
     occ_obj[nocc_tris++] = nocc_obj;
+}
+
+void occ_blob(const float *c, float rx, float ry)
+{
+    float p[6][3];
+    static const int f[8][3] = { { 0, 2, 4 }, { 2, 1, 4 }, { 1, 3, 4 }, { 3, 0, 4 }, { 2, 0, 5 }, { 1, 2, 5 },
+                                 { 3, 1, 5 }, { 0, 3, 5 } };
+    int k, was = occ_on;
+    v3(p[0], c[0] - rx, c[1], c[2]);
+    v3(p[1], c[0] + rx, c[1], c[2]);
+    v3(p[2], c[0], c[1], c[2] - rx);
+    v3(p[3], c[0], c[1], c[2] + rx);
+    v3(p[4], c[0], c[1] + ry, c[2]);
+    v3(p[5], c[0], c[1] - ry, c[2]);
+    if (!was)
+        occ_begin(OCC_SOFT);
+    for (k = 0; k < 8; k++)
+        occ_add(p[f[k][0]], p[f[k][1]], p[f[k][2]]);
+    if (!was)
+        occ_end();
 }
 
 /* ---- Batches ---------------------------------------------------------------------------------------------- */
@@ -220,6 +247,19 @@ void gquad(gbatch *b, const float *p0, const float *p1, const float *p2, const f
     gtri(b, base, base + 2, base + 3);
 }
 
+void gquad_r(gbatch *b, const float *p0, const float *p1, const float *p2, const float *p3, const float *uvr,
+             uint32_t rgb)
+{
+    const float uv[4][2] = { { uvr[0], uvr[3] }, { uvr[2], uvr[3] }, { uvr[2], uvr[1] }, { uvr[0], uvr[1] } };
+    gquad(b, p0, p1, p2, p3, uv, rgb, -1);
+}
+
+void g_alpha(gbatch *b, int from, uint8_t a)
+{
+    for (; from < b->nv; from++)
+        b->v[from].alpha = a;
+}
+
 void gtri3(gbatch *b, const float *p0, const float *p1, const float *p2, const float uv[3][2], uint32_t rgb,
            int chart)
 {
@@ -262,6 +302,38 @@ void g_prism(gbatch *b, const float *c, float r, float y0, float y1, int n, floa
         for (i = 0; i < n; i++) {
             float a = twist + 2 * GT_PI * i / n;
             v3(p, c[0] + r * cosf(a), y1, c[2] + r * sinf(a));
+            gv(b, p, up, rgb, lerpf(uvr[0], uvr[2], 0.5f + 0.5f * cosf(a)), lerpf(uvr[1], uvr[3], 0.5f + 0.5f * sinf(a)));
+        }
+        for (i = 1; i + 1 < n; i++)
+            gtri(b, f, f + i + 1, f + i);
+    }
+}
+
+void g_frustum(gbatch *b, const float *c, float r0, float r1, float y0, float y1, int n, float twist, uint32_t rgb,
+               const float *uvr, int caps)
+{
+    int i, base = b->nv;
+    float slope = (r0 - r1) / (y1 - y0);
+    for (i = 0; i <= n; i++) {
+        float a = twist + 2 * GT_PI * i / n, nm[3], p[3], u = lerpf(uvr[0], uvr[2], (float)i / n);
+        v3(nm, cosf(a), slope, sinf(a));
+        norm3(nm);
+        v3(p, c[0] + r0 * cosf(a), y0, c[2] + r0 * sinf(a));
+        gv(b, p, nm, rgb, u, uvr[3]);
+        v3(p, c[0] + r1 * cosf(a), y1, c[2] + r1 * sinf(a));
+        gv(b, p, nm, rgb, u, uvr[1]);
+    }
+    for (i = 0; i < n; i++) {
+        int a = base + 2 * i;
+        gtri(b, a, a + 1, a + 3);
+        gtri(b, a, a + 3, a + 2);
+    }
+    if (caps & 1) {
+        float up[3] = { 0, 1, 0 }, p[3];
+        int f = b->nv;
+        for (i = 0; i < n; i++) {
+            float a = twist + 2 * GT_PI * i / n;
+            v3(p, c[0] + r1 * cosf(a), y1, c[2] + r1 * sinf(a));
             gv(b, p, up, rgb, lerpf(uvr[0], uvr[2], 0.5f + 0.5f * cosf(a)), lerpf(uvr[1], uvr[3], 0.5f + 0.5f * sinf(a)));
         }
         for (i = 1; i + 1 < n; i++)
@@ -360,6 +432,77 @@ void g_box(gbatch *b, const float *lo, const float *hi, int faces, uint32_t rgb,
     if (faces & 32) gquad(b, v[4], v[5], v[7], v[6], uv, rgb, -1);       /* +z */
 }
 
+void g_box_yaw(gbatch *b, const float *lo, const float *hi, int faces, uint32_t rgb, const float *uvr, float cx,
+               float cz, float yaw)
+{
+    int first = b->nv, k, was = occ_on, t0 = b->ni;
+    float cy = cosf(yaw), sy = sinf(yaw);
+    occ_on = 0;                         /* (the turned triangles go to the shadows below) */
+    g_box(b, lo, hi, faces, rgb, uvr);
+    occ_on = was;
+    for (k = first; k < b->nv; k++) {
+        gvert *v = &b->v[k];
+        float x = v->p[0] - cx, z = v->p[2] - cz, nx = v->n[0], nz = v->n[2];
+        v->p[0] = cx + x * cy - z * sy;
+        v->p[2] = cz + x * sy + z * cy;
+        v->n[0] = nx * cy - nz * sy;
+        v->n[2] = nx * sy + nz * cy;
+    }
+    if (occ_on)
+        for (k = t0; k < b->ni; k += 3)
+            occ_add(b->v[b->ix[k]].p, b->v[b->ix[k + 1]].p, b->v[b->ix[k + 2]].p);
+}
+
+void g_dome(gbatch *b, const float *c, const float *r, int n, int rows, uint32_t rgb, const float *uvr)
+{
+    int t, i, vid[9][24];
+    n = n > 24 ? 24 : n;
+    rows = rows > 8 ? 8 : rows;
+    for (t = 0; t <= rows; t++) {
+        float phi = 0.5f * GT_PI * t / rows;
+        for (i = 0; i < n; i++) {
+            float a = 2 * GT_PI * (i + 0.5f * (t & 1)) / n, s[3], p[3], nm[3];
+            if (t == rows && i > 0) {
+                vid[t][i] = vid[t][0];
+                continue;
+            }
+            v3(s, cosf(phi) * cosf(a), sinf(phi), cosf(phi) * sinf(a));
+            v3(p, c[0] + r[0] * s[0], c[1] + r[1] * s[1], c[2] + r[2] * s[2]);
+            v3(nm, s[0] / r[0], s[1] / r[1], s[2] / r[2]);
+            norm3(nm);
+            vid[t][i] = gv(b, p, nm, rgb, lerpf(uvr[0], uvr[2], 0.5f + 0.5f * cosf(phi) * cosf(a)),
+                           lerpf(uvr[1], uvr[3], 0.5f + 0.5f * cosf(phi) * sinf(a)));
+        }
+    }
+    for (t = 0; t < rows; t++)
+        for (i = 0; i < n; i++) {
+            int j = (i + 1) % n, a = vid[t][i], bb = vid[t + 1][i], cc = vid[t + 1][j], d = vid[t][j];
+            if (t == rows - 1)
+                gtri(b, a, bb, d);
+            else {
+                gtri(b, a, bb, cc);
+                gtri(b, a, cc, d);
+            }
+        }
+}
+
+void g_smooth(gbatch *b, int from)
+{
+    int i, j, k;
+    float (*acc)[3] = (float (*)[3])calloc((size_t)(b->nv - from + 1), sizeof *acc);
+    for (i = from; i < b->nv; i++)
+        for (j = from; j < b->nv; j++)
+            if (fabsf(b->v[i].p[0] - b->v[j].p[0]) < 1e-5f && fabsf(b->v[i].p[1] - b->v[j].p[1]) < 1e-5f &&
+                fabsf(b->v[i].p[2] - b->v[j].p[2]) < 1e-5f && dot3(b->v[i].n, b->v[j].n) > 0.2f)
+                for (k = 0; k < 3; k++)
+                    acc[i - from][k] += b->v[j].n[k];
+    for (i = from; i < b->nv; i++) {
+        memcpy(b->v[i].n, acc[i - from], 12);
+        norm3(b->v[i].n);
+    }
+    free(acc);
+}
+
 void g_loft(gbatch *b, const loft_ring *rings, int nrings, const float (*profile)[2], int n,
             const uint32_t *band_rgb, const uint8_t *band_alpha, int caps, const float (*band_uvr)[4])
 {
@@ -415,6 +558,7 @@ int chart_new(int cell, const float *o, const float *s, const float *t, const fl
     c->ls = ls;
     c->lt = lt;
     c->win0 = -1;
+    v3(c->tint, 1, 1, 1);
     return ncharts++;
 }
 
@@ -430,7 +574,7 @@ void chart_window(int ci, float u0, float v0, float u1, float v1, int lit, int t
     w = &windows[nwindows];
     w->u0 = u0, w->v0 = v0, w->u1 = u1, w->v1 = v1;
     w->lit = lit;
-    w->throws = throws && lit;
+    w->throws = throws && lit > 0;
     for (k = 0; k < 3; k++) {
         w->centre[k] = c->o[k] + c->s[k] * 0.5f * (u0 + u1) + c->t[k] * 0.5f * (v0 + v1) + c->n[k] * 0.25f;
         w->n[k] = c->n[k];

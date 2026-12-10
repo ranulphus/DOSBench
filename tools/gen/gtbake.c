@@ -1,8 +1,10 @@
-/* gtbake.c - GTOWN's light, baked on the host (gt.h): the lightmap pages, the props' vertex colours and the sun
- * on the ground for the cars. Every surface takes the sky (what it sees of it: ambient occlusion, the ground's
- * warm bounce below the horizon), the low sun where a soft shadow ray finds it, and the lamps' and lit windows'
- * warm pools. A ray tracer over everything occ_* collected: objects in a grid of 4 m squares, each object's box
- * first, then its triangles. Deterministic: every sample from a hash of where it is. */
+/* gtbake.c - GTOWN's light, baked on the host (gt.h): the lightmap pages, the props' vertex colours, the sun on
+ * the ground for the cars and the sun and sky at each tree and person. Every surface takes the sky (what it sees
+ * of it: ambient occlusion, the ground's warm bounce below the horizon), the low sun where a soft shadow ray
+ * finds it, and the lamps' and lit windows' warm pools; then gt_fit (at most 1, its hue kept). A wall's paint
+ * goes in its light (its windows and doors keep their own colours); the farmland's colours go in its pages. A ray
+ * tracer over everything occ_* collected: objects in a grid of 4 m squares, each object's box first, then its
+ * triangles. Deterministic: every sample from a hash of where it is. */
 #include "gt.h"
 #include <math.h>
 #include <stdio.h>
@@ -36,7 +38,7 @@ void light_add(const float *p, const float *n, float r, float g, float b, float 
 
 /* ---- The tracer ------------------------------------------------------------------------------------------- */
 #define GCELL 4.0f
-#define GHALF 180.0f
+#define GHALF 420.0f
 #define GN ((int)(2 * GHALF / GCELL))
 static int *obj_first, *obj_count, *grid_start, *grid_list, *stamp, ray_id;
 static float *obj_lo, *obj_hi;
@@ -206,18 +208,19 @@ static void basis(const float *n, float *t, float *b)
     cross3(b, n, t);
 }
 
-/* the sky's light from direction d: the ambient, a little warmer towards the sun */
+/* the sky's light from direction d: the ambient, warmer and brighter low towards the sun, bluer overhead */
 static void sky_from(const float *d, float *out)
 {
-    float s = clampf(d[0] * SUN[0] + d[2] * SUN[2], 0, 1);
-    out[0] = GT_AMB_R * (1.00f + 0.10f * s);
-    out[1] = GT_AMB_G * (1.00f + 0.04f * s);
-    out[2] = GT_AMB_B * (1.00f - 0.05f * s);
+    float s = clampf(d[0] * SUN[0] + d[2] * SUN[2], 0, 1), low = 1.0f - clampf(d[1], 0, 1);
+    s *= low * low;
+    out[0] = GT_AMB_R * (0.94f + 0.30f * s);
+    out[1] = GT_AMB_G * (0.96f + 0.12f * s);
+    out[2] = GT_AMB_B * (1.02f - 0.12f * s);
 }
 
 void bake_point(const float *p, const float *n, int samples, float *out, int ignore_lights)
 {
-    static const float bounce[3] = { 0.50f, 0.47f, 0.42f }, blocked[3] = { 0.24f, 0.23f, 0.25f };
+    static const float bounce[3] = { 0.50f, 0.45f, 0.44f }, blocked[3] = { 0.30f, 0.28f, 0.34f };
     float t[3], b[3], o[3], ind[3] = { 0, 0, 0 }, rot, sunv = 0, f;
     int i, k, nsun = 8;
     uint32_t seed = hash32((uint32_t)(int)floorf(p[0] * 97.0f) * 73856093u ^ (uint32_t)(int)floorf(p[1] * 89.0f) *
@@ -308,68 +311,105 @@ static void chart_point(const chart *c, int tx, int ty, float *p)
         p[1] = bake_ground_h(p[0], p[2]);
 }
 
+/* the ground's normal at (x, z) (the farmland's hills) */
+static void ground_normal(float x, float z, float *n)
+{
+    const float d = 3.0f;
+    v3(n, bake_ground_h(x - d, z) - bake_ground_h(x + d, z), 2 * d, bake_ground_h(x, z - d) - bake_ground_h(x, z + d));
+    norm3(n);
+}
+
+/* a texel's tint: the chart's, but none in a window or door (with its frame) */
+static void texel_tint(const chart *c, float u, float v, float *t)
+{
+    int w;
+    memcpy(t, c->tint, 12);
+    for (w = c->win0; c->nwin && w < c->win0 + c->nwin; w++) {
+        const gt_window *wi = &windows[w];
+        if (u >= wi->u0 - 0.12f && u <= wi->u1 + 0.12f && v >= wi->v0 - 0.16f && v <= wi->v1 + 0.10f) {
+            v3(t, 1, 1, 1);
+            return;
+        }
+    }
+}
+
 static const float WINDOW_LIT[3] = { 1.0f, 0.84f, 0.56f };
 
 void bake_pages(int ncells)
 {
     int cell, ci, x, y, k, done = 0;
     for (cell = 0; cell < ncells; cell++) {
-        int W = page_w[cell], H = page_h[cell];
-        float *acc;
+        int W = page_w[cell], H = page_h[cell], land = 0;
+        float *acc, *mul;
         gimage *im;
         if (!W)
             continue;
         acc = (float *)malloc((size_t)W * H * 3 * sizeof(float));
-        for (k = 0; k < W * H; k++)
+        mul = (float *)malloc((size_t)W * H * 3 * sizeof(float));
+        for (k = 0; k < W * H; k++) {
             v3(acc + k * 3, 0.7f, 0.7f, 0.8f);
+            v3(mul + k * 3, 1, 1, 1);
+        }
         for (ci = 0; ci < ncharts; ci++) {
             chart *c = &charts[ci];
             float *tmp;
             if (c->cell != cell)
                 continue;
+            land |= c->land;
             for (y = c->y; y < c->y + c->h; y++)
                 for (x = c->x; x < c->x + c->w; x++) {
-                    float p[3], out[3];
-                    int w;
+                    float p[3], out[3], n[3], u, v, *m = mul + ((size_t)y * W + x) * 3;
+                    int w, water = 0;
                     chart_point(c, x, y, p);
-                    bake_point(p, c->n, c->ground ? LM_SAMPLES : LM_SAMPLES * 3 / 4, out, 0);
+                    memcpy(n, c->n, 12);
+                    if (c->ground && bake_ground_h)
+                        ground_normal(p[0], p[2], n);
+                    bake_point(p, n, c->ground ? (c->land ? LM_SAMPLES / 2 : LM_SAMPLES) : LM_SAMPLES * 3 / 4, out, 0);
+                    u = (x - c->x - GUTTER + 0.5f) / c->dens;
+                    v = (y - c->y - GUTTER + 0.5f) / c->dens;
                     /* lit windows glow whatever falls on their wall */
                     for (w = c->win0; c->nwin && w < c->win0 + c->nwin; w++) {
                         const gt_window *wi = &windows[w];
-                        float u = (x - c->x - GUTTER + 0.5f) / c->dens, v = (y - c->y - GUTTER + 0.5f) / c->dens;
-                        if (wi->lit && u >= wi->u0 && u <= wi->u1 && v >= wi->v0 && v <= wi->v1)
+                        if (wi->lit > 0 && u >= wi->u0 && u <= wi->u1 && v >= wi->v0 && v <= wi->v1)
                             memcpy(out, WINDOW_LIT, 12);
                     }
+                    if (c->land) {
+                        land_albedo(p[0], p[2], m, &water);
+                        if (water) {            /* the water: the sky's light in it, a glint towards the sun */
+                            float d[3] = { -SUN[0], SUN[1], -SUN[2] }, sky[3];
+                            sky_from(d, sky);
+                            v3(out, 1.0f * sky[0] + 0.14f, 1.0f * sky[1] + 0.10f, 1.0f * sky[2] + 0.04f);
+                        }
+                    } else if (!c->ground)
+                        texel_tint(c, u, v, m);
                     memcpy(acc + ((size_t)y * W + x) * 3, out, 12);
                     done++;
                 }
-            /* a soft 1-2-1 blur inside the chart: the samples' grain gone, the windows' edges a glow */
+            /* a soft 1-2-1 blur of the light inside the chart: the samples' grain gone, the windows' edges a glow
+             * (the paint and the land's colours after it, sharp) */
             tmp = (float *)malloc((size_t)c->w * c->h * 3 * sizeof(float));
             for (k = 0; k < 2; k++) {
-                int pass;
-                for (pass = 0; pass < 1; pass++) {
-                    for (y = 0; y < c->h; y++)
-                        for (x = 0; x < c->w; x++) {
-                            int x0 = x > 0 ? x - 1 : x, x1 = x + 1 < c->w ? x + 1 : x, y0 = y > 0 ? y - 1 : y,
-                                y1 = y + 1 < c->h ? y + 1 : y, j;
-                            for (j = 0; j < 3; j++) {
-                                const float *a, *b, *m;
-                                if (k == 0) {
-                                    a = acc + ((size_t)(c->y + y) * W + c->x + x0) * 3;
-                                    m = acc + ((size_t)(c->y + y) * W + c->x + x) * 3;
-                                    b = acc + ((size_t)(c->y + y) * W + c->x + x1) * 3;
-                                } else {
-                                    a = acc + ((size_t)(c->y + y0) * W + c->x + x) * 3;
-                                    m = acc + ((size_t)(c->y + y) * W + c->x + x) * 3;
-                                    b = acc + ((size_t)(c->y + y1) * W + c->x + x) * 3;
-                                }
-                                tmp[((size_t)y * c->w + x) * 3 + j] = 0.25f * a[j] + 0.5f * m[j] + 0.25f * b[j];
+                for (y = 0; y < c->h; y++)
+                    for (x = 0; x < c->w; x++) {
+                        int x0 = x > 0 ? x - 1 : x, x1 = x + 1 < c->w ? x + 1 : x, y0 = y > 0 ? y - 1 : y,
+                            y1 = y + 1 < c->h ? y + 1 : y, j;
+                        for (j = 0; j < 3; j++) {
+                            const float *a, *b, *m;
+                            if (k == 0) {
+                                a = acc + ((size_t)(c->y + y) * W + c->x + x0) * 3;
+                                m = acc + ((size_t)(c->y + y) * W + c->x + x) * 3;
+                                b = acc + ((size_t)(c->y + y) * W + c->x + x1) * 3;
+                            } else {
+                                a = acc + ((size_t)(c->y + y0) * W + c->x + x) * 3;
+                                m = acc + ((size_t)(c->y + y) * W + c->x + x) * 3;
+                                b = acc + ((size_t)(c->y + y1) * W + c->x + x) * 3;
                             }
+                            tmp[((size_t)y * c->w + x) * 3 + j] = 0.25f * a[j] + 0.5f * m[j] + 0.25f * b[j];
                         }
-                    for (y = 0; y < c->h; y++)
-                        memcpy(acc + ((size_t)(c->y + y) * W + c->x) * 3, tmp + (size_t)y * c->w * 3,
-                               (size_t)c->w * 3 * sizeof(float));
-                }
+                    }
+                for (y = 0; y < c->h; y++)
+                    memcpy(acc + ((size_t)(c->y + y) * W + c->x) * 3, tmp + (size_t)y * c->w * 3,
+                           (size_t)c->w * 3 * sizeof(float));
             }
             free(tmp);
         }
@@ -377,11 +417,18 @@ void bake_pages(int ncells)
         im->w = W;
         im->h = H;
         im->bpp = 3;
-        im->flags = GT_IMG_CLAMP;
+        im->flags = GT_IMG_CLAMP | (land ? GT_IMG_MIPMAP : 0);
         im->px = (uint8_t *)malloc((size_t)W * H * 3);
-        for (k = 0; k < W * H * 3; k++)
-            im->px[k] = (uint8_t)(clampf(acc[k], 0, 1) * 255.0f + 0.5f);
+        for (k = 0; k < W * H; k++) {
+            float o[3];
+            gt_fit(acc + k * 3);
+            for (y = 0; y < 3; y++)
+                o[y] = acc[k * 3 + y] * mul[k * 3 + y];
+            for (y = 0; y < 3; y++)
+                im->px[k * 3 + y] = (uint8_t)(clampf(o[y], 0, 1) * 255.0f + 0.5f);
+        }
         free(acc);
+        free(mul);
         printf("towngen: lightmap page %d (%dx%d) baked\n", cell, W, H);
         fflush(stdout);
     }
@@ -407,12 +454,48 @@ void bake_vertices(void)
             for (k = 0; k < 3; k++)
                 p[k] = v->p[k] + v->n[k] * 0.05f;
             bake_point(p, v->n, b->mat == GT_M_FAR ? 12 : 32, out, b->mat == GT_M_FAR);
+            gt_fit(out);
             for (k = 0; k < 3; k++) {
-                float ch = ((v->rgb >> (16 - 8 * k)) & 255) * clampf(out[k], 0, 1.15f);
-                c |= (uint32_t)(ch > 255 ? 255 : ch) << (16 - 8 * k);
+                float ch = ((v->rgb >> (16 - 8 * k)) & 255) * out[k];
+                c |= (uint32_t)(ch > 255 ? 255 : ch + 0.5f) << (16 - 8 * k);
             }
             v->rgb = c;
         }
+    }
+}
+
+/* Each instance's sun (the share of eight rays from its crown that reach the sun) and sky (of 16 upward rays,
+ * those that see it). */
+void bake_insts(gt_inst *in, int n)
+{
+    int i, k, j;
+    float st[3], sb[3];
+    basis(SUN, st, sb);
+    for (i = 0; i < n; i++) {
+        float o[3], sun = 0, sky = 0, h = in[i].kind == GT_IN_PERSON ? 1.3f : in[i].kind == GT_IN_CONE ? 2.6f : 3.0f;
+        float r = in[i].kind == GT_IN_PERSON ? 0.3f : 1.7f;
+        uint32_t seed = hash32((uint32_t)i * 7919u + 17u);
+        /* from the crown's edge facing the sun (its own crown is no shadow over itself) */
+        v3(o, in[i].pos[0] + SUN[0] * r * in[i].size, in[i].pos[1] + h * in[i].size,
+           in[i].pos[2] + SUN[2] * r * in[i].size);
+        for (k = 0; k < 8; k++) {
+            float a = 2 * GT_PI * (k + hashf(seed, (uint32_t)k)) / 8, rr = 0.03f, d[3];
+            for (j = 0; j < 3; j++)
+                d[j] = SUN[j] + rr * (st[j] * cosf(a) + sb[j] * sinf(a));
+            norm3(d);
+            if (!ray_blocked(o, d, 400.0f, 0))
+                sun += 1.0f / 8;
+        }
+        v3(o, in[i].pos[0], in[i].pos[1] + (h + r * 0.6f) * in[i].size, in[i].pos[2]);
+        for (k = 0; k < 16; k++) {
+            float a = 2 * GT_PI * (k + hashf(seed, (uint32_t)k + 50)) / 16, el = 0.25f + 0.9f * hashf(seed, (uint32_t)k + 90);
+            float d[3];
+            v3(d, cosf(el) * cosf(a), sinf(el), cosf(el) * sinf(a));
+            if (!ray_blocked(o, d, 30.0f, 0))
+                sky += 1.0f / 16;
+        }
+        in[i].sun = (uint8_t)(sun * 255.0f + 0.5f);
+        in[i].sky = (uint8_t)(clampf(0.80f + 0.20f * sky, 0, 1) * 255.0f + 0.5f);
     }
 }
 

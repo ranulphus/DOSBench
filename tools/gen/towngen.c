@@ -1,13 +1,14 @@
-/* towngen.c - GTOWN's content (src/glbench/gtown.h, docs/tests.md): a toy town at golden-hour dusk, made and lit
- * on the host and written to GTOWN.PAK. Ours, CC0; deterministic (the same bytes every run).
+/* towngen.c - GTOWN's content (src/glbench/gtown.h, docs/glosbench.md): a toy town at dusk, made and lit on the
+ * host and written to GTOWN.PAK. Ours, CC0; deterministic (the same bytes every run).
  *
  *   towngen OUT.PAK
  *
- * The town: streets on a grid round a cobbled square with a fountain; the church north of it, its clock tower
- * facing the square; shops with striped awnings and signs on the square's other three sides; houses with
- * pitched roofs, chimneys, front gardens and picket fences or hedges; lollipop and cone trees; lamps; a ring
- * road, fields and far hills under a sunset sky. Then the toy cars and the bus the test drives. Each cell of the
- * plan (5 x 5 of GT_PITCH) holds its own batches and lightmap page. */
+ * The town: streets on a grid round a cobbled square (a compass rose round its fountain, paths, raised planters,
+ * market stalls, a cafe, a statue, a phone box, people); the church north of it, its clock tower facing the
+ * square; shops with striped awnings and signs on the square's other three sides; houses with pitched roofs,
+ * chimneys, front gardens and picket fences or hedges; trees; lamps; a ring road. Past it the farmland
+ * (gtland.c) under a dusk sky. The models the test builds (gtmodel.c). Each cell of the plan holds its own
+ * batches and lightmap page. */
 #include "gt.h"
 #include "dgk/base.h"
 #include "pakw.h"
@@ -16,25 +17,28 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The cells: the 3 x 3 blocks (each with its half of the streets round it), four strips of land round the ring
- * road (north, east, south, west), four quarters of the land past them, the sky. The first PAGED have lightmaps. */
+/* The cells: the 3 x 3 blocks (each with its half of the streets round it), the four strips round the ring road
+ * (north, east, south, west), the eight squares of farmland, the four sides of the hazy land past them, the
+ * square's four quarters' props (culled apart: the square is where the camera lingers), the sky's sectors. The
+ * first PAGED have lightmaps. */
 #define INNER 9
 #define STRIP0 9
-#define FAR0 13
-#define SKY 17
-#define ALLCELLS 18
-#define PAGED 13
-#define MODEL0 1000                     /* the vehicles' batches: cell MODEL0 + GT_MOD_* */
+#define LAND0 13
+#define FAR0 21
+#define SQ0 25
+#define SKY0 29
+#define NSKY 7                          /* six sectors round the horizon, the cap over them */
+#define ALLCELLS (SKY0 + NSKY)
+#define PAGED 21
 #define KERB GT_KERB
 #define RH GT_ROAD_HALF
 #define SH GT_STREET_HALF
 #define LINES 4
 static const float CL[LINES] = { -78.0f, -26.0f, 26.0f, 78.0f };   /* the streets' centre lines */
 
-extern float (*bake_ground_h)(float x, float z);
 static rng R;
 static int ground_chart[PAGED];
-#define EDGE 130.0f                     /* the strips' outer edge */
+#define EDGE GT_EDGE
 
 static int cell_of(float x, float z)
 {
@@ -44,13 +48,7 @@ static int cell_of(float x, float z)
         j = j < 0 ? 0 : j > 2 ? 2 : j;
         return j * 3 + i;
     }
-    if (fabsf(x) <= EDGE && fabsf(z) <= EDGE)
-        return z < -78 ? STRIP0 : z > 78 ? STRIP0 + 2 : x > 78 ? STRIP0 + 1 : STRIP0 + 3;
-    {
-        float a = atan2f(z, x);         /* the land past the town: a quarter */
-        int q = (int)floorf((a + GT_PI) / (GT_PI / 2));
-        return FAR0 + (q & 3);
-    }
+    return land_cell(x, z, STRIP0, LAND0, FAR0);
 }
 
 /* the plan's ground: the carriageways at 0, the town's pavements and blocks a kerb higher, the land outside 0 */
@@ -67,7 +65,9 @@ static int on_road(float x, float z)
 }
 static float ground_h(float x, float z)
 {
-    if (on_road(x, z) || fabsf(x) > 78 + RH || fabsf(z) > 78 + RH)
+    if (fabsf(x) > 78 + RH || fabsf(z) > 78 + RH)
+        return land_h(x, z);
+    if (on_road(x, z))
         return 0.0f;
     return KERB;
 }
@@ -197,53 +197,42 @@ static void build_roads(void)
 }
 
 /* ---- Props: the vertex-lit things ------------------------------------------------------------------------- */
-static gbatch *props(float x, float z, int lod) { return gb_get(cell_of(x, z), GT_M_PROPS, lod); }
+/* the cell a prop goes in: the square's quarters apart from the rest of the square's cell (its fountain) */
+static int prop_cell(float x, float z)
+{
+    if (fabsf(x) < 20.5f && fabsf(z) < 20.5f && (fabsf(x) > 3.6f || fabsf(z) > 3.6f))
+        return SQ0 + (x > 0) + 2 * (z > 0);
+    return cell_of(x, z);
+}
+static gbatch *props(float x, float z, int lod) { return gb_get(prop_cell(x, z), GT_M_PROPS, lod); }
 
+/* Trees are instances (gtown.h's gt_inst): the test draws each by its distance, a smooth model near, a plainer
+ * one further, a billboard far. Their crowns cast shadows here. */
+static void tree(int kind, float x, float z, float size, uint32_t tint)
+{
+    gt_inst *in = inst_add(kind, x, ground_h(x, z), z, size, tint);
+    inst_occluder(in);
+}
 static void lollipop(float x, float z, float size, uint32_t tint, uint32_t seed)
 {
-    float bark[4], leaves[4], c[3], r[3], y = ground_h(x, z);
-    int lod;
-    props_uv(PR_BARK, bark);
-    props_uv(PR_LEAVES, leaves);
-    for (lod = GT_LOD_NEAR; lod <= GT_LOD_FAR; lod++) {
-        gbatch *b = props(x, z, lod);
-        if (lod == GT_LOD_NEAR)
-            occ_begin(OCC_SOFT);        /* (the far tree casts nothing: the near one did) */
-        v3(c, x, 0, z);
-        g_prism(b, c, 0.16f * size, y, y + 1.9f * size, lod == GT_LOD_NEAR ? 4 : 2, 0.3f, 0x9A7A5Au, bark, 0);
-        v3(c, x, y + 2.9f * size, z);
-        v3(r, 1.45f * size, 1.55f * size, 1.45f * size);
-        g_blob(b, c, r, lod == GT_LOD_NEAR ? 8 : 5, lod == GT_LOD_NEAR ? 4 : 2, tint, leaves, seed, 0.14f);
-        occ_end();
-    }
+    (void)seed;
+    tree(GT_IN_LOLLY, x, z, size, tint);
 }
-
 static void cone_tree(float x, float z, float size, uint32_t tint, uint32_t seed)
 {
-    float bark[4], leaves[4], c[3], y = ground_h(x, z);
-    int lod;
     (void)seed;
-    props_uv(PR_BARK, bark);
-    props_uv(PR_LEAVES, leaves);
-    for (lod = GT_LOD_NEAR; lod <= GT_LOD_FAR; lod++) {
-        gbatch *b = props(x, z, lod);
-        int n = lod == GT_LOD_NEAR ? 7 : 5;
-        if (lod == GT_LOD_NEAR)
-            occ_begin(OCC_SOFT);
-        v3(c, x, 0, z);
-        g_prism(b, c, 0.14f * size, y, y + 1.0f * size, lod == GT_LOD_NEAR ? 3 : 2, 0.2f, 0x9A7A5Au, bark, 0);
-        g_cone(b, c, 1.30f * size, y + 0.8f * size, y + 3.6f * size, n, 0.1f, tint, leaves, lod == GT_LOD_NEAR);
-        g_cone(b, c, 0.95f * size, y + 2.5f * size, y + 5.0f * size, n, 0.5f, rgb_scale(tint, 1.08f), leaves, 0);
-        occ_end();
-    }
+    tree(GT_IN_CONE, x, z, size, tint);
 }
 
-static const uint32_t greens[6] = { 0x6CC04Au, 0x58B050u, 0x86C640u, 0x4CA65Cu, 0x9ACC48u, 0x5EB86Au };
+static const uint32_t greens[6] = { 0x7CD452u, 0x6AC862u, 0x98DA4Au, 0x5EBC70u, 0xAADC52u, 0x70CC7Au };
 
 static void any_tree(float x, float z, float size, uint32_t seed)
 {
-    if (hash32(seed) % 3 == 0)
-        cone_tree(x, z, size * 0.95f, rgb_scale(greens[hash32(seed + 1) % 6], 0.82f), seed);
+    uint32_t h = hash32(seed) % 6;
+    if (h < 2)
+        cone_tree(x, z, size * 0.95f, rgb_scale(greens[hash32(seed + 1) % 6], 0.92f), seed);
+    else if (h < 3)
+        tree(GT_IN_OAK, x, z, size * 0.9f, greens[hash32(seed + 2) % 6]);
     else
         lollipop(x, z, size, greens[hash32(seed + 2) % 6], seed);
 }
@@ -271,20 +260,20 @@ static void lamp(float x, float z)
         if (lod == GT_LOD_NEAR)
             g_cone(b, c, 0.32f, top + 0.5f, top + 0.85f, 4, GT_PI / 4, 0x2E5A4Eu, metal, 1);
     }
-    {
-        l = &lamps_out[nlamps_out++];
-        v3(l->pos, x, top + 0.25f, z);
-        l->rgba[0] = 255, l->rgba[1] = 214, l->rgba[2] = 140, l->rgba[3] = 255;
-        light_add(l->pos, NULL, 1.10f, 0.78f, 0.40f, 12.0f);
-    }
+    l = &lamps_out[nlamps_out++];
+    v3(l->pos, x, top + 0.25f, z);
+    l->ground = y;
+    l->rgba[0] = 255, l->rgba[1] = 210, l->rgba[2] = 130, l->rgba[3] = 255;
+    light_add(l->pos, NULL, 1.15f, 0.80f, 0.40f, 13.0f);
 }
-/* a hedge from (x0, z0) to (x1, z1), lumpy, h high */
+
+/* a hedge from (x0, z0) to (x1, z1), lumpy, h high; far: a plain ridge */
 static void hedge(float x0, float z0, float x1, float z1, float h, float w, uint32_t tint, int flowers)
 {
     float leaves[4], dx = x1 - x0, dz = z1 - z0, len = sqrtf(dx * dx + dz * dz), sx, sz, px_, pz;
     static const float prof[4][2] = { { 1, 0 }, { 0.62f, 1 }, { -0.62f, 1 }, { -1, 0 } };
     int seg = (int)ceilf(len / (flowers ? 1.6f : 9.0f)), i, k;
-    gbatch *b = props(0.5f * (x0 + x1), 0.5f * (z0 + z1), GT_LOD_ALL);
+    gbatch *b = props(0.5f * (x0 + x1), 0.5f * (z0 + z1), GT_LOD_NEAR);
     float y = ground_h(0.5f * (x0 + x1), 0.5f * (z0 + z1));
     props_uv(flowers ? PR_FLOWERS : PR_LEAVES, leaves);
     sx = dx / len, sz = dz / len;
@@ -302,10 +291,8 @@ static void hedge(float x0, float z0, float x1, float z1, float h, float w, uint
                 p[j][0] = x0 + dx * t - px_ * pp[0] * w * 0.5f;
                 p[j][1] = y + pp[1] * h * l;
                 p[j][2] = z0 + dz * t - pz * pp[0] * w * 0.5f;
-                uv[j][0] = lerpf(leaves[0], leaves[2], fmodf(t * len / 3.0f, 1.0f) * 0.0f + (j == 1 || j == 2));
+                uv[j][0] = lerpf(leaves[0], leaves[2], 0.5f * (float)(j == 1 || j == 2) + 0.25f * (i & 1));
                 uv[j][1] = lerpf(leaves[1], leaves[3], 0.5f - 0.5f * pp[1] + 0.25f * (k & 1));
-                if (!flowers)
-                    uv[j][0] = lerpf(leaves[0], leaves[2], 0.5f * (float)(j == 1 || j == 2) + 0.25f * (i & 1));
             }
             /* (anticlockwise seen from outside: the way runs to the right of someone on the hedge's left) */
             gquad(b, p[1], p[0], p[3], p[2], (const float (*)[2])(float[4][2]){ { uv[1][0], uv[1][1] }, { uv[0][0], uv[0][1] },
@@ -327,27 +314,45 @@ static void hedge(float x0, float z0, float x1, float z1, float h, float w, uint
         }
     }
     occ_end();
+    /* far: the two sides as one run each, the top a ridge */
+    b = props(0.5f * (x0 + x1), 0.5f * (z0 + z1), GT_LOD_FAR);
+    for (k = 0; k < 2; k++) {
+        float p[4][3], top0[3], top1[3];
+        v3(top0, x0, y + h, z0);
+        v3(top1, x1, y + h, z1);
+        if (k == 0) {
+            v3(p[0], x0 - px_ * w * 0.5f, y, z0 - pz * w * 0.5f);
+            v3(p[1], x1 - px_ * w * 0.5f, y, z1 - pz * w * 0.5f);
+            gquad_r(b, p[1], p[0], top0, top1, leaves, tint);
+        } else {
+            v3(p[0], x0 + px_ * w * 0.5f, y, z0 + pz * w * 0.5f);
+            v3(p[1], x1 + px_ * w * 0.5f, y, z1 + pz * w * 0.5f);
+            gquad_r(b, p[0], p[1], top1, top0, leaves, tint);
+        }
+    }
 }
 
-/* a picket fence along (x0, z0) to (x1, z1), both faces */
+/* a picket fence along (x0, z0) to (x1, z1), both faces (far: the street's only) */
 static void fence(float x0, float z0, float x1, float z1)
 {
     float f[4], dx = x1 - x0, dz = z1 - z0, len = sqrtf(dx * dx + dz * dz);
-    int seg = (int)ceilf(len / 4.0f), i, side;
-    gbatch *b = props(0.5f * (x0 + x1), 0.5f * (z0 + z1), GT_LOD_ALL);
+    int seg = (int)ceilf(len / 4.0f), i, side, lod;
     float y = ground_h(0.5f * (x0 + x1), 0.5f * (z0 + z1));
     props_uv(PR_FENCE, f);
-    for (i = 0; i < seg; i++) {
-        float t0 = (float)i / seg, t1 = (float)(i + 1) / seg, w = (t1 - t0) * len / 4.0f, p[4][3];
-        float uv[4][2] = { { f[0], f[3] }, { f[0] + (f[2] - f[0]) * w, f[3] }, { f[0] + (f[2] - f[0]) * w, f[1] },
-                           { f[0], f[1] } };
-        for (side = 0; side < 2; side++) {
-            float a = side ? t1 : t0, c = side ? t0 : t1;
-            v3(p[0], x0 + dx * a, y, z0 + dz * a);
-            v3(p[1], x0 + dx * c, y, z0 + dz * c);
-            v3(p[2], x0 + dx * c, y + 1.0f, z0 + dz * c);
-            v3(p[3], x0 + dx * a, y + 1.0f, z0 + dz * a);
-            gquad(b, p[0], p[1], p[2], p[3], (const float (*)[2])uv, 0xFFFFFFu, -1);
+    for (lod = GT_LOD_NEAR; lod <= GT_LOD_FAR; lod++) {
+        gbatch *b = props(0.5f * (x0 + x1), 0.5f * (z0 + z1), lod);
+        for (i = 0; i < seg; i++) {
+            float t0 = (float)i / seg, t1 = (float)(i + 1) / seg, w = (t1 - t0) * len / 4.0f, p[4][3];
+            float uv[4][2] = { { f[0], f[3] }, { f[0] + (f[2] - f[0]) * w, f[3] }, { f[0] + (f[2] - f[0]) * w, f[1] },
+                               { f[0], f[1] } };
+            for (side = lod == GT_LOD_NEAR ? 0 : 1; side < 2; side++) {
+                float a = side ? t1 : t0, c = side ? t0 : t1;
+                v3(p[0], x0 + dx * a, y, z0 + dz * a);
+                v3(p[1], x0 + dx * c, y, z0 + dz * c);
+                v3(p[2], x0 + dx * c, y + 1.0f, z0 + dz * c);
+                v3(p[3], x0 + dx * a, y + 1.0f, z0 + dz * a);
+                gquad(b, p[0], p[1], p[2], p[3], (const float (*)[2])uv, 0xFFFFFFu, -1);
+            }
         }
     }
 }
@@ -357,7 +362,7 @@ static void bench(float x, float z, int dir)
 {
     float wood[4], metal[4], lo[3], hi[3], y = ground_h(x, z);
     int k;
-    gbatch *b = props(x, z, GT_LOD_ALL);
+    gbatch *b = props(x, z, GT_LOD_NEAR);
     /* in the bench's own frame (a along it, d its depth, facing +d), then turned */
     const float parts[4][6] = {
         { -0.85f, 0.42f, -0.22f, 0.85f, 0.50f, 0.22f },     /* the seat */
@@ -388,18 +393,34 @@ static void bench(float x, float z, int dir)
 }
 
 /* ---- Buildings ---------------------------------------------------------------------------------------------- */
-/* A gable triangle's uv: its cell's foot, as tall as keeps the wall's proportions (gtpaint.c paints the gables
- * there): base left, base right, apex. */
+/* The church's stone gable's uv: its cell's foot, as tall as keeps the wall's proportions: base left, base right,
+ * apex. (The houses' and shops' gables have their own pictures: gable_full.) */
 static void gable_uv(const float *cu, float len, float rise, float uv[3][2])
 {
-    float rh = clampf(64.0f * rise / len, 8.0f, 120.0f) / 256.0f;
+    float rh = clampf(128.0f * rise / len, 16.0f, 240.0f) / 512.0f;
     uv[0][0] = cu[0], uv[0][1] = cu[3];
     uv[1][0] = cu[2], uv[1][1] = cu[3];
     uv[2][0] = 0.5f * (cu[0] + cu[2]), uv[2][1] = cu[3] - rh;
 }
+static void gable_full(const float *cu, float uv[3][2])
+{
+    uv[0][0] = cu[0], uv[0][1] = cu[3];
+    uv[1][0] = cu[2], uv[1][1] = cu[3];
+    uv[2][0] = 0.5f * (cu[0] + cu[2]), uv[2][1] = cu[1];
+}
+
+/* a window's records on a chart: its glass (lit or dark) and what keeps its own colours round it */
+static void chart_cell_win(int ch, const cell_win *w, float u0, float du, float v0, float dv, float lit, int throws)
+{
+    if (w->lit_ok)
+        chart_window(ch, u0 + w->gu0 * du, v0 + w->gv0 * dv, u0 + w->gu1 * du, v0 + w->gv1 * dv, rng_f(&R) < lit,
+                     throws && w->ground);
+    chart_window(ch, u0 + w->u0 * du, v0 + w->v0 * dv, u0 + w->u1 * du, v0 + w->v1 * dv, -1, 0);
+}
 
 /* A wall from a to b (seen from outside: a on the left), y0 up h, of n bays of atlas cells, its own chart; a gable
- * triangle on top `rise` high (0: none) from gable_cell; lit: the share of its windows lit. Returns the chart. */
+ * triangle on top `rise` high (0: none) from gable_cell; lit: the share of its windows lit. Its paint (tint) goes
+ * in its light, its windows and doors keep theirs. Returns the chart. */
 static int wall(int mat, int atlas, const float *a, const float *b, float y0, float h, int n, const int *cells,
                 float rise, int gable_cell, uint32_t tint, float lit, int house_cell)
 {
@@ -411,11 +432,12 @@ static int wall(int mat, int atlas, const float *a, const float *b, float y0, fl
     cross3(nn, s, t);
     v3(o, a[0], y0, a[2]);
     ch = chart_new(house_cell, o, s, t, nn, len, h + rise);
+    rgb_f(tint, charts[ch].tint);
     for (k = 0; k < n; k++) {
         float u0 = len * k / n, u1 = len * (k + 1) / n, p[4][3], cu[4], uv[4][2];
-        cell_win w[2];
+        cell_win w[4];
         int nw, i;
-        cell_uv(cells[k], cu);
+        cell_uv(atlas, cells[k], cu);
         v3(p[0], a[0] + s[0] * u0, y0, a[2] + s[2] * u0);
         v3(p[1], a[0] + s[0] * u1, y0, a[2] + s[2] * u1);
         v3(p[2], a[0] + s[0] * u1, y0 + h, a[2] + s[2] * u1);
@@ -424,42 +446,32 @@ static int wall(int mat, int atlas, const float *a, const float *b, float y0, fl
         uv[1][0] = cu[2], uv[1][1] = cu[3];
         uv[2][0] = cu[2], uv[2][1] = cu[1];
         uv[3][0] = cu[0], uv[3][1] = cu[1];
-        gquad(bt, p[0], p[1], p[2], p[3], (const float (*)[2])uv, tint, ch);
+        gquad(bt, p[0], p[1], p[2], p[3], (const float (*)[2])uv, 0xFFFFFFu, ch);
         nw = cell_windows(atlas, cells[k], w);
-        for (i = 0; i < nw; i++) {
-            int on = rng_f(&R) < lit;
-            chart_window(ch, u0 + w[i].u0 * (u1 - u0), w[i].v0 * h, u0 + w[i].u1 * (u1 - u0), w[i].v1 * h, on,
-                         w[i].ground);
-        }
+        for (i = 0; i < nw; i++)
+            chart_cell_win(ch, &w[i], u0, u1 - u0, 0, h, lit, 1);
     }
     if (rise > 0) {
         gbatch *gb = gb_get(house_cell, GT_M_HOUSE, GT_LOD_ALL);
         float p[3][3], cu[4], uv[3][2];
-        cell_win w[2];
-        int nw, i;
-        cell_uv(gable_cell, cu);
+        cell_win w;
+        int gch = ch;
+        cell_uv(GT_T_HOUSE, gable_cell, cu);
         v3(p[0], a[0], y0 + h, a[2]);
         v3(p[1], b[0], y0 + h, b[2]);
         v3(p[2], 0.5f * (a[0] + b[0]), y0 + h + rise, 0.5f * (a[2] + b[2]));
-        gable_uv(cu, len, rise, uv);
-        /* the gable's cell may be in the house atlas while the wall is civic: its own chart then */
-        if (gb == bt)
-            gtri3(gb, p[0], p[1], p[2], (const float (*)[2])uv, tint, ch);
-        else {
-            int c2 = chart_new(house_cell, p[0], s, t, nn, len, rise);
+        gable_full(cu, uv);
+        /* the gable's picture is in the house atlas while the wall may be civic: its own chart then */
+        if (gb != bt) {
             float o2[3];
             v3(o2, a[0], y0 + h, a[2]);
-            memcpy(charts[c2].o, o2, 12);
-            gtri3(gb, p[0], p[1], p[2], (const float (*)[2])uv, tint, c2);
-            ch = c2;
+            gch = chart_new(house_cell, o2, s, t, nn, len, rise);
+            rgb_f(tint, charts[gch].tint);
         }
-        /* the plaster gable's round window (gtpaint.c's, at the same place) */
-        (void)w;
-        (void)nw;
-        (void)i;
-        if (gable_cell == HC_PLASTER_GABLE)
-            chart_window(ch, 0.5f * len - 0.4f, (gb == bt ? h : 0) + 0.30f * rise, 0.5f * len + 0.4f,
-                         (gb == bt ? h : 0) + 0.30f * rise + 0.8f, rng_f(&R) < lit * 0.6f, 0);
+        gtri3(gb, p[0], p[1], p[2], (const float (*)[2])uv, 0xFFFFFFu, gch);
+        gable_window(gable_cell, &w);
+        chart_cell_win(gch, &w, 0, len, gch == ch ? h : 0, rise, lit * 0.7f, 0);
+        ch = gch;
     }
     return ch;
 }
@@ -567,11 +579,11 @@ static float house(float fx, float fz, int facing, int nb, int brick, uint32_t s
     v3(a, corners[1][0], 0, corners[1][1]);
     v3(b, corners[2][0], 0, corners[2][1]);
     wall(GT_M_HOUSE, GT_T_HOUSE, a, b, y, H, 2, side, rise, brick ? HC_BRICK_GABLE : HC_PLASTER_GABLE,
-         brick ? 0xFFF2DEu : tint, lit, cell);
+         brick ? 0xFFFFFFu : tint, lit, cell);
     v3(a, corners[3][0], 0, corners[3][1]);
     v3(b, corners[0][0], 0, corners[0][1]);
     wall(GT_M_HOUSE, GT_T_HOUSE, a, b, y, H, 2, side, rise, brick ? HC_BRICK_GABLE : HC_PLASTER_GABLE,
-         brick ? 0xFFF2DEu : tint, lit, cell);
+         brick ? 0xFFFFFFu : tint, lit, cell);
     {
         float x0 = fminf(fminf(corners[0][0], corners[1][0]), corners[2][0]);
         float x1 = fmaxf(fmaxf(corners[0][0], corners[1][0]), corners[2][0]);
@@ -751,7 +763,7 @@ static void church(void)
         /* the gables: stone with the rose window (north), plain stone (south) */
         for (k = 0; k < 2; k++) {
             float zz = k ? nz1 : nz0, x_a = k ? nx0 : nx1, x_b = k ? nx1 : nx0;
-            cell_uv(k ? CC_STONE : rose, cu);
+            cell_uv(GT_T_CIVIC, k ? CC_STONE : rose, cu);
             v3(p[0], x_a, y + H, zz);
             v3(p[1], x_b, y + H, zz);
             v3(p[2], 0, y + H + 7.0f, zz);
@@ -760,7 +772,8 @@ static void church(void)
             n[2] = k ? 1.0f : -1.0f;
             v3(o, x_a, y + H, zz);
             ch = chart_new(cell, o, s, t, n, 12.0f, 7.0f);
-            gtri3(bt, p[0], p[1], p[2], (const float (*)[2])uv, stone_tint, ch);
+            rgb_f(stone_tint, charts[ch].tint);
+            gtri3(bt, p[0], p[1], p[2], (const float (*)[2])uv, 0xFFFFFFu, ch);
             if (!k)
                 chart_window(ch, 6.0f - 1.5f, 1.5f, 6.0f + 1.5f, 4.5f, 1, 0);
         }
@@ -796,9 +809,10 @@ static void church(void)
                 cross3(n, s, t);
                 v3(o, ax, y0, az);
                 ch = chart_new(cell, o, s, t, n, len, H);
+                rgb_f(stone_tint, charts[ch].tint);
                 for (q = 0; q < 3; q++) {
                     float p[4][3], cu[4], uv[4][2], c0, c1;
-                    cell_uv(bays[q], cu);
+                    cell_uv(GT_T_CIVIC, bays[q], cu);
                     c0 = q == 1 ? cu[0] : cu[0] + (cu[2] - cu[0]) * (q ? 0.7f : 0.0f);
                     c1 = q == 1 ? cu[2] : cu[0] + (cu[2] - cu[0]) * (q ? 1.0f : 0.3f);
                     v3(p[0], ax + s[0] * u[q], y0, az + s[2] * u[q]);
@@ -809,7 +823,7 @@ static void church(void)
                     uv[1][0] = c1, uv[1][1] = cu[3];
                     uv[2][0] = c1, uv[2][1] = cu[1];
                     uv[3][0] = c0, uv[3][1] = cu[1];
-                    gquad(bt, p[0], p[1], p[2], p[3], (const float (*)[2])uv, stone_tint, ch);
+                    gquad(bt, p[0], p[1], p[2], p[3], (const float (*)[2])uv, 0xFFFFFFu, ch);
                     (void)len;
                 }
                 if (st == 1)
@@ -818,9 +832,9 @@ static void church(void)
         }
     }
     {
-        /* the clock's hands on each face: five past seven, golden hour */
+        /* the clock's hands on each face: twenty-five to nine, dusk */
         gbatch *pb = gb_get(cell, GT_M_PROPS, GT_LOD_ALL);
-        float white[4], hour = (7.0f + 5.0f / 60.0f) / 12.0f * 2 * GT_PI, minute = 5.0f / 60.0f * 2 * GT_PI;
+        float white[4], hour = (8.0f + 35.0f / 60.0f) / 12.0f * 2 * GT_PI, minute = 35.0f / 60.0f * 2 * GT_PI;
         int face, hnd;
         props_uv(PR_WHITE, white);
         for (face = 0; face < 4; face++) {
@@ -978,25 +992,349 @@ static void block(int bi, int bj, const int *sides, uint32_t seed)
         ground_rect(GT_M_GRASS, pieces[k], KERB, UV_PLANAR, 8.0f, 0, 0xFFFFFFu);
 }
 
+/* ---- The square -------------------------------------------------------------------------------------------- */
+#define ROSE_R 8.5f                     /* the compass rose's radius */
+#define PATH_W 1.6f                     /* the paths' half width */
+#define SQ_HALF (GT_PITCH * 0.5f - SH)  /* 20 */
+
+/* the square's ground: a border of dark setts, four paths of slabs to the compass rose round the fountain, cobbles
+ * between them; the rose a disc of its own texture, the cobbles round it to its square hole */
+static void square_ground(void)
+{
+    const float h = SQ_HALF, bw = 1.2f;
+    rc holes[16], pieces[MAXR], r;
+    int nh = 0, n, k;
+    /* the border */
+    r.x0 = -h, r.x1 = h, r.z0 = -h, r.z1 = -h + bw;
+    ground_rect(GT_M_COBBLE, r, KERB, UV_PLANAR, 4.0f, 0, 0xBCB0C4u);
+    holes[nh++] = r;
+    r.z0 = h - bw, r.z1 = h;
+    ground_rect(GT_M_COBBLE, r, KERB, UV_PLANAR, 4.0f, 0, 0xBCB0C4u);
+    holes[nh++] = r;
+    r.x0 = -h, r.x1 = -h + bw, r.z0 = -h + bw, r.z1 = h - bw;
+    ground_rect(GT_M_COBBLE, r, KERB, UV_PLANAR, 4.0f, 0, 0xBCB0C4u);
+    holes[nh++] = r;
+    r.x0 = h - bw, r.x1 = h;
+    ground_rect(GT_M_COBBLE, r, KERB, UV_PLANAR, 4.0f, 0, 0xBCB0C4u);
+    holes[nh++] = r;
+    /* the paths: slabs, warm */
+    for (k = 0; k < 4; k++) {
+        float a0 = k < 2 ? -h + bw : ROSE_R, a1 = k < 2 ? -ROSE_R : h - bw;
+        if (k & 1)
+            r.x0 = a0, r.x1 = a1, r.z0 = -PATH_W, r.z1 = PATH_W;
+        else
+            r.z0 = a0, r.z1 = a1, r.x0 = -PATH_W, r.x1 = PATH_W;
+        if (k >= 2) {
+            if (k & 1)
+                r.x0 = ROSE_R, r.x1 = h - bw;
+            else
+                r.z0 = ROSE_R, r.z1 = h - bw;
+        }
+        ground_rect(GT_M_PAVE, r, KERB, UV_PLANAR, 2.0f, 0, 0xFFEAD2u);
+        holes[nh++] = r;
+    }
+    /* the rose's square hole */
+    r.x0 = r.z0 = -ROSE_R, r.x1 = r.z1 = ROSE_R;
+    holes[nh++] = r;
+    /* cobbles in the quarters */
+    r.x0 = r.z0 = -h, r.x1 = r.z1 = h;
+    n = rc_minus(r, holes, nh, pieces);
+    for (k = 0; k < n; k++)
+        ground_rect(GT_M_COBBLE, pieces[k], KERB, UV_PLANAR, 4.0f, 0, 0xFFFFFFu);
+    /* the rose: a fan of 32 from the middle; the cobbles from its rim to its hole's square edges (the paths' ends
+     * meet the rim there in slabs) */
+    {
+        int cell = cell_of(0, 0), seg = 32, i;
+        gbatch *rb = gb_get(cell, GT_M_ROSE, GT_LOD_ALL), *cb = gb_get(cell, GT_M_COBBLE, GT_LOD_ALL);
+        gbatch *pb = gb_get(cell, GT_M_PAVE, GT_LOD_ALL);
+        float up[3] = { 0, 1, 0 }, c[3] = { 0, KERB, 0 };
+        int f = gv(rb, c, up, 0xFFFFFFu, 0.5f, 0.5f);
+        rb->v[f].chart = ground_chart[cell];
+        for (i = 0; i <= seg; i++) {
+            float a = 2 * GT_PI * i / seg, p[3];
+            int v;
+            v3(p, ROSE_R * cosf(a), KERB, ROSE_R * sinf(a));
+            v = gv(rb, p, up, 0xFFFFFFu, 0.5f + 0.5f * cosf(a), 0.5f + 0.5f * sinf(a));
+            rb->v[v].chart = ground_chart[cell];
+            if (i > 0)
+                gtri(rb, f, v, v - 1);
+        }
+        for (i = 0; i < seg; i++) {     /* rim to the square: each segment out to the square's edge along its angle */
+            float a0 = 2 * GT_PI * i / seg, a1 = 2 * GT_PI * (i + 1) / seg, p[4][3], uv[4][2];
+            float s0 = ROSE_R / fmaxf(fabsf(cosf(a0)), fabsf(sinf(a0))), s1 = ROSE_R / fmaxf(fabsf(cosf(a1)), fabsf(sinf(a1)));
+            int j, path = 0;
+            float am = 0.5f * (a0 + a1);
+            v3(p[0], ROSE_R * cosf(a0), KERB, ROSE_R * sinf(a0));
+            v3(p[1], s0 * cosf(a0), KERB, s0 * sinf(a0));
+            v3(p[2], s1 * cosf(a1), KERB, s1 * sinf(a1));
+            v3(p[3], ROSE_R * cosf(a1), KERB, ROSE_R * sinf(a1));
+            /* (the paths come in on the axes: those wedges are slabs) */
+            if (fabsf(sinf(am)) * ROSE_R < PATH_W || fabsf(cosf(am)) * ROSE_R < PATH_W)
+                path = 1;
+            for (j = 0; j < 4; j++) {
+                uv[j][0] = p[j][0] / (path ? 2.0f : 4.0f);
+                uv[j][1] = p[j][2] / (path ? 2.0f : 4.0f);
+            }
+            gquad(path ? pb : cb, p[0], p[3], p[2], p[1], (const float (*)[2])(float[4][2]){ { uv[0][0], uv[0][1] },
+                  { uv[3][0], uv[3][1] }, { uv[2][0], uv[2][1] }, { uv[1][0], uv[1][1] } },
+                  path ? 0xFFEAD2u : 0xFFFFFFu, ground_chart[cell]);
+        }
+    }
+}
+
+/* a raised round planter: a stone rim, flowers heaped in it; far: plainer */
+static void planter(float x, float z, float r, uint32_t flowers_tint)
+{
+    float stone[4], fl[4], c[3], rr[3], y = KERB;
+    int lod;
+    props_uv(PR_PAVING, stone);
+    props_uv(PR_FLOWERS, fl);
+    for (lod = GT_LOD_NEAR; lod <= GT_LOD_FAR; lod++) {
+        gbatch *b = props(x, z, lod);
+        int n = lod == GT_LOD_NEAR ? 10 : 6, k;
+        if (lod == GT_LOD_NEAR)
+            occ_begin(OCC_SOFT);
+        v3(c, x, 0, z);
+        g_prism(b, c, r, y, y + 0.55f, n, 0.1f, 0xF2E8DAu, stone, 0);
+        if (lod == GT_LOD_NEAR) {       /* the rim's top: a ring */
+            for (k = 0; k < n; k++) {
+                float a0 = 0.1f + 2 * GT_PI * k / n, a1 = 0.1f + 2 * GT_PI * (k + 1) / n, p[4][3];
+                v3(p[0], x + r * cosf(a0), y + 0.55f, z + r * sinf(a0));
+                v3(p[1], x + (r - 0.28f) * cosf(a0), y + 0.55f, z + (r - 0.28f) * sinf(a0));
+                v3(p[2], x + (r - 0.28f) * cosf(a1), y + 0.55f, z + (r - 0.28f) * sinf(a1));
+                v3(p[3], x + r * cosf(a1), y + 0.55f, z + r * sinf(a1));
+                gquad_r(b, p[0], p[1], p[2], p[3], stone, 0xFFF8EEu);
+            }
+        }
+        v3(c, x, y + 0.45f, z);
+        v3(rr, r - 0.22f, lod == GT_LOD_NEAR ? 0.62f : 0.55f, r - 0.22f);
+        g_dome(b, c, rr, n, lod == GT_LOD_NEAR ? 3 : 1, flowers_tint, fl);
+        if (lod == GT_LOD_NEAR)
+            occ_end();
+    }
+}
+
+/* a market stall facing yaw: a counter, crates of fruit on it, posts, a striped pitched canopy */
+static void stall(float x, float z, float yaw, int stripe)
+{
+    float wood[4], crate[4], fruit[4], aw[4], white[4], lo[3], hi[3], y = KERB;
+    int lod;
+    props_uv(PR_WOOD, wood);
+    props_uv(PR_CRATE, crate);
+    props_uv(PR_FRUIT, fruit);
+    props_uv(PR_AWNING0 + stripe, aw);
+    props_uv(PR_WHITE, white);
+    for (lod = GT_LOD_NEAR; lod <= GT_LOD_FAR; lod++) {
+        gbatch *b = props(x, z, lod);
+        float c = cosf(yaw), s = sinf(yaw), p[6][3];
+        int k;
+        if (lod == GT_LOD_NEAR)
+            occ_begin(OCC_SOFT);
+        v3(lo, x - 1.25f, y, z - 0.5f);
+        v3(hi, x + 1.25f, y + 0.92f, z + 0.5f);
+        g_box_yaw(b, lo, hi, 1 | 2 | 8 | 16 | 32, 0xFFFFFFu, wood, x, z, yaw);
+        if (lod == GT_LOD_NEAR) {
+            for (k = 0; k < 3; k++) {   /* crates: their sides slatted, their tops fruit */
+                float cx = x - 0.8f + k * 0.8f;
+                v3(lo, cx - 0.33f, y + 0.92f, z - 0.15f - 0.25f);
+                v3(hi, cx + 0.33f, y + 1.16f, z - 0.15f + 0.25f);
+                g_box_yaw(b, lo, hi, 1 | 2 | 16 | 32, 0xFFFFFFu, crate, x, z, yaw);
+                v3(lo, cx - 0.31f, y + 1.17f, z - 0.15f - 0.23f);
+                v3(hi, cx + 0.31f, y + 1.17f, z - 0.15f + 0.23f);
+                g_box_yaw(b, lo, hi, 8, 0xFFFFFFu, fruit, x, z, yaw);
+            }
+            for (k = 0; k < 4; k++) {   /* posts */
+                float px0 = x + (k & 1 ? 1.15f : -1.25f), pz0 = z + (k & 2 ? 0.45f : -0.55f);
+                v3(lo, px0, y, pz0);
+                v3(hi, px0 + 0.1f, y + (k & 2 ? 2.0f : 2.4f), pz0 + 0.1f);
+                g_box_yaw(b, lo, hi, 1 | 2 | 16 | 32, 0xE8E0D4u, white, x, z, yaw);
+            }
+        }
+        /* the canopy: from a ridge over the back down to the front (-z in the stall's frame faces its customers) */
+        {
+            float q[4][3], fy = y + 2.0f, ry = y + 2.55f, back = 0.6f, front = -0.85f;
+            for (k = 0; k < 4; k++) {
+                float a = (k == 1 || k == 2) ? 1.45f : -1.45f, d = k >= 2 ? back : front, hh = k >= 2 ? ry : fy;
+                v3(q[k], x + a * c - d * s, hh, z + a * s + d * c);
+            }
+            gquad_r(b, q[1], q[0], q[3], q[2], aw, 0xFFFFFFu);
+            gquad_r(b, q[0], q[1], q[2], q[3], aw, 0xD8D0D0u);       /* underneath */
+            if (lod == GT_LOD_NEAR) {    /* the valance */
+                memcpy(p[0], q[0], 12), memcpy(p[1], q[1], 12), memcpy(p[2], q[1], 12), memcpy(p[3], q[0], 12);
+                p[0][1] -= 0.28f, p[1][1] -= 0.28f;
+                {
+                    float vu[4] = { aw[0], lerpf(aw[1], aw[3], 0.72f), aw[2], aw[3] };
+                    gquad_r(b, p[0], p[1], p[2], p[3], vu, 0xFFFFFFu);
+                    gquad_r(b, p[1], p[0], p[3], p[2], vu, 0xD8D0D0u);
+                }
+            }
+        }
+        if (lod == GT_LOD_NEAR)
+            occ_end();
+    }
+}
+
+/* a cafe table under a parasol, two chairs */
+static void cafe_table(float x, float z, int stripe)
+{
+    float white[4], metal[4], para[4], wood[4], c[3], lo[3], hi[3], y = KERB;
+    int lod, k;
+    props_uv(PR_WHITE, white);
+    props_uv(PR_METAL, metal);
+    props_uv(PR_PARASOL, para);
+    props_uv(PR_WOOD, wood);
+    (void)stripe;
+    for (lod = GT_LOD_NEAR; lod <= GT_LOD_FAR; lod++) {
+        gbatch *b = props(x, z, lod);
+        int n = lod == GT_LOD_NEAR ? 8 : 6;
+        if (lod == GT_LOD_NEAR)
+            occ_begin(OCC_SOFT);
+        v3(c, x, 0, z);
+        g_prism(b, c, 0.45f, y + 0.70f, y + 0.76f, n, 0, 0xF6F2EAu, white, 1);
+        g_prism(b, c, 0.04f, y, y + 2.15f, 3, 0, 0xD8D8DCu, metal, 0);
+        g_cone(b, c, 1.45f, y + 1.85f, y + 2.45f, n, 0.2f, 0xFFFFFFu, para, 1);
+        if (lod == GT_LOD_NEAR) {
+            g_prism(b, c, 0.05f, y, y + 0.70f, 3, 0.5f, 0x3A3A44u, metal, 0);
+            for (k = 0; k < 2; k++) {   /* chairs either side, facing the table */
+                float cx = x + (k ? 0.85f : -0.85f), bx = x + (k ? 1.08f : -1.08f);
+                v3(lo, cx - 0.22f, y + 0.42f, z - 0.22f);
+                v3(hi, cx + 0.22f, y + 0.47f, z + 0.22f);
+                g_box(b, lo, hi, 1 | 2 | 8 | 16 | 32, 0xFFFFFFu, wood);
+                v3(lo, bx - 0.03f, y, z - 0.22f);
+                v3(hi, bx + 0.03f, y + 0.95f, z + 0.22f);
+                g_box(b, lo, hi, 1 | 2 | 16 | 32, 0xFFFFFFu, wood);
+            }
+        }
+        if (lod == GT_LOD_NEAR)
+            occ_end();
+    }
+}
+
+/* a statue: a figure in bronze on a stone plinth */
+static void statue(float x, float z)
+{
+    float stone[4], bronze[4], c[3], lo[3], hi[3], r[3], y = KERB;
+    int lod;
+    props_uv(PR_STONE, stone);
+    props_uv(PR_BRONZE, bronze);
+    for (lod = GT_LOD_NEAR; lod <= GT_LOD_FAR; lod++) {
+        gbatch *b = props(x, z, lod);
+        int n = lod == GT_LOD_NEAR ? 8 : 5;
+        if (lod == GT_LOD_NEAR)
+            occ_begin(OCC_SOLID);
+        v3(lo, x - 0.9f, y, z - 0.9f);
+        v3(hi, x + 0.9f, y + 0.35f, z + 0.9f);
+        g_box(b, lo, hi, 1 | 2 | 8 | 16 | 32, 0xFFFFFFu, stone);
+        v3(lo, x - 0.6f, y + 0.35f, z - 0.6f);
+        v3(hi, x + 0.6f, y + 2.0f, z + 0.6f);
+        g_box(b, lo, hi, 1 | 2 | 8 | 16 | 32, 0xF4ECE0u, stone);
+        v3(c, x, 0, z);
+        g_frustum(b, c, 0.38f, 0.30f, y + 2.0f, y + 3.45f, n, 0.3f, 0xFFFFFFu, bronze, 0);
+        v3(c, x, y + 3.45f, z);
+        v3(r, 0.30f, 0.14f, 0.30f);
+        g_dome(b, c, r, n, 1, 0xFFFFFFu, bronze);
+        v3(c, x, y + 3.86f, z);
+        v3(r, 0.24f, 0.26f, 0.24f);
+        g_blob(b, c, r, n, lod == GT_LOD_NEAR ? 4 : 2, 0xFFFFFFu, bronze, 7u, 0);
+        if (lod == GT_LOD_NEAR) {        /* an arm raised, holding a lamp aloft */
+            v3(lo, x + 0.22f, y + 3.1f, z - 0.08f);
+            v3(hi, x + 0.38f, y + 4.25f, z + 0.08f);
+            g_box(b, lo, hi, 1 | 2 | 8 | 16 | 32, 0xFFFFFFu, bronze);
+            occ_end();
+        }
+    }
+}
+
+static void phone_box(float x, float z)
+{
+    float phone[4], red[4], lo[3], hi[3], c[3], y = KERB;
+    gbatch *b = props(x, z, GT_LOD_ALL);
+    props_uv(PR_PHONE, phone);
+    props_uv(PR_WHITE, red);
+    occ_begin(OCC_SOLID);
+    v3(lo, x - 0.5f, y, z - 0.5f);
+    v3(hi, x + 0.5f, y + 2.4f, z + 0.5f);
+    g_box(b, lo, hi, 1 | 2 | 16 | 32, 0xFFFFFFu, phone);
+    v3(c, x, 0, z);
+    g_cone(b, c, 0.62f, y + 2.4f, y + 2.75f, 4, GT_PI / 4, 0xD02A22u, red, 0);
+    occ_end();
+}
+
+static void post_box(float x, float z)
+{
+    float post[4], c[3], r[3], y = KERB;
+    gbatch *b = props(x, z, GT_LOD_ALL);
+    props_uv(PR_POSTBOX, post);
+    v3(c, x, 0, z);
+    g_prism(b, c, 0.28f, y, y + 1.3f, 7, 0.2f, 0xFFFFFFu, post, 0);
+    v3(c, x, y + 1.3f, z);
+    v3(r, 0.30f, 0.16f, 0.30f);
+    g_dome(b, c, r, 7, 1, 0xD8261Eu, post);
+}
+
+static void bollard(float x, float z)
+{
+    float metal[4], lo[3], hi[3], y = KERB;
+    gbatch *b = props(x, z, GT_LOD_NEAR);
+    props_uv(PR_WHITE, metal);
+    v3(lo, x - 0.12f, y, z - 0.12f);
+    v3(hi, x + 0.12f, y + 0.85f, z + 0.12f);
+    g_box(b, lo, hi, 1 | 2 | 8 | 16 | 32, 0x2E3A44u, metal);
+    v3(lo, x - 0.13f, y + 0.62f, z - 0.13f);
+    v3(hi, x + 0.13f, y + 0.70f, z + 0.13f);
+    g_box(b, lo, hi, 1 | 2 | 16 | 32, 0xE8C050u, metal);
+}
+
+/* bicycles in a rack: cut-out sides, both ways */
+static void bikes(float x, float z, int n, uint32_t seed)
+{
+    float bike[4], metal[4], lo[3], hi[3], y = KERB;
+    gbatch *b = props(x, z, GT_LOD_NEAR);
+    int k;
+    static const uint32_t paint[5] = { 0x3A7AE8u, 0xE84A3Au, 0x2EA85Au, 0xF0B020u, 0xC060E0u };
+    props_uv(PR_BIKE, bike);
+    props_uv(PR_METAL, metal);
+    for (k = 0; k < n; k++) {
+        float bx = x + k * 0.75f, p[4][3];
+        uint32_t col = paint[hash32(seed + (uint32_t)k) % 5];
+        v3(p[0], bx, y, z - 0.9f);
+        v3(p[1], bx, y, z + 0.9f);
+        v3(p[2], bx, y + 0.95f, z + 0.9f);
+        v3(p[3], bx, y + 0.95f, z - 0.9f);
+        gquad_r(b, p[0], p[1], p[2], p[3], bike, col);
+        gquad_r(b, p[1], p[0], p[3], p[2], bike, col);
+    }
+    v3(lo, x - 0.2f, y + 0.5f, z - 0.05f);
+    v3(hi, x + n * 0.75f - 0.55f, y + 0.6f, z + 0.05f);
+    g_box(b, lo, hi, 8 | 16 | 32, 0xB8BCC6u, metal);
+}
+
+/* the people standing about the square (the test walks a few more along its paths) */
+static const uint32_t clothes[8] = { 0xE84A3Au, 0x3A7AE8u, 0xF0B020u, 0x2EA85Au, 0xC060E0u, 0xFF8A2Au, 0x30C0C0u, 0xF4F0E8u };
+static void person_at(float x, float z, float yaw, float size, uint32_t seed)
+{
+    gt_inst *in = inst_add(GT_IN_PERSON, x, ground_h(x, z), z, size, clothes[hash32(seed) % 8]);
+    uint32_t t = clothes[hash32(seed + 1) % 8];
+    in->yaw = yaw;
+    in->rgb2[0] = (uint8_t)(rgb_scale(t, 0.6f) >> 16), in->rgb2[1] = (uint8_t)(rgb_scale(t, 0.6f) >> 8);
+    in->rgb2[2] = (uint8_t)rgb_scale(t, 0.6f);
+    in->rgb[3] = (uint8_t)(hash32(seed + 2) % 4);          /* the hair's colour */
+}
+
 static void square(void)
 {
-    const float half = GT_PITCH * 0.5f - SH;
-    rc r;
     int k;
-    r.x0 = -half, r.x1 = half, r.z0 = -half, r.z1 = half;
-    ground_rect(GT_M_COBBLE, r, KERB, UV_PLANAR, 4.0f, 0, 0xFFFFFFu);
+    square_ground();
     /* the fountain */
     {
         gbatch *b = props(0, 0, GT_LOD_ALL);
         float white[4], water[4], c[3] = { 0, 0, 0 };
-        int base;
         props_uv(PR_WHITE, white);
         props_uv(PR_WATER, water);
         occ_begin(OCC_SOLID);
-        g_prism(b, c, 3.0f, KERB, KERB + 0.65f, 12, 0, 0xE2D2B6u, white, 0);
-        /* the rim: a flat ring */
-        for (k = 0; k < 12; k++) {
-            float a0 = 2 * GT_PI * k / 12, a1 = 2 * GT_PI * (k + 1) / 12, p[4][3];
+        g_prism(b, c, 3.0f, KERB, KERB + 0.65f, 14, 0, 0xE2D2B6u, white, 0);
+        for (k = 0; k < 14; k++) {      /* the rim: a flat ring */
+            float a0 = 2 * GT_PI * k / 14, a1 = 2 * GT_PI * (k + 1) / 14, p[4][3];
             const float uv[4][2] = { { white[0], white[3] }, { white[2], white[3] }, { white[2], white[1] }, { white[0], white[1] } };
             v3(p[0], 3.0f * cosf(a0), KERB + 0.65f, 3.0f * sinf(a0));
             v3(p[1], 2.55f * cosf(a0), KERB + 0.65f, 2.55f * sinf(a0));
@@ -1004,9 +1342,7 @@ static void square(void)
             v3(p[3], 3.0f * cosf(a1), KERB + 0.65f, 3.0f * sinf(a1));
             gquad(b, p[0], p[1], p[2], p[3], uv, 0xEEE0C6u, -1);
         }
-        base = b->nv;
-        g_prism(b, c, 2.55f, KERB + 0.45f, KERB + 0.5f, 12, 0, 0x7AB8E8u, water, 1);
-        (void)base;
+        g_prism(b, c, 2.55f, KERB + 0.45f, KERB + 0.5f, 14, 0, 0x7AB8E8u, water, 1);
         g_prism(b, c, 0.35f, KERB + 0.5f, KERB + 1.9f, 6, 0, 0xE2D2B6u, white, 0);
         g_cone(b, c, 1.2f, KERB + 1.9f, KERB + 1.5f, 8, 0, 0xE2D2B6u, white, 0);
         g_prism(b, c, 1.2f, KERB + 1.9f, KERB + 2.0f, 8, 0, 0x7AB8E8u, water, 1);
@@ -1014,24 +1350,61 @@ static void square(void)
         g_cone(b, c, 0.32f, KERB + 2.7f, KERB + 3.1f, 6, 0, 0xF2C440u, white, 0);
         occ_end();
     }
-    /* flower beds in the quarters, trees round about, benches facing the fountain */
+    /* raised planters in the quarters, lollipop trees, lamps by the paths' ends, benches round the fountain */
     for (k = 0; k < 4; k++) {
+        static const uint32_t fl[4] = { 0xFFFFFFu, 0xFFE8F0u, 0xFFF4E0u, 0xF0E8FFu };
         float sx = k & 1 ? 1.0f : -1.0f, sz = k & 2 ? 1.0f : -1.0f;
-        hedge(sx * 6.0f, sz * 9.5f, sx * 12.5f, sz * 9.5f, 0.45f, 1.6f, 0xFFFFFFu, 1);
-        hedge(sx * 9.5f, sz * 6.0f, sx * 9.5f, sz * 12.5f, 0.45f, 1.6f, 0xFFFFFFu, 1);
-        lollipop(sx * 14.5f, sz * 14.5f, 1.05f, greens[k % 6], 400u + (uint32_t)k);
-        lamp(sx * 18.6f, sz * 18.6f);
+        planter(sx * 11.0f, sz * 11.0f, 2.0f, fl[k]);
+        lollipop(sx * 15.8f, sz * 15.8f, 1.05f, greens[k % 6], 400u + (uint32_t)k);
+        lamp(sx * 18.4f, sz * 18.4f);
+        lamp(sx * 2.7f, sz * 18.4f);
     }
-    lollipop(-15.5f, 0, 0.95f, greens[4], 410);
-    lollipop(15.5f, 0, 0.95f, greens[2], 411);
-    bench(0, 5.2f, 2);
-    bench(0, -5.2f, 0);
-    bench(5.2f, 0, 3);
-    bench(-5.2f, 0, 1);
-    lamp(0, 18.6f);
-    lamp(0, -18.6f);
-    lamp(18.6f, 0);
-    lamp(-18.6f, 0);
+    lamp(-18.4f, 2.7f);
+    lamp(18.4f, -2.7f);
+    bench(0, 5.4f, 2);
+    bench(0, -5.4f, 0);
+    bench(5.4f, 0, 3);
+    bench(-5.4f, 0, 1);
+    /* the market: three stalls in the south-east quarter, facing the paths */
+    stall(5.2f, 14.6f, GT_PI / 2, 0);
+    stall(10.4f, 6.0f, GT_PI, 2);
+    stall(15.4f, 9.6f, GT_PI * 0.75f, 3);
+    /* the cafe in the south-west quarter, by the shops */
+    cafe_table(-15.0f, 5.5f, 1);
+    cafe_table(-15.4f, 10.0f, 1);
+    cafe_table(-11.0f, 15.2f, 1);
+    cafe_table(-6.2f, 12.4f, 1);
+    /* the statue in the north-east quarter; bicycles by the east shops; a phone box and a post box */
+    statue(9.8f, -6.2f);
+    bikes(14.2f, -15.6f, 4, 77);
+    phone_box(-17.6f, -15.0f);
+    post_box(-5.6f, -17.8f);
+    /* bollards across the paths' mouths */
+    for (k = 0; k < 4; k++) {
+        float d = SQ_HALF - 0.6f;
+        int j;
+        for (j = -1; j <= 1; j++) {
+            float o = j * 1.1f;
+            if (k == 0) bollard(o, -d);
+            else if (k == 1) bollard(d, o);
+            else if (k == 2) bollard(o, d);
+            else bollard(-d, o);
+        }
+    }
+    /* people: at the stalls, at the cafe's tables, by the fountain, at the phone box, by the statue */
+    person_at(5.2f + 0.0f, 15.6f, -GT_PI / 2, 1.0f, 1);
+    person_at(5.2f - 1.5f, 13.4f, GT_PI / 2, 0.95f, 2);
+    person_at(10.4f, 4.8f, GT_PI, 1.0f, 3);
+    person_at(9.0f, 7.4f, 0.3f, 0.9f, 4);
+    person_at(15.6f, 8.2f, 2.2f, 1.0f, 5);
+    person_at(-15.0f - 0.85f, 5.5f, 0, 0.78f, 6);
+    person_at(-15.4f + 0.85f, 10.0f, GT_PI, 0.78f, 7);
+    person_at(-6.2f - 0.85f, 12.4f, 0, 0.78f, 8);
+    person_at(3.4f, -3.6f, 2.4f, 1.0f, 9);
+    person_at(-3.2f, 3.9f, -0.8f, 0.85f, 10);
+    person_at(-16.6f, -15.0f, 0, 1.0f, 11);
+    person_at(11.2f, -7.8f, 1.6f, 0.95f, 12);
+    person_at(-7.5f, -15.5f, 1.2f, 1.0f, 13);
 }
 
 static void churchyard(void)
@@ -1049,10 +1422,10 @@ static void churchyard(void)
     church();
     hedge(-half + 0.6f, zc + half - 0.6f, -1.8f, zc + half - 0.6f, 0.9f, 0.7f, 0x3A8240u, 0);
     hedge(1.8f, zc + half - 0.6f, half - 0.6f, zc + half - 0.6f, 0.9f, 0.7f, 0x3A8240u, 0);
-    cone_tree(-11, -38, 1.15f, 0x2E7A4Eu, 501);
-    cone_tree(11, -38, 1.15f, 0x2E7A4Eu, 502);
-    cone_tree(-13, -60, 1.0f, 0x2E7A4Eu, 503);
-    cone_tree(13, -60, 1.0f, 0x2E7A4Eu, 504);
+    cone_tree(-11, -38, 1.15f, 0x4CB070u, 501);
+    cone_tree(11, -38, 1.15f, 0x4CB070u, 502);
+    cone_tree(-13, -60, 1.0f, 0x4CB070u, 503);
+    cone_tree(13, -60, 1.0f, 0x4CB070u, 504);
     lollipop(-14, -48, 1.1f, greens[1], 505);
     lollipop(14, -49, 1.0f, greens[3], 506);
     /* houses behind the church, facing the ring road */
@@ -1063,121 +1436,32 @@ static void churchyard(void)
     }
 }
 
-/* ---- The land outside ------------------------------------------------------------------------------------- */
-static void outskirts(void)
-{
-    static const rc strips[4] = { { -EDGE, -EDGE, EDGE, -78 }, { 78, -78, EDGE, 78 }, { -EDGE, 78, EDGE, EDGE },
-                                  { -EDGE, -78, -78, 78 } };
-    rc hole, pieces[MAXR];
-    int k, n, i;
-    rng tr;
-    hole.x0 = hole.z0 = -78 - RH, hole.x1 = hole.z1 = 78 + RH;
-    for (k = 0; k < 4; k++) {
-        n = rc_minus(strips[k], &hole, 1, pieces);
-        for (i = 0; i < n; i++)
-            ground_rect(GT_M_GRASS, pieces[i], 0, UV_PLANAR, 8.0f, 0, 0xFFFFFFu);
-    }
-    tr.s = 777;
-    for (k = 0; k < 30; k++) {
-        float x = rng_range(&tr, -126, 126), z = rng_range(&tr, -126, 126);
-        if (fabsf(x) < 89 && fabsf(z) < 89)
-            continue;
-        any_tree(x, z, rng_range(&tr, 0.9f, 1.35f), 900u + (uint32_t)k);
-    }
-}
-
-/* The land past the town: meadows rolling gently up into low hills as they go, soft blotches of fresh and
- * golden green (one shared-vertex grid, coarser further out, its colours smooth across it). */
-static float far_h(float x, float z)
-{
-    float e = fmaxf(fabsf(x), fabsf(z)) - EDGE;
-    if (e <= 0)
-        return 0;
-    return smooth01(e / 260.0f) * (5.0f + 22.0f * vnoise(x / 170.0f + 40, z / 170.0f + 40, 64, 3));
-}
-
-static void far_land(void)
-{
-    static const float C[] = { -760, -480, -340, -250, -185, -EDGE, EDGE, 185, 250, 340, 480, 760 };
-    enum { NC = (int)(sizeof C / sizeof C[0]) };
-    int i, j, vid[4][NC][NC];
-    for (j = 0; j < NC; j++)
-        for (i = 0; i < NC; i++) {
-            int q;
-            for (q = 0; q < 4; q++)
-                vid[q][j][i] = -1;
-        }
-    for (j = 0; j + 1 < NC; j++)
-        for (i = 0; i + 1 < NC; i++) {
-            float cx = 0.5f * (C[i] + C[i + 1]), cz = 0.5f * (C[j] + C[j + 1]);
-            int cell = cell_of(cx, cz), q = cell - FAR0, k, c[4];
-            gbatch *b;
-            if (C[i] >= -EDGE && C[i + 1] <= EDGE && C[j] >= -EDGE && C[j + 1] <= EDGE)
-                continue;
-            b = gb_get(cell, GT_M_FAR, GT_LOD_ALL);
-            for (k = 0; k < 4; k++) {   /* corners: (i, j), (i, j+1), (i+1, j+1), (i+1, j): up, anticlockwise */
-                int ii = i + (k >= 2), jj = j + (k == 1 || k == 2);
-                if (vid[q][jj][ii] < 0) {
-                    float x = C[ii], z = C[jj], p[3], n[3], d = 4.0f, m;
-                    uint32_t tint;
-                    v3(p, x, far_h(x, z), z);
-                    v3(n, far_h(x - d, z) - far_h(x + d, z), 2 * d, far_h(x, z - d) - far_h(x, z + d));
-                    norm3(n);
-                    m = vnoise(x / 120.0f + 7, z / 120.0f + 7, 64, 5);
-                    tint = rgb_mix(0xF4FFE8u, 0xFFDA70u, smooth01((m - 0.40f) / 0.25f));
-                    tint = rgb_mix(tint, 0xA8D49Cu, smooth01((vnoise(x / 90.0f, z / 90.0f, 64, 6) - 0.52f) / 0.18f));
-                    vid[q][jj][ii] = gv(b, p, n, tint, x / 8.0f, z / 8.0f);
-                }
-                c[k] = vid[q][jj][ii];
-            }
-            gtri(b, c[0], c[1], c[2]);
-            gtri(b, c[0], c[2], c[3]);
-        }
-    /* trees about the meadows, standing on them */
-    {
-        rng tr;
-        int t;
-        tr.s = 4242;
-        for (t = 0; t < 20; t++) {
-            float a = rng_range(&tr, 0, 2 * GT_PI), d = rng_range(&tr, 150, 340), x = d * cosf(a), z = d * sinf(a);
-            gbatch *b = gb_get(cell_of(x, z), GT_M_PROPS, GT_LOD_ALL);
-            float leaves[4], bark[4], c[3], r[3], s = rng_range(&tr, 1.2f, 1.8f), y = far_h(x, z);
-            uint32_t tint = rgb_scale(greens[rng_int(&tr, 6)], 0.85f);
-            props_uv(PR_LEAVES, leaves);
-            props_uv(PR_BARK, bark);
-            v3(c, x, 0, z);
-            g_prism(b, c, 0.25f * s, y - 0.5f, y + 2.0f * s, 2, 0.6f, 0x8A6A4Au, bark, 0);
-            v3(c, x, y + 3.2f * s, z);
-            v3(r, 1.8f * s, 1.9f * s, 1.8f * s);
-            g_blob(b, c, r, 5, 2, tint, leaves, (uint32_t)t, 0.1f);
-        }
-    }
-}
-
 /* ---- The sky ---------------------------------------------------------------------------------------------- */
+/* A dusk gradient: gold and orange low towards the sun, rose, then mauve, a deeper dusk blue overhead and away
+ * from it; the horizon itself gt_horizon's (the haze's) all round. The sun's glow is the test's sprite. */
 static void sky_colour(const float *d, float *out)
 {
-    /* a dusk gradient: peach at the horizon, gold towards the sun, a pink band opposite, lavender, deep blue */
-    static const float H[3] = { 0.94f, 0.74f, 0.64f }, GOLD[3] = { 1.0f, 0.80f, 0.48f }, PINK[3] = { 0.93f, 0.66f, 0.70f };
-    static const float MAUVE[3] = { 0.66f, 0.60f, 0.80f }, Z[3] = { 0.26f, 0.38f, 0.70f };
-    float sun[3] = { GT_SUN_X, GT_SUN_Y, GT_SUN_Z }, el = asinf(clampf(d[1], -1, 1)) * 180 / GT_PI, toward, glow, low[3], mid[3];
-    float az[2] = { d[0], d[2] }, sl = sqrtf(sun[0] * sun[0] + sun[2] * sun[2]), al = sqrtf(az[0] * az[0] + az[1] * az[1]);
+    static const float GOLD[3] = { 1.00f, 0.74f, 0.36f }, ORANGE[3] = { 1.00f, 0.60f, 0.38f }, ROSE[3] = { 0.94f, 0.58f, 0.62f };
+    static const float PINK[3] = { 0.92f, 0.66f, 0.76f }, MAUVE[3] = { 0.70f, 0.60f, 0.84f }, LILAC[3] = { 0.64f, 0.62f, 0.88f };
+    static const float BLUE[3] = { 0.38f, 0.46f, 0.82f }, ZEN[3] = { 0.28f, 0.36f, 0.74f };
+    float el = asinf(clampf(d[1], -1, 1)) * 180 / GT_PI, t = gt_toward(d[0], d[2]), t2 = t * t, t4 = t2 * t2;
+    float hz[3], low[3], mid[3], high[3];
     int k;
-    toward = al > 1e-4f ? (az[0] * sun[0] + az[1] * sun[2]) / (al * sl) : 0;     /* -1..1 round the horizon */
-    toward = 0.5f + 0.5f * toward;
-    glow = clampf(dot3(d, sun), 0, 1);
+    gt_horizon(t, hz);
     for (k = 0; k < 3; k++) {
-        low[k] = lerpf(PINK[k], GOLD[k], toward * toward);
-        mid[k] = lerpf(MAUVE[k], lerpf(MAUVE[k], GOLD[k], 0.4f), toward * toward * toward);
+        low[k] = lerpf(PINK[k], lerpf(ORANGE[k], GOLD[k], t4), t2);           /* 4-10 degrees */
+        mid[k] = lerpf(LILAC[k], lerpf(MAUVE[k], ROSE[k], t2), t);            /* 20 degrees */
+        high[k] = lerpf(BLUE[k], lerpf(BLUE[k], MAUVE[k], 0.5f), t4);         /* 45 degrees */
         if (el <= 1.0f)
-            out[k] = H[k];
-        else if (el <= 9.0f)
-            out[k] = lerpf(H[k], low[k], smooth01((el - 1.0f) / 8.0f));
-        else if (el <= 30.0f)
-            out[k] = lerpf(low[k], mid[k], smooth01((el - 9.0f) / 21.0f));
+            out[k] = hz[k];
+        else if (el <= 7.0f)
+            out[k] = lerpf(hz[k], low[k], smooth01((el - 1.0f) / 6.0f));
+        else if (el <= 20.0f)
+            out[k] = lerpf(low[k], mid[k], smooth01((el - 7.0f) / 13.0f));
+        else if (el <= 45.0f)
+            out[k] = lerpf(mid[k], high[k], smooth01((el - 20.0f) / 25.0f));
         else
-            out[k] = lerpf(mid[k], Z[k], smooth01((el - 30.0f) / 50.0f));
-        out[k] += 0.30f * powf(glow, 24.0f) * (k == 2 ? 0.6f : 1.0f);
+            out[k] = lerpf(high[k], ZEN[k], smooth01((el - 45.0f) / 45.0f));
         out[k] = clampf(out[k], 0, 1);
     }
 }
@@ -1188,311 +1472,143 @@ static uint32_t pack_rgb(const float *c)
            (uint32_t)(clampf(c[2], 0, 1) * 255 + 0.5f);
 }
 
+/* the far hills' height (degrees) round the horizon: two ranges */
+static float hills_el(float az, int range)
+{
+    if (range == 0)
+        return 1.1f + 1.3f * (0.5f + 0.5f * sinf(az * 3 + 1.0f)) + 1.0f * (0.5f + 0.5f * sinf(az * 7 + 2.0f)) +
+               0.5f * (0.5f + 0.5f * sinf(az * 13 + 0.3f));
+    return 0.6f + 0.9f * (0.5f + 0.5f * sinf(az * 5 + 2.6f)) + 0.6f * (0.5f + 0.5f * sinf(az * 11 + 0.7f)) +
+           0.3f * (0.5f + 0.5f * sinf(az * 19 + 1.9f));
+}
+
 static void build_sky(void)
 {
-    static const float elev[] = { -30, -1, 3, 9, 20, 40, 90 };
-    const int ne = (int)(sizeof elev / sizeof elev[0]), na = 12;
-    gbatch *b = gb_get(SKY, GT_M_SKY, GT_LOD_ALL);
-    int e, a, vid[12][24];
-    float R = 500.0f, white[4];
-    props_uv(PR_WHITE, white);
-    for (e = 0; e < ne; e++)
-        for (a = 0; a < na; a++) {
-            float el = elev[e] * GT_PI / 180, az = 2 * GT_PI * (a + 0.5f * (e & 1)) / na, d[3], p[3], c[3], n[3];
-            if (e == ne - 1 && a > 0) {
-                vid[e][a] = vid[e][0];
-                continue;
+    /* the sectors' bands to 30 degrees (each sector's box small: they cull), then the cap to the top */
+    static const float elev[] = { -30, -1, 1.5f, 4, 8, 13, 20, 30 }, cap[] = { 30, 45, 65, 90 };
+    const int ne = (int)(sizeof elev / sizeof elev[0]), per = 4, nsec = NSKY - 1, na = nsec * per;
+    const float R = 500.0f;
+    int sec;
+    for (sec = 0; sec <= nsec; sec++) {
+        gbatch *b = gb_get(SKY0 + sec, GT_M_SKY, GT_LOD_ALL);
+        int e, a, vid[16][28], rows = sec < nsec ? ne : 4, cols = sec < nsec ? per : na;
+        const float *el_of = sec < nsec ? elev : cap;
+        for (e = 0; e < rows; e++)
+            for (a = 0; a <= cols; a++) {
+                float el = el_of[e] * GT_PI / 180, az = 2 * GT_PI * (sec < nsec ? sec * per + a : a) / (sec < nsec ? na : cols);
+                float d[3], p[3], c[3], n[3];
+                v3(d, cosf(el) * cosf(az), sinf(el), cosf(el) * sinf(az));
+                v3(p, d[0] * R, d[1] * R, d[2] * R);
+                v3(n, -d[0], -d[1], -d[2]);
+                sky_colour(d, c);
+                vid[e][a] = gv(b, p, n, pack_rgb(c), 0.5f, 0.5f);
             }
-            v3(d, cosf(el) * cosf(az), sinf(el), cosf(el) * sinf(az));
-            v3(p, d[0] * R, d[1] * R, d[2] * R);
-            v3(n, -d[0], -d[1], -d[2]);
-            sky_colour(d, c);
-            vid[e][a] = gv(b, p, n, pack_rgb(c), 0.5f, 0.5f);
-        }
-    /* seen from inside: anticlockwise from the middle */
-    for (e = 0; e + 1 < ne; e++)
-        for (a = 0; a < na; a++) {
-            int j = (a + 1) % na, p0 = vid[e][a], p1 = vid[e][j], p2 = vid[e + 1][j], p3 = vid[e + 1][a];
-            if (e + 1 == ne - 1)
-                gtri(b, p0, p1, p2);
-            else {
-                gtri(b, p0, p1, p2);
-                gtri(b, p0, p2, p3);
+        for (e = 0; e + 1 < rows; e++)
+            for (a = 0; a < cols; a++) {
+                int p0 = vid[e][a], p1 = vid[e][a + 1], p2 = vid[e + 1][a + 1], p3 = vid[e + 1][a];
+                if (sec == nsec && e + 1 == rows - 1)
+                    gtri(b, p0, p1, p2);
+                else {
+                    gtri(b, p0, p1, p2);
+                    gtri(b, p0, p2, p3);
+                }
             }
-        }
-    /* the far hills: a band round the horizon, hazy violet over the peach, at "infinity" with the sky */
-    {
-        const int nh = 24;
-        int first = b->nv;
-        float H0[3] = { 0.94f, 0.74f, 0.64f }, HILL[3] = { 0.74f, 0.58f, 0.66f };
-        for (a = 0; a <= nh; a++) {
-            float az = 2 * GT_PI * a / nh, h = 1.4f + 1.5f * (0.5f + 0.5f * sinf(az * 3 + 1.0f)) + 1.2f * (0.5f + 0.5f * sinf(az * 7 + 2.0f)) +
-                                               0.8f * (0.5f + 0.5f * sinf(az * 13 + 0.3f)), el, d[3], p[3], n[3];
-            float toward = 0.5f + 0.5f * (cosf(az) * GT_SUN_X + sinf(az) * GT_SUN_Z) / sqrtf(GT_SUN_X * GT_SUN_X + GT_SUN_Z * GT_SUN_Z);
-            float top[3];
-            int k;
-            for (k = 0; k < 3; k++)
-                top[k] = lerpf(HILL[k], lerpf(HILL[k], H0[k], 0.45f), toward);   /* paler against the sun */
-            el = -0.5f * GT_PI / 180;
-            v3(d, cosf(el) * cosf(az), sinf(el), cosf(el) * sinf(az));
-            v3(p, d[0] * R * 0.98f, d[1] * R * 0.98f, d[2] * R * 0.98f);
-            v3(n, -d[0], 0, -d[2]);
-            gv(b, p, n, pack_rgb(H0), 0.5f, 0.5f);
-            el = h * GT_PI / 180;
-            v3(d, cosf(el) * cosf(az), sinf(el), cosf(el) * sinf(az));
-            v3(p, d[0] * R * 0.98f, d[1] * R * 0.98f, d[2] * R * 0.98f);
-            gv(b, p, n, pack_rgb(top), 0.5f, 0.5f);
-        }
-        for (a = 0; a < nh; a++) {
-            int v0 = first + 2 * a;
-            gtri(b, v0, v0 + 3, v0 + 2);
-            gtri(b, v0, v0 + 1, v0 + 3);
+        if (sec == nsec)
+            continue;
+        /* the far hills: two ranges round the horizon at "infinity" with the sky, the nearer darker; violet against
+         * the sun (backlit), lilac away from it, their feet in the haze */
+        {
+            int range;
+            for (range = 0; range < 2; range++) {
+                const int hp = 6;   /* (steps a sector) */
+                int first = b->nv;
+                for (a = 0; a <= hp; a++) {
+                    float az = 2 * GT_PI * (sec * hp + a) / (nsec * hp), el, d[3], p[3], n[3], top[3], hz[3];
+                    float t = gt_toward(cosf(az), sinf(az)), rr = R * (range ? 0.97f : 0.98f);
+                    int k;
+                    gt_horizon(t, hz);
+                    for (k = 0; k < 3; k++) {
+                        static const float BACK[2][3] = { { 0.70f, 0.52f, 0.62f }, { 0.58f, 0.44f, 0.58f } };
+                        static const float AWAY[2][3] = { { 0.72f, 0.62f, 0.78f }, { 0.62f, 0.56f, 0.76f } };
+                        top[k] = lerpf(AWAY[range][k], BACK[range][k], t * t);
+                        hz[k] = lerpf(hz[k], top[k], range ? 0.35f : 0.15f);
+                    }
+                    el = -0.5f * GT_PI / 180;
+                    v3(d, cosf(el) * cosf(az), sinf(el), cosf(el) * sinf(az));
+                    v3(p, d[0] * rr, d[1] * rr, d[2] * rr);
+                    v3(n, -d[0], 0, -d[2]);
+                    gv(b, p, n, pack_rgb(hz), 0.5f, 0.5f);
+                    el = hills_el(az, range) * GT_PI / 180;
+                    v3(d, cosf(el) * cosf(az), sinf(el), cosf(el) * sinf(az));
+                    v3(p, d[0] * rr, d[1] * rr, d[2] * rr);
+                    gv(b, p, n, pack_rgb(top), 0.5f, 0.5f);
+                }
+                for (a = 0; a < hp; a++) {
+                    int v0 = first + 2 * a;
+                    gtri(b, v0, v0 + 3, v0 + 2);
+                    gtri(b, v0, v0 + 1, v0 + 3);
+                }
+            }
         }
     }
-    /* clouds: soft quads on the dome, more of them towards the sun, lit gold below and pink above */
+    /* clouds: soft-edged pictures (four shapes) on the dome, more of them towards the sun; each in two halves, its
+     * colours gold and peach on the sun's side and underneath, rose and lilac away from it and on top */
     {
-        gbatch *cb = gb_get(SKY, GT_M_CLOUDS, GT_LOD_ALL);
-        static const float cl[][4] = {      /* azimuth from the sun (degrees), elevation, width, height */
-            { -22, 7, 26, 6 }, { 14, 11, 30, 7 }, { 38, 6, 20, 4.5f }, { -55, 14, 24, 6 }, { 70, 18, 28, 7 },
-            { -100, 9, 22, 5 }, { 120, 13, 26, 6 }, { 170, 8, 30, 6 }, { -150, 20, 28, 7 }, { 5, 24, 34, 8 },
+        static const float cl[][5] = {  /* azimuth from the sun (degrees), elevation, width, height, shape */
+            { -16, 10, 38, 10, 0 }, { 16, 14, 32, 12, 1 }, { 40, 7, 44, 6, 2 }, { -46, 16, 34, 11, 3 },
+            { 66, 19, 38, 11, 0 }, { -92, 11, 40, 7, 2 }, { 118, 14, 34, 11, 1 }, { 165, 9, 44, 10, 0 },
+            { -140, 20, 36, 12, 3 }, { 2, 23, 42, 9, 2 }, { -30, 30, 38, 12, 0 }, { 90, 33, 42, 12, 3 },
+            { -75, 26, 32, 10, 1 }, { 140, 28, 40, 9, 2 }, { -4, 5.5f, 26, 5, 3 }, { 28, 21, 30, 9, 0 },
+            { -62, 6.5f, 34, 6, 1 },
         };
         float sun_az = atan2f(GT_SUN_Z, GT_SUN_X);
         int c;
         for (c = 0; c < (int)(sizeof cl / sizeof cl[0]); c++) {
             float az = sun_az + cl[c][0] * GT_PI / 180, el = cl[c][1] * GT_PI / 180, w = cl[c][2] * GT_PI / 180 * 0.5f;
-            float hgt = cl[c][3] * GT_PI / 180 * 0.5f, p[4][3], d[3], right[3], up[3], uv[4][2], toward;
-            uint32_t lo_c, hi_c;
-            int k, base;
+            float hgt = cl[c][3] * GT_PI / 180 * 0.5f, p[9][3], d[3], right[3], up[3], uv[9][2], cu[4];
+            float azn = fmodf(az + 4 * GT_PI, 2 * GT_PI);
+            int shape = (int)cl[c][4], k, sec = (int)(azn / (2 * GT_PI / (NSKY - 1))) % (NSKY - 1), vi[9];
+            gbatch *cb = gb_get(SKY0 + sec, GT_M_CLOUDS, GT_LOD_ALL);
+            cu[0] = (shape & 1) * 0.5f, cu[1] = (shape >> 1) * 0.5f, cu[2] = cu[0] + 0.5f, cu[3] = cu[1] + 0.5f;
             v3(d, cosf(el) * cosf(az), sinf(el), cosf(el) * sinf(az));
             v3(right, -sinf(az), 0, cosf(az));
             cross3(up, right, d);
             norm3(up);
             if (up[1] < 0) { up[0] = -up[0]; up[1] = -up[1]; up[2] = -up[2]; }
-            for (k = 0; k < 4; k++) {
-                float sx = (k == 1 || k == 2) ? 1.0f : -1.0f, sy = (k >= 2) ? 1.0f : -1.0f;
+            /* three rows of three: the bottom (left to right as seen), the middle, the top */
+            for (k = 0; k < 9; k++) {
+                float sx = (k % 3) - 1.0f, sy = (k / 3) - 1.0f;
                 int j;
                 for (j = 0; j < 3; j++)
                     p[k][j] = (d[j] + right[j] * sx * w + up[j] * sy * hgt) * R * 0.95f;
-                uv[k][0] = sx > 0 ? 1.0f : 0.0f;
-                uv[k][1] = sy > 0 ? 0.0f : 1.0f;
+                uv[k][0] = lerpf(cu[0], cu[2], 0.5f + 0.5f * sx);
+                uv[k][1] = lerpf(cu[1], cu[3], 0.5f - 0.5f * sy);
             }
-            toward = 0.5f + 0.5f * cosf(cl[c][0] * GT_PI / 180);
-            lo_c = rgb_mix(0xF0B4B8u, 0xFFD08Au, toward * toward);         /* lit from below by the low sun */
-            hi_c = rgb_mix(0xD8B8D8u, 0xFFE6C0u, toward * toward);
-            base = cb->nv;
-            /* seen from the middle: wound so that the inside faces us */
-            gquad(cb, p[0], p[3], p[2], p[1], (const float (*)[2])(float[4][2]){ { uv[0][0], uv[0][1] }, { uv[3][0], uv[3][1] },
-                  { uv[2][0], uv[2][1] }, { uv[1][0], uv[1][1] } }, lo_c, -1);
-            cb->v[base + 1].rgb = hi_c;
-            cb->v[base + 2].rgb = hi_c;
+            for (k = 0; k < 9; k++) {
+                float dd[3], t, lit[3], n[3];
+                memcpy(dd, p[k], 12);
+                norm3(dd);
+                t = gt_toward(dd[0], dd[2]);
+                t = t * t * t;
+                {
+                    /* lit from below by the low sun: gold towards it, pink away; their tops mauve */
+                    float lo_c[3], hi_c[3], f = k >= 6 ? 0.0f : k >= 3 ? 0.75f : 1.0f;
+                    rgb_f(rgb_mix(0xFFA8C4u, 0xFFBE5Eu, t), lo_c);
+                    rgb_f(rgb_mix(0xA896CCu, 0xB8889Cu, t), hi_c);
+                    lit[0] = lerpf(hi_c[0], lo_c[0], f), lit[1] = lerpf(hi_c[1], lo_c[1], f), lit[2] = lerpf(hi_c[2], lo_c[2], f);
+                }
+                v3(n, -d[0], -d[1], -d[2]);
+                vi[k] = gv(cb, p[k], n, pack_rgb(lit), uv[k][0], uv[k][1]);
+            }
+            for (k = 0; k < 2; k++) {
+                int r0 = k * 3, r1 = r0 + 3;
+                gtri(cb, vi[r0], vi[r1], vi[r1 + 1]);
+                gtri(cb, vi[r0], vi[r1 + 1], vi[r0 + 1]);
+                gtri(cb, vi[r0 + 1], vi[r1 + 1], vi[r1 + 2]);
+                gtri(cb, vi[r0 + 1], vi[r1 + 2], vi[r0 + 2]);
+            }
         }
     }
-    (void)white;
-}
-
-/* ---- Vehicles --------------------------------------------------------------------------------------------- */
-static const float car_prof[6][2] = { { 1, -0.6f }, { 1, 0.42f }, { 0.62f, 1 }, { -0.62f, 1 }, { -1, 0.42f }, { -1, -0.6f } };
-
-static void vehicle_lamps(gbatch *b, float x, float y0, float y1, float zi, float zo, uint32_t rgb, int front)
-{
-    float p[4][3], white[4], uv[4][2];
-    int s, k;
-    props_uv(PR_WHITE, white);
-    for (k = 0; k < 4; k++) {
-        uv[k][0] = white[k == 1 || k == 2 ? 2 : 0];
-        uv[k][1] = white[k >= 2 ? 1 : 3];
-    }
-    for (s = -1; s <= 1; s += 2) {
-        int base = b->nv;
-        if (front) {
-            v3(p[0], x, y0, s * zo); v3(p[1], x, y0, s * zi); v3(p[2], x, y1, s * zi); v3(p[3], x, y1, s * zo);
-            if (s < 0) { float t[3]; memcpy(t, p[0], 12); memcpy(p[0], p[1], 12); memcpy(p[1], t, 12);
-                         memcpy(t, p[2], 12); memcpy(p[2], p[3], 12); memcpy(p[3], t, 12); }
-        } else {
-            v3(p[0], x, y0, s * zi); v3(p[1], x, y0, s * zo); v3(p[2], x, y1, s * zo); v3(p[3], x, y1, s * zi);
-            if (s < 0) { float t[3]; memcpy(t, p[0], 12); memcpy(p[0], p[1], 12); memcpy(p[1], t, 12);
-                         memcpy(t, p[2], 12); memcpy(p[2], p[3], 12); memcpy(p[3], t, 12); }
-        }
-        gquad(b, p[0], p[1], p[2], p[3], (const float (*)[2])uv, rgb, -1);
-        for (k = 0; k < 4; k++)
-            b->v[base + k].alpha = 2;   /* lamps: their own colour */
-    }
-}
-
-static gt_model models[GT_MODELS];
-
-static void build_car(int far)
-{
-    gbatch *b = gb_get(MODEL0 + (far ? GT_MOD_CAR_FAR : GT_MOD_CAR), GT_M_PROPS, GT_LOD_ALL);
-    gt_model *m = &models[far ? GT_MOD_CAR_FAR : GT_MOD_CAR];
-    float white[4], glass[4], uvr[6][4], p[8][3];
-    uint32_t col[6];
-    uint8_t alpha[6];
-    int k;
-    props_uv(PR_WHITE, white);
-    props_uv(PR_GLASS, glass);
-    for (k = 0; k < 6; k++) {
-        memcpy(uvr[k], white, sizeof white);
-        col[k] = 0xFFFFFFu;
-        alpha[k] = 1;                   /* paint */
-    }
-    if (!far) {
-        const loft_ring rings[4] = { { -1.80f, 0.64f, 0, 0.22f, 0.76f }, { -1.60f, 0.66f, 0, 0.30f, 0.86f },
-                                     { 1.52f, 0.64f, 0, 0.30f, 0.86f }, { 1.80f, 0.60f, 0, 0.21f, 0.76f } };
-        g_loft(b, rings, 4, car_prof, 6, col, alpha, 3, (const float (*)[4])uvr);
-    } else {
-        const loft_ring rings[2] = { { -1.75f, 0.64f, 0, 0.28f, 0.84f }, { 1.75f, 0.62f, 0, 0.28f, 0.84f } };
-        static const float box[4][2] = { { 1, -0.6f }, { 1, 1 }, { -1, 1 }, { -1, -0.6f } };
-        g_loft(b, rings, 2, box, 4, col, alpha, 3, (const float (*)[4])uvr);
-    }
-    /* the cabin: glass all round, a painted roof */
-    {
-        float yb = far ? 0.94f : 0.93f, yt = 1.52f, xb0 = -1.18f, xb1 = 0.62f, xt0 = -0.95f, xt1 = 0.18f, wb = 0.80f, wt = 0.66f;
-        float uv[4][2] = { { glass[0], glass[3] }, { glass[2], glass[3] }, { glass[2], glass[1] }, { glass[0], glass[1] } };
-        int base;
-        v3(p[0], xb0, yb, -wb); v3(p[1], xb1, yb, -wb); v3(p[2], xb1, yb, wb); v3(p[3], xb0, yb, wb);
-        v3(p[4], xt0, yt, -wt); v3(p[5], xt1, yt, -wt); v3(p[6], xt1, yt, wt); v3(p[7], xt0, yt, wt);
-        base = b->nv;
-        gquad(b, p[3], p[2], p[6], p[7], (const float (*)[2])uv, 0xFFFFFFu, -1);   /* right (+z) */
-        gquad(b, p[1], p[0], p[4], p[5], (const float (*)[2])uv, 0xFFFFFFu, -1);   /* left */
-        gquad(b, p[2], p[1], p[5], p[6], (const float (*)[2])uv, 0xFFFFFFu, -1);   /* the windscreen */
-        gquad(b, p[0], p[3], p[7], p[4], (const float (*)[2])uv, 0xFFFFFFu, -1);   /* the back */
-        for (k = base; k < b->nv; k++)
-            b->v[k].alpha = 255;
-        {
-            float wu[4][2] = { { white[0], white[3] }, { white[2], white[3] }, { white[2], white[1] }, { white[0], white[1] } };
-            float r0[3], r1[3], r2[3], r3[3];
-            v3(r0, xt0 - 0.05f, yt, wt + 0.04f); v3(r1, xt1 + 0.05f, yt, wt + 0.04f);
-            v3(r2, xt1 + 0.05f, yt, -wt - 0.04f); v3(r3, xt0 - 0.05f, yt, -wt - 0.04f);
-            base = b->nv;
-            gquad(b, r0, r1, r2, r3, (const float (*)[2])wu, 0xFFFFFFu, -1);         /* the roof */
-            for (k = base; k < b->nv; k++)
-                b->v[k].alpha = 1;
-        }
-    }
-    if (!far) {
-        float lo[3], hi[3];
-        int base = b->nv;
-        v3(lo, -1.90f, 0.40f, -0.80f);
-        v3(hi, -1.70f, 0.54f, 0.80f);
-        g_box(b, lo, hi, 1 | 8 | 16 | 32, 0xD4D8E2u, white);
-        v3(lo, 1.70f, 0.38f, -0.80f);
-        v3(hi, 1.90f, 0.52f, 0.80f);
-        g_box(b, lo, hi, 2 | 8 | 16 | 32, 0xD4D8E2u, white);
-        for (k = base; k < b->nv; k++)
-            b->v[k].alpha = 255;
-        vehicle_lamps(b, 1.805f, 0.62f, 0.78f, 0.42f, 0.68f, 0xFFF6D0u, 1);
-        vehicle_lamps(b, -1.805f, 0.66f, 0.80f, 0.46f, 0.70f, 0xF03A30u, 0);
-    }
-    m->nwheels = 4;
-    for (k = 0; k < 4; k++) {
-        m->wheel[k][0] = k < 2 ? 1.12f : -1.12f;
-        m->wheel[k][1] = 0.42f;
-        m->wheel[k][2] = k & 1 ? 0.84f : -0.84f;
-    }
-    m->wr = 0.42f;
-    v3(m->head[0], 1.85f, 0.70f, -0.55f);
-    v3(m->head[1], 1.85f, 0.70f, 0.55f);
-    v3(m->tail[0], -1.85f, 0.73f, -0.58f);
-    v3(m->tail[1], -1.85f, 0.73f, 0.58f);
-    m->half_len = 1.85f;
-    m->half_wid = 0.95f;
-}
-
-static void build_bus(int far)
-{
-    gbatch *b = gb_get(MODEL0 + (far ? GT_MOD_BUS_FAR : GT_MOD_BUS), GT_M_PROPS, GT_LOD_ALL);
-    gt_model *m = &models[far ? GT_MOD_BUS_FAR : GT_MOD_BUS];
-    static const float prof[8][2] = { { 1, -1 }, { 1, 0.18f }, { 1, 0.78f }, { 0.82f, 1 }, { -0.82f, 1 }, { -1, 0.78f },
-                                      { -1, 0.18f }, { -1, -1 } };
-    float white[4], glass[4], uvr[8][4];
-    uint32_t col[8];
-    uint8_t alpha[8];
-    int k;
-    props_uv(PR_WHITE, white);
-    props_uv(PR_GLASS, glass);
-    for (k = 0; k < 8; k++) {
-        int win = k == 1 || k == 5, roofb = k >= 2 && k <= 4;
-        memcpy(uvr[k], win ? glass : white, sizeof white);
-        col[k] = roofb ? 0xF6F4EEu : 0xFFFFFFu;
-        alpha[k] = (win || roofb) ? 255 : 1;
-    }
-    alpha[7] = 1;
-    {
-        const loft_ring near_r[4] = { { -4.55f, 1.62f, 0, 1.22f, 1.10f }, { -4.35f, 1.65f, 0, 1.25f, 1.18f },
-                                      { 4.35f, 1.65f, 0, 1.25f, 1.18f }, { 4.55f, 1.62f, 0, 1.22f, 1.10f } };
-        const loft_ring far_r[2] = { { -4.5f, 1.65f, 0, 1.25f, 1.15f }, { 4.5f, 1.65f, 0, 1.25f, 1.15f } };
-        g_loft(b, far ? far_r : near_r, far ? 2 : 4, prof, 8, col, alpha, 3, (const float (*)[4])uvr);
-    }
-    {
-        /* the windscreen across the front, a door on the right */
-        float p[4][3], uv[4][2] = { { glass[0], glass[3] }, { glass[2], glass[3] }, { glass[2], glass[1] }, { glass[0], glass[1] } };
-        int base = b->nv;
-        float xf = far ? 4.52f : 4.57f;
-        v3(p[0], xf, 1.45f, 0.95f); v3(p[1], xf, 1.45f, -0.95f); v3(p[2], xf, 2.6f, -0.95f); v3(p[3], xf, 2.6f, 0.95f);
-        gquad(b, p[0], p[1], p[2], p[3], (const float (*)[2])uv, 0xFFFFFFu, -1);
-        if (!far) {
-            v3(p[0], 2.4f, 0.45f, 1.19f); v3(p[1], 3.5f, 0.45f, 1.19f); v3(p[2], 3.5f, 2.3f, 1.19f); v3(p[3], 2.4f, 2.3f, 1.19f);
-            gquad(b, p[1], p[0], p[3], p[2], (const float (*)[2])uv, 0xD8E0F0u, -1);
-        }
-        for (k = base; k < b->nv; k++)
-            b->v[k].alpha = 255;
-    }
-    if (!far) {
-        vehicle_lamps(b, 4.58f, 0.75f, 0.98f, 0.62f, 0.98f, 0xFFF6D0u, 1);
-        vehicle_lamps(b, -4.58f, 0.80f, 1.05f, 0.70f, 1.02f, 0xF03A30u, 0);
-    }
-    m->nwheels = 4;
-    for (k = 0; k < 4; k++) {
-        m->wheel[k][0] = k < 2 ? 3.0f : -2.9f;
-        m->wheel[k][1] = 0.52f;
-        m->wheel[k][2] = k & 1 ? 1.08f : -1.08f;
-    }
-    m->wr = 0.52f;
-    v3(m->head[0], 4.6f, 0.86f, -0.8f);
-    v3(m->head[1], 4.6f, 0.86f, 0.8f);
-    v3(m->tail[0], -4.6f, 0.92f, -0.86f);
-    v3(m->tail[1], -4.6f, 0.92f, 0.86f);
-    m->half_len = 4.6f;
-    m->half_wid = 1.25f;
-}
-
-/* a wheel: its axle along z, its face (the hub) at +z; radius 1 and half-width 0.31 (scaled by the model's) */
-static void build_wheel(int far)
-{
-    gbatch *b = gb_get(MODEL0 + (far ? GT_MOD_WHEEL_FAR : GT_MOD_WHEEL), GT_M_PROPS, GT_LOD_ALL);
-    float hub[4], rub[4], p[4][3];
-    int n = far ? 6 : 8, k;
-    props_uv(PR_HUB, hub);
-    props_uv(PR_RUBBER, rub);
-    for (k = 0; k < n && !far; k++) {
-        float a0 = 2 * GT_PI * k / n, a1 = 2 * GT_PI * (k + 1) / n;
-        float uv[4][2] = { { rub[0], rub[3] }, { rub[2], rub[3] }, { rub[2], rub[1] }, { rub[0], rub[1] } };
-        int base = b->nv, j;
-        v3(p[0], cosf(a0), sinf(a0), -0.31f);
-        v3(p[1], cosf(a1), sinf(a1), -0.31f);
-        v3(p[2], cosf(a1), sinf(a1), 0.31f);
-        v3(p[3], cosf(a0), sinf(a0), 0.31f);
-        gquad(b, p[0], p[1], p[2], p[3], (const float (*)[2])uv, 0xFFFFFFu, -1);
-        /* smooth: each corner's normal radial */
-        for (j = 0; j < 4; j++) {
-            float a = (j == 0 || j == 3) ? a0 : a1;
-            v3(b->v[base + j].n, cosf(a), sinf(a), 0);
-        }
-    }
-    {
-        int f = b->nv;
-        float nm[3] = { 0, 0, 1 };
-        for (k = 0; k < n; k++) {
-            float a = 2 * GT_PI * k / n, q[3];
-            v3(q, cosf(a), sinf(a), 0.31f);
-            gv(b, q, nm, 0xFFFFFFu, lerpf(hub[0], hub[2], 0.5f + 0.5f * cosf(a)), lerpf(hub[1], hub[3], 0.5f - 0.5f * sinf(a)));
-        }
-        for (k = 1; k + 1 < n; k++)
-            gtri(b, f, f + k, f + k + 1);
-    }
-    for (k = 0; k < b->nv; k++)
-        b->v[k].alpha = 255;
 }
 
 /* ---- The pack ------------------------------------------------------------------------------------------------ */
@@ -1549,6 +1665,8 @@ static void put_vtx(gt_vtx *o, const gvert *v)
     memcpy(o->uv1, v->uv1, 8);
 }
 
+static gt_model models[GT_MODELS];
+
 static int write_pack(const char *path, const uint8_t *sunvis)
 {
     pakw *w = pakw_new(1, GT_VERSION);
@@ -1557,8 +1675,9 @@ static int write_pack(const char *path, const uint8_t *sunvis)
     gt_batch *bt;
     gt_vtx *vx;
     uint16_t *ix;
+    gt_sprite spr[GT_SPRITES];
     size_t nv = 0, ni = 0, i, k;
-    int c, nb = 0;
+    int c, nb = 0, ntri[GT_M_COUNT];
     merge_lods();
     qsort(batches, (size_t)nbatches, sizeof *batches, cmp_batch);
     for (i = 0; i < (size_t)nbatches; i++) {
@@ -1570,6 +1689,7 @@ static int write_pack(const char *path, const uint8_t *sunvis)
     ix = (uint16_t *)calloc(ni, sizeof *ix);
     nv = ni = 0;
     memset(cells, 0, sizeof cells);
+    memset(ntri, 0, sizeof ntri);
     for (c = 0; c < ALLCELLS; c++) {
         cells[c].page = (int16_t)(c < PAGED ? c : -1);
         cells[c].first_batch = (uint32_t)nb;
@@ -1585,6 +1705,8 @@ static int write_pack(const char *path, const uint8_t *sunvis)
             bt[nb].nverts = (uint32_t)b->nv;
             bt[nb].first_index = (uint32_t)ni;
             bt[nb].nindices = (uint32_t)b->ni;
+            if (b->lod != GT_LOD_NEAR)
+                ntri[b->mat] += b->ni / 3;
             for (k = 0; k < (size_t)b->nv; k++) {
                 int j;
                 put_vtx(&vx[nv + k], &b->v[k]);
@@ -1615,6 +1737,7 @@ static int write_pack(const char *path, const uint8_t *sunvis)
             memcpy(ix + ni, b->ix, (size_t)b->ni * 2);
             nv += (size_t)b->nv;
             ni += (size_t)b->ni;
+            printf("towngen: model %d: %d vertices, %d triangles\n", c, b->nv, b->ni / 3);
         }
     memset(&h, 0, sizeof h);
     h.version = GT_VERSION;
@@ -1625,9 +1748,13 @@ static int write_pack(const char *path, const uint8_t *sunvis)
     h.nimages = (uint32_t)nimages;
     h.first_page = GT_T_COUNT;
     h.nlamps = (uint32_t)nlamps_out;
-    h.fog_rgb[0] = 0.94f, h.fog_rgb[1] = 0.74f, h.fog_rgb[2] = 0.64f;
+    gt_horizon(1.0f, h.fog_rgb);
     h.sun_px[0] = GT_SUN_X, h.sun_px[1] = GT_SUN_Y, h.sun_px[2] = GT_SUN_Z;
-    h.sky_cell = SKY;
+    h.sky_cell = SKY0;
+    h.nsky = NSKY;
+    h.ninsts = (uint32_t)ninsts;
+    memcpy(h.mill, land_mill, sizeof h.mill);
+    sprites_get(spr);
     pakw_section(w, GT_SEC_HEAD, &h, sizeof h);
     pakw_section(w, GT_SEC_CELLS, cells, (uint32_t)sizeof cells);
     pakw_section(w, GT_SEC_BATCHES, bt, (uint32_t)(nb * sizeof *bt));
@@ -1654,13 +1781,18 @@ static int write_pack(const char *path, const uint8_t *sunvis)
             off += sz;
         }
         pakw_section(w, GT_SEC_IMAGES, blob, (uint32_t)total);
+        printf("towngen: %d images, %lu bytes\n", nimages, (unsigned long)total);
         free(blob);
     }
     pakw_section(w, GT_SEC_LAMPS, lamps_out, (uint32_t)(nlamps_out * sizeof(gt_lamp)));
     pakw_section(w, GT_SEC_MODELS, models, (uint32_t)sizeof models);
     pakw_section(w, GT_SEC_SUNVIS, sunvis, GT_SV_N * GT_SV_N);
-    printf("towngen: %d cells, %d batches, %lu vertices, %lu triangles, %d images, %d lamps\n", ALLCELLS, nb,
-           (unsigned long)nv, (unsigned long)(ni / 3), nimages, nlamps_out);
+    pakw_section(w, GT_SEC_INSTS, insts, (uint32_t)(ninsts * sizeof *insts));
+    pakw_section(w, GT_SEC_SPRITES, spr, (uint32_t)sizeof spr);
+    printf("towngen: %d cells, %d batches, %lu vertices, %lu triangles, %d images, %d lamps, %d instances\n", ALLCELLS,
+           nb, (unsigned long)nv, (unsigned long)(ni / 3), nimages, nlamps_out, ninsts);
+    for (c = 0; c < GT_M_COUNT; c++)
+        printf("towngen: material %d: %d triangles (all and far)\n", c, ntri[c]);
     free(bt);
     free(vx);
     free(ix);
@@ -1678,23 +1810,13 @@ int main(int argc, char **argv)
     R.s = 20261209u;
     bake_ground_h = ground_h;
     paint_textures();
-    /* the ground charts: a cell's whole ground on one, a page per cell (the inner ones share it with walls) */
-    for (c = 0; c < PAGED; c++) {
-        /* the strips round the ring road: N, E, S, W; their lightmaps a metre a texel or so */
-        static const float strip[4][4] = { { -EDGE, -EDGE, 2 * EDGE, EDGE - 78 }, { 78, -78, EDGE - 78, 156 },
-                                           { -EDGE, 78, 2 * EDGE, EDGE - 78 }, { -EDGE, -78, EDGE - 78, 156 } };
+    /* the inner cells' ground charts: a cell's whole ground on one, sharing its page with its walls (the strips'
+     * and the farmland's are gtland.c's) */
+    for (c = 0; c < INNER; c++) {
         float o[3], s[3] = { 1, 0, 0 }, t[3] = { 0, 0, 1 }, n[3] = { 0, 1, 0 };
-        if (c < INNER) {
-            v3(o, -78 + GT_PITCH * (c % 3), 0, -78 + GT_PITCH * (c / 3));
-            ground_chart[c] = chart_new(c, o, s, t, n, GT_PITCH, GT_PITCH);
-            page_w[c] = page_h[c] = 256;
-        } else {
-            const float *q = strip[c - STRIP0];
-            v3(o, q[0], 0, q[1]);
-            ground_chart[c] = chart_new(c, o, s, t, n, q[2], q[3]);
-            page_w[c] = q[2] > q[3] ? 256 : 64;
-            page_h[c] = q[2] > q[3] ? 64 : 256;
-        }
+        v3(o, -78 + GT_PITCH * (c % 3), 0, -78 + GT_PITCH * (c / 3));
+        ground_chart[c] = chart_new(c, o, s, t, n, GT_PITCH, GT_PITCH);
+        page_w[c] = page_h[c] = 256;
         charts[ground_chart[c]].ground = 1;
     }
     build_roads();
@@ -1743,19 +1865,14 @@ int main(int argc, char **argv)
         for (k = 0; k < (int)(sizeof lp / sizeof lp[0]); k++)
             lamp(lp[k][0], lp[k][1]);
     }
-    outskirts();
-    far_land();
+    land_build(STRIP0, LAND0, FAR0);
     build_sky();
-    build_car(0);
-    build_car(1);
-    build_bus(0);
-    build_bus(1);
-    build_wheel(0);
-    build_wheel(1);
+    models_build(models);
     charts_pack(PAGED);
     bake_init();
     bake_pages(PAGED);
     bake_vertices();
+    bake_insts(insts, ninsts);
     bake_sunvis(sunvis);
     if (write_pack(argv[1], sunvis) != 0)
         return 1;

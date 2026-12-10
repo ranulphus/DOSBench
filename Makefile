@@ -202,7 +202,8 @@ glbench: check-deps-glbench
 
 # GTOWN's content (src/glbench/gtown.h, tools/gen/): made, lit and packed on the host, deterministic; GTOWN.PAK
 # goes beside GLBENCH.EXE (DGK_DATA_DIR off DOS).
-TOWNGEN_SRCS := tools/gen/towngen.c tools/gen/gtmesh.c tools/gen/gtpaint.c tools/gen/gtbake.c
+TOWNGEN_SRCS := tools/gen/towngen.c tools/gen/gtmesh.c tools/gen/gtpaint.c tools/gen/gtbake.c tools/gen/gtland.c \
+                tools/gen/gtmodel.c
 build/tools/towngen: $(TOWNGEN_SRCS) tools/gen/gt.h src/glbench/gtown.h $(DGK)/tools/pakw.c $(DGK)/src/base.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  CC      $@"

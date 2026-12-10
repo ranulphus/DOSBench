@@ -290,14 +290,18 @@ static void paint_roof(void)
 }
 
 /* ---- Facades ------------------------------------------------------------------------------------------------
- * A cell is 64 x 128: a bay 3.3 m across and two storeys (6.6 m) up; row 0 its top. Positions below are in
- * metres from the bay's bottom left (u across, h up), so the painter and the baker's windows agree. */
-#define CW 64
-#define CH 128
+ * The atlases are 512 x 512: cells of 128 x 256, a bay 3.3 m across and two storeys (6.6 m) up (2.6 cm a texel);
+ * row 0 their top. The house atlas's gables are 256 x 128 each in its lower right quarter. Positions below are
+ * in metres from the bay's bottom left (u across, h up), so the painter and the baker's windows agree. */
+#define AT 512                          /* the atlases' size */
+#define CW 128
+#define CH 256
 #define BAY_W 3.3f
 #define BAY_H 6.6f
-#define PXM (CW / BAY_W)                /* pixels a metre */
-#define GABLE_PX 30                     /* a house gable's height in its cell (towngen.c's gable_uv) */
+#define PXM (CW / BAY_W)                /* pixels a metre: 38.8 */
+#define K (PXM / 19.4f)                 /* the old atlas's pixels to these */
+#define GW 256                          /* a gable's picture: its base across, its rise up */
+#define GH 128
 
 static float cx_of(int cell) { return (float)(cell % 4) * CW; }
 static float cy_of(int cell) { return (float)(cell / 4) * CH; }
@@ -306,260 +310,433 @@ static float Y(int cell, float h) { return cy_of(cell) + CH - h * PXM; }
 
 typedef struct winspec { float u0, h0, u1, h1; } winspec;
 /* the windows of each kind of cell: ground floor first */
-static const winspec W_GROUND = { 0.65f, 0.95f, 2.65f, 2.65f }, W_UPPER = { 0.75f, 4.05f, 2.55f, 5.75f };
-static const winspec W_DOOR_UP = { 0.85f, 4.05f, 2.45f, 5.75f }, W_SIDE = { 1.20f, 4.30f, 2.10f, 5.40f };
+static const winspec W_GROUND = { 0.62f, 0.95f, 2.68f, 2.70f }, W_UPPER = { 0.72f, 4.00f, 2.58f, 5.80f };
+static const winspec W_DOOR_UP = { 0.85f, 4.00f, 2.45f, 5.80f }, W_SIDE = { 1.05f, 4.10f, 2.25f, 5.60f };
+static const winspec W_SIDE_LOW = { 1.05f, 1.10f, 2.25f, 2.55f };
 static const winspec W_SHOP = { 0.25f, 0.55f, 3.05f, 2.75f }, W_SHOPDOOR = { 0.85f, 0.0f, 2.45f, 2.45f };
 static const winspec W_CHURCH = { 0.95f, 1.30f, 2.35f, 5.30f };
+static const winspec W_DOOR = { 0.92f, 0.0f, 2.38f, 2.62f };
+#define SHUTTER 0.42f                   /* a shutter's width beside a plaster house's window */
+
+/* a window's record: its glass (the glow) and what keeps its own colours round it (frame, sill, lintel, shutters,
+ * a window box) */
+static void win_rec(cell_win *o, const winspec *w, int shutters, int lintel, int box, int door)
+{
+    float side = shutters ? SHUTTER + 0.13f : 0.21f, below = door ? 0 : box ? 0.42f : 0.27f;
+    float above = door ? 0.60f : lintel ? 0.34f : 0.16f;
+    o->gu0 = w->u0 / BAY_W, o->gu1 = w->u1 / BAY_W, o->gv0 = w->h0 / BAY_H, o->gv1 = w->h1 / BAY_H;
+    if (door)
+        side = 0.16f;
+    o->u0 = (w->u0 - side) / BAY_W, o->u1 = (w->u1 + side) / BAY_W;
+    o->v0 = fmaxf(w->h0 - below, 0) / BAY_H, o->v1 = (w->h1 + above) / BAY_H;
+    o->ground = w->h0 < 3.0f;
+    o->lit_ok = !door;
+}
 
 int cell_windows(int atlas, int cell, cell_win *out)
 {
-    const winspec *w[2] = { NULL, NULL };
-    int n = 0, k;
+    int n = 0;
     if (atlas == GT_T_HOUSE)
         switch (cell) {
-        case HC_PLASTER_WIN: case HC_BRICK_WIN: w[0] = &W_GROUND; w[1] = &W_UPPER; break;
-        case HC_PLASTER_DOOR: case HC_BRICK_DOOR: w[0] = &W_DOOR_UP; break;
-        case HC_PLASTER_SIDE: case HC_BRICK_SIDE: w[0] = &W_SIDE; break;
+        case HC_PLASTER_WIN:
+            win_rec(&out[n++], &W_GROUND, 1, 1, 0, 0);
+            win_rec(&out[n++], &W_UPPER, 1, 1, 1, 0);
+            break;
+        case HC_BRICK_WIN:
+            win_rec(&out[n++], &W_GROUND, 0, 1, 0, 0);
+            win_rec(&out[n++], &W_UPPER, 0, 1, 0, 0);
+            break;
+        case HC_PLASTER_DOOR: case HC_BRICK_DOOR:
+            win_rec(&out[n++], &W_DOOR_UP, 0, 1, cell == HC_PLASTER_DOOR, 0);
+            win_rec(&out[n++], &W_DOOR, 0, 1, 0, 1);
+            break;
+        case HC_PLASTER_SIDE: case HC_BRICK_SIDE:
+            win_rec(&out[n++], &W_SIDE, 0, 1, 0, 0);
+            win_rec(&out[n++], &W_SIDE_LOW, 0, 1, 0, 0);
+            break;
         default: break;
         }
     else
         switch (cell) {
-        case CC_SHOP_WIN: w[0] = &W_SHOP; w[1] = &W_UPPER; break;
-        case CC_SHOP_DOOR: w[0] = &W_SHOPDOOR; w[1] = &W_DOOR_UP; break;
-        case CC_CHURCH_WIN: w[0] = &W_CHURCH; break;
-        case CC_SHOP_SIDE: w[0] = &W_SIDE; break;
+        case CC_SHOP_WIN:
+            win_rec(&out[n], &W_SHOP, 0, 0, 0, 0);
+            out[n].v0 = 0, out[n].u0 = (W_SHOP.u0 - 0.2f) / BAY_W, out[n].u1 = (W_SHOP.u1 + 0.2f) / BAY_W, n++;
+            win_rec(&out[n++], &W_UPPER, 0, 1, 1, 0);
+            break;
+        case CC_SHOP_DOOR:
+            win_rec(&out[n], &W_SHOPDOOR, 0, 0, 0, 0);
+            out[n].u0 = (W_SHOPDOOR.u0 - 0.2f) / BAY_W, out[n].u1 = (W_SHOPDOOR.u1 + 0.2f) / BAY_W, n++;
+            win_rec(&out[n++], &W_DOOR_UP, 0, 1, 1, 0);
+            break;
+        case CC_CHURCH_WIN:
+            win_rec(&out[n++], &W_CHURCH, 0, 0, 0, 0);
+            break;
+        case CC_SHOP_SIDE:
+            win_rec(&out[n++], &W_SIDE, 0, 1, 0, 0);
+            break;
         default: break;
-        }
-    for (k = 0; k < 2; k++)
-        if (w[k]) {
-            out[n].u0 = w[k]->u0 / BAY_W;
-            out[n].u1 = w[k]->u1 / BAY_W;
-            out[n].v0 = w[k]->h0 / BAY_H;
-            out[n].v1 = w[k]->h1 / BAY_H;
-            out[n].ground = w[k]->h0 < 3.0f;
-            n++;
         }
     return n;
 }
 
-void cell_uv(int cell, float uv[4])
+void gable_window(int cell, cell_win *out)
 {
-    /* a half texel in from the cell's edges: no neighbour bleeds in at the full size */
-    uv[0] = (cx_of(cell) + 0.5f) / 256.0f;
-    uv[2] = (cx_of(cell) + CW - 0.5f) / 256.0f;
-    uv[1] = (cy_of(cell) + 0.5f) / 256.0f;
-    uv[3] = (cy_of(cell) + CH - 0.5f) / 256.0f;
+    out->gu0 = 0.5f - 0.072f;
+    out->gu1 = 0.5f + 0.072f;
+    out->gv0 = 0.10f;
+    out->gv1 = cell == HC_BRICK_GABLE ? 0.42f : 0.46f;
+    out->u0 = out->gu0 - 0.035f, out->u1 = out->gu1 + 0.035f;
+    out->v0 = out->gv0 - 0.06f, out->v1 = out->gv1 + (cell == HC_BRICK_GABLE ? 0.04f : 0.10f);
+    out->ground = 0;
+    out->lit_ok = 1;
 }
 
-static void plaster(canvas *c, int cell, uint32_t base_rgb, uint32_t plinth_rgb)
+void cell_uv(int atlas, int cell, float uv[4])
+{
+    float x0, y0, x1, y1;
+    if (atlas == GT_T_HOUSE && (cell == HC_PLASTER_GABLE || cell == HC_BRICK_GABLE)) {
+        x0 = 256, x1 = 512, y0 = cell == HC_PLASTER_GABLE ? 256.0f : 384.0f, y1 = y0 + GH;
+    } else {
+        x0 = cx_of(cell), x1 = x0 + CW, y0 = cy_of(cell), y1 = y0 + CH;
+    }
+    /* a half texel in from the cell's edges: no neighbour bleeds in at the full size */
+    uv[0] = (x0 + 0.5f) / AT;
+    uv[2] = (x1 - 0.5f) / AT;
+    uv[1] = (y0 + 0.5f) / AT;
+    uv[3] = (y1 - 0.5f) / AT;
+}
+
+static void plaster_rect(canvas *c, int x0, int y0, int x1, int y1, uint32_t base_rgb, uint32_t plinth_rgb, int floors)
 {
     int x, y, k;
     float b[3], pl[3];
     col3(base_rgb, b);
     col3(plinth_rgb, pl);
-    for (y = (int)cy_of(cell); y < (int)cy_of(cell) + CH; y++)
-        for (x = (int)cx_of(cell); x < (int)cx_of(cell) + CW; x++) {
-            float *p = px(c, x, y), h = (cy_of(cell) + CH - (y + 0.5f)) / PXM;
-            float n = fbm((float)x, (float)y, 256, 16, 2, 81);
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            float *p = px(c, x, y), h = (y1 - (y + 0.5f)) / PXM;
+            float n = fbm((float)x, (float)y, AT, 32, 3, 81), g = hashf(82, (uint32_t)(y * AT + x));
             for (k = 0; k < 3; k++)
-                p[k] = (h < 0.45f ? pl[k] : b[k]) * (0.97f + 0.05f * n);
-            if (h >= 0.45f && h < 0.52f)
-                shade(c, x, y, 1.05f);          /* the plinth's top */
-            if (fabsf(h - 3.3f) < 0.07f)
-                shade(c, x, y, 1.06f);          /* a string course between the floors */
-            if (fabsf(h - 3.21f) < 0.05f)
+                p[k] = (h < 0.45f ? pl[k] : b[k]) * (0.955f + 0.07f * n + (g < 0.04f ? -0.025f : 0));
+            if (h < 0.45f && fmodf(x + 0.5f, 0.6f * PXM) < 1.2f)
+                shade(c, x, y, 0.86f);          /* the plinth's stones */
+            if (h < 0.45f && fabsf(h - 0.22f) < 0.6f / PXM)
                 shade(c, x, y, 0.88f);
+            if (h >= 0.45f && h < 0.45f + 2.5f / PXM)
+                shade(c, x, y, 1.06f);          /* the plinth's top, lit */
+            if (h >= 0.45f && h < 0.45f + 4.0f / PXM && h >= 0.45f + 2.5f / PXM)
+                shade(c, x, y, 0.92f);
+            if (floors && fabsf(h - 3.32f) < 2.5f / PXM)
+                shade(c, x, y, 1.07f);          /* a string course between the floors */
+            if (floors && fabsf(h - 3.22f) < 1.6f / PXM)
+                shade(c, x, y, 0.86f);
         }
 }
 
-static void brick(canvas *c, int cell)
+static void plaster(canvas *c, int cell, uint32_t base_rgb, uint32_t plinth_rgb)
+{
+    plaster_rect(c, (int)cx_of(cell), (int)cy_of(cell), (int)cx_of(cell) + CW, (int)cy_of(cell) + CH, base_rgb,
+                 plinth_rgb, 1);
+}
+
+/* bricks 31 x 12 cm in mortar, a few darker, a soldier course over the plinth and between the floors */
+static void brick_rect(canvas *c, int x0, int y0, int x1, int y1, int seed)
 {
     int x, y, k;
-    for (y = (int)cy_of(cell); y < (int)cy_of(cell) + CH; y++)
-        for (x = (int)cx_of(cell); x < (int)cx_of(cell) + CW; x++) {
-            int ly = (int)cy_of(cell) + CH - 1 - y, row = ly / 4, lx = x - (int)cx_of(cell) + (row & 1) * 4;
-            int bx = lx % 8, by = ly % 4, id = row * 16 + lx / 8;
-            float *p = px(c, x, y), v[3];
-            float h = (ly + 0.5f) / PXM;
-            uint32_t bc = hashf(91, (uint32_t)(id + cell * 1000)) < 0.15f ? 0xA8503Cu
-                        : hashf(92, (uint32_t)(id + cell * 1000)) < 0.2f ? 0xC4704Eu : 0xB86046u;
-            col3(bc, v);
-            if (bx == 7 || by == 3) {
-                col3(0xE2D6C6u, v);             /* mortar */
-            } else if (by == 0)
-                for (k = 0; k < 3; k++) v[k] *= 1.08f;
+    const float bw = 0.31f * PXM, bh = 0.12f * PXM;
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            float h = (y1 - (y + 0.5f)) / PXM, ly = (y1 - (y + 0.5f)), lx;
+            int row = (int)floorf(ly / bh), id;
+            float *p = px(c, x, y), v[3], fx, fy;
+            int soldier = (h > 0.45f && h < 0.45f + 0.30f) || fabsf(h - 3.30f) < 0.15f;
+            lx = (x - x0 + 0.5f) + ((row & 1) ? bw * 0.5f : 0);
+            if (soldier) {              /* bricks on end */
+                float sw = bh * 0.9f;
+                fx = fmodf(x - x0 + 0.5f, sw);
+                fy = 0.5f;
+                id = (int)floorf((x - x0) / sw) + (h > 2 ? 5000 : 3000);
+                fx = fx / sw, fy = 0.5f;
+            } else {
+                fx = fmodf(lx, bw) / bw;
+                fy = fmodf(ly, bh) / bh;
+                id = row * 64 + (int)floorf(lx / bw);
+            }
+            {
+                float r = hashf(91, (uint32_t)(id + seed * 7919)), r2 = hashf(92, (uint32_t)(id + seed * 7919));
+                uint32_t bc = r < 0.12f ? 0x9A4634u : r2 < 0.22f ? 0xC8744Eu : r2 > 0.85f ? 0xB05A40u : 0xBC6448u;
+                col3(bc, v);
+            }
+            if ((!soldier && (fx < 0.045f || fy < 0.11f)) || (soldier && (fmodf(x - x0 + 0.5f, bh * 0.9f) < 1.0f))) {
+                col3(0xE2D8C8u, v);     /* mortar */
+            } else {
+                float t = 0.94f + 0.10f * vnoise(x * 0.3f, y * 0.3f, 64, 93);
+                if (!soldier && fy > 0.82f)
+                    t *= 1.07f;         /* each brick's top edge catches the light */
+                for (k = 0; k < 3; k++) v[k] *= t;
+            }
             if (h < 0.45f)
-                for (k = 0; k < 3; k++) v[k] *= 0.82f;   /* a darker plinth */
+                for (k = 0; k < 3; k++) v[k] *= 0.80f;     /* a darker plinth */
             for (k = 0; k < 3; k++)
                 p[k] = v[k];
         }
 }
 
-/* A window: white frame outlined in dark, warm glass (the lightmap makes it glow or not), white glazing bars,
- * curtains, a sill, and shutters for the plaster houses. */
-static void window(canvas *c, int cell, const winspec *w, uint32_t curtain, int shutters, int bars)
+static void brick(canvas *c, int cell)
 {
-    float x0 = X(cell, w->u0), x1 = X(cell, w->u1), y0 = Y(cell, w->h1), y1 = Y(cell, w->h0);
-    int x, y, k;
-    float g0[3], g1[3];
-    if (shutters) {
-        rrect(c, x0 - 9, y0, x0 - 1, y1, 1, 0x3E8A6Au);
-        rrect(c, x1 + 1, y0, x1 + 9, y1, 1, 0x3E8A6Au);
-        for (y = (int)y0 + 2; y < (int)y1; y += 3) {
-            for (x = (int)x0 - 8; x < (int)x0 - 2; x++) shade(c, x, y, 0.82f);
-            for (x = (int)x1 + 2; x < (int)x1 + 8; x++) shade(c, x, y, 0.82f);
-        }
-    }
-    rrect(c, x0 - 2.5f, y0 - 2.5f, x1 + 2.5f, y1 + 2.5f, 1.5f, 0x3A3E4Cu);   /* outline */
-    rrect(c, x0 - 1.5f, y0 - 1.5f, x1 + 1.5f, y1 + 1.5f, 1.0f, 0xFAF8F2u);   /* frame */
-    col3(0xFFE7A6u, g0);
-    col3(0xFFC46Au, g1);
-    for (y = (int)y0 + 1; y < (int)y1 - 1; y++)
-        for (x = (int)x0 + 1; x < (int)x1 - 1; x++) {
-            float t = (y - y0) / (y1 - y0), g[3];
-            for (k = 0; k < 3; k++)
-                g[k] = lerpf(g0[k], g1[k], t);
-            over(c, x, y, g, 1);
-        }
-    if (curtain) {
-        float cc[3];
-        col3(curtain, cc);
-        for (y = (int)y0 + 1; y < (int)y1 - 1; y++)
-            for (x = (int)x0 + 1; x < (int)x1 - 1; x++) {
-                float fx = (x + 0.5f - x0) / (x1 - x0), sway = 0.03f * sinf((y - y0) * 0.9f);
-                if (fx < 0.18f + sway || fx > 0.82f - sway)
-                    over(c, x, y, cc, 0.9f);
-            }
-    }
-    if (bars) {
-        float mx = 0.5f * (x0 + x1), my = y0 + 0.42f * (y1 - y0);
-        rect(c, (int)(mx - 1), (int)y0, (int)(mx + 1), (int)y1, 0xFAF8F2u);
-        rect(c, (int)x0, (int)(my - 1), (int)x1, (int)(my + 1), 0xFAF8F2u);
-    }
-    rrect(c, x0 - 3.5f, y1 + 1, x1 + 3.5f, y1 + 4, 1, 0xF4F2EAu);             /* the sill */
-    for (x = (int)x0 - 3; x < (int)x1 + 4; x++)
-        shade(c, x, (int)y1 + 4, 0.75f);
+    brick_rect(c, (int)cx_of(cell), (int)cy_of(cell), (int)cx_of(cell) + CW, (int)cy_of(cell) + CH, cell);
 }
 
-static void door(canvas *c, int cell, uint32_t rgb)
+/* A window from (x0, y0) to (x1, y1) in pixels: stone lintel or brick arch, a white frame outlined in dark,
+ * glass with the sky in it, glazing bars, curtains, a stone sill and its shadow; shutters, a window box. */
+typedef struct winstyle { uint32_t curtain, shutter; int panes_x, panes_y, lintel, box; uint32_t box_flowers; } winstyle;
+
+static void window_px(canvas *c, float x0, float y0, float x1, float y1, const winstyle *st)
 {
-    float x0 = X(cell, 0.95f), x1 = X(cell, 2.35f), y0 = Y(cell, 2.55f), y1 = Y(cell, 0.0f);
-    int k;
-    rrect(c, x0 - 3, y0 - 3, x1 + 3, y1, 2, 0x3A3E4Cu);
-    rrect(c, x0 - 2, y0 - 2, x1 + 2, y1, 1.5f, 0xFAF8F2u);
-    rrect(c, x0, y0 + 9, x1, y1, 0.5f, rgb);                                   /* the door */
-    rrect(c, x0 + 1, y0, x1 - 1, y0 + 8, 0.5f, 0xFFD98Au);                     /* a fanlight */
-    rect(c, (int)(0.5f * (x0 + x1)), (int)y0, (int)(0.5f * (x0 + x1)) + 1, (int)y0 + 8, 0xFAF8F2u);
-    for (k = 0; k < 2; k++) {                                                   /* panels */
-        float py0 = y0 + 13 + k * 13;
-        rrect(c, x0 + 3, py0, 0.5f * (x0 + x1) - 1.5f, py0 + 10, 1, rgb_scale(rgb, 1.18f));
-        rrect(c, 0.5f * (x0 + x1) + 1.5f, py0, x1 - 3, py0 + 10, 1, rgb_scale(rgb, 1.18f));
+    int x, y, k;
+    float g0[3], g1[3], fr = 4.0f, o = 1.5f;
+    if (st->shutter) {                  /* louvred shutters, open */
+        float sw = SHUTTER * PXM;
+        uint32_t sc = st->shutter;
+        rrect(c, x0 - fr - sw, y0 - fr, x0 - fr - 1, y1 + fr, 1.5f, rgb_scale(sc, 0.7f));
+        rrect(c, x1 + fr + 1, y0 - fr, x1 + fr + sw, y1 + fr, 1.5f, rgb_scale(sc, 0.7f));
+        rrect(c, x0 - fr - sw + 1.5f, y0 - fr + 1.5f, x0 - fr - 2.5f, y1 + fr - 1.5f, 1, sc);
+        rrect(c, x1 + fr + 2.5f, y0 - fr + 1.5f, x1 + fr + sw - 1.5f, y1 + fr - 1.5f, 1, sc);
+        for (y = (int)(y0 - fr + 4); y < (int)(y1 + fr - 3); y += 4)
+            for (x = 0; x < (int)sw - 4; x++) {
+                shade(c, (int)(x0 - fr - sw + 2.5f) + x, y, 0.72f);
+                shade(c, (int)(x1 + fr + 2.5f) + x, y, 0.72f);
+                shade(c, (int)(x0 - fr - sw + 2.5f) + x, y + 1, 1.12f);
+                shade(c, (int)(x1 + fr + 2.5f) + x, y + 1, 1.12f);
+            }
     }
-    disc(c, x1 - 4, y0 + 30, 1.4f, 0xFFD24Au, 1);                              /* the knob */
-    rrect(c, x0 - 5, y1 - 2, x1 + 5, y1 + 1, 0.5f, 0xD8D2C8u);                 /* the step */
+    if (st->lintel == 1) {              /* a stone lintel with a keystone */
+        rrect(c, x0 - fr - 4, y0 - fr - 9, x1 + fr + 4, y0 - fr + 1, 1, 0xE8E0D0u);
+        rrect(c, x0 - fr - 4, y0 - fr - 2, x1 + fr + 4, y0 - fr + 1, 0.5f, 0xC8BEAEu);
+        rrect(c, 0.5f * (x0 + x1) - 5, y0 - fr - 12, 0.5f * (x0 + x1) + 5, y0 - fr + 1, 1, 0xF2ECE0u);
+    } else if (st->lintel == 2) {       /* a brick arch: bricks on end */
+        float cxp = 0.5f * (x0 + x1);
+        for (x = (int)(x0 - fr - 3); x < (int)(x1 + fr + 3); x++) {
+            float t = (x - cxp) / (0.5f * (x1 - x0) + fr + 3), top = y0 - fr - 9 + 4 * t * t;
+            for (y = (int)top; y < (int)(y0 - fr + 1); y++) {
+                float v[3];
+                col3(((int)(x - x0) / 5) & 1 ? 0xA84E38u : 0xB85C42u, v);
+                if (((int)(x - x0)) % 5 == 0)
+                    col3(0xDCD0BEu, v);
+                over(c, x, y, v, 1);
+            }
+        }
+    }
+    rrect(c, x0 - fr - o, y0 - fr - o, x1 + fr + o, y1 + fr + o, 2.5f, 0x3A3E4Cu);   /* outline */
+    rrect(c, x0 - fr, y0 - fr, x1 + fr, y1 + fr, 2.0f, 0xFAF8F2u);                    /* frame */
+    for (y = (int)(y0 - fr); y < (int)(y0 - fr + 1.5f); y++)
+        for (x = (int)(x0 - fr); x < (int)(x1 + fr); x++)
+            shade(c, x, y, 1.04f);
+    col3(0xFFEBB8u, g0);                /* warm glass, lighter at the top: the lightmap makes it glow or not */
+    col3(0xF4C078u, g1);
+    for (y = (int)y0; y < (int)y1; y++)
+        for (x = (int)x0; x < (int)x1; x++) {
+            float t = (y - y0) / (y1 - y0), g[3], s = (x - x0) + (y - y0) * 0.7f;
+            for (k = 0; k < 3; k++)
+                g[k] = lerpf(g0[k], g1[k], t);
+            if (fmodf(s, 40.0f) < 5.0f)                  /* a streak of reflection */
+                for (k = 0; k < 3; k++) g[k] = lerpf(g[k], 1.0f, 0.35f);
+            if (y < y0 + 2)
+                for (k = 0; k < 3; k++) g[k] *= 0.8f;    /* the frame's shadow on the glass */
+            over(c, x, y, g, 1);
+        }
+    if (st->curtain) {
+        float cc[3];
+        col3(st->curtain, cc);
+        for (y = (int)y0; y < (int)y1; y++)
+            for (x = (int)x0; x < (int)x1; x++) {
+                float fx = (x + 0.5f - x0) / (x1 - x0), fy = (y + 0.5f - y0) / (y1 - y0);
+                float sway = 0.04f * sinf((y - y0) * 0.5f) + 0.10f * fy * fy, fold = 0.88f + 0.12f * sinf(x * 1.3f);
+                if (fx < 0.16f + sway || fx > 0.84f - sway) {
+                    float v[3] = { cc[0] * fold, cc[1] * fold, cc[2] * fold };
+                    over(c, x, y, v, 0.95f);
+                }
+                if (fy < 0.10f)
+                    over(c, x, y, cc, 0.95f);              /* the pelmet */
+            }
+    }
+    for (k = 1; k < st->panes_x; k++) {     /* glazing bars */
+        float bx = x0 + (x1 - x0) * k / st->panes_x;
+        rrect(c, bx - 1.3f, y0, bx + 1.3f, y1, 0.5f, 0xFAF8F2u);
+    }
+    for (k = 1; k < st->panes_y; k++) {
+        float by = y0 + (y1 - y0) * k / st->panes_y;
+        rrect(c, x0, by - (k == 1 && st->panes_y == 2 ? 2.2f : 1.2f), x1, by + 1.2f, 0.5f, 0xFAF8F2u);
+    }
+    /* the sill: a stone ledge wider than the frame, lit on top, its shadow under */
+    rrect(c, x0 - fr - 5, y1 + fr - 1, x1 + fr + 5, y1 + fr + 6, 1.0f, 0xF6F2E8u);
+    for (x = (int)(x0 - fr - 5); x < (int)(x1 + fr + 5); x++) {
+        shade(c, x, (int)(y1 + fr - 1), 1.05f);
+        for (y = 0; y < 4; y++)
+            shade(c, x, (int)(y1 + fr + 6) + y, 0.70f + 0.07f * y);
+    }
+    if (st->box) {                      /* a window box of flowers */
+        rrect(c, x0 - fr, y1 + fr + 6, x1 + fr, y1 + fr + 15, 1, 0x7A5236u);
+        for (k = 0; k < (int)(x1 - x0) / 3; k++) {
+            static const uint32_t fl[4] = { 0xFF4A64u, 0xFF9AC8u, 0xFFFFFFu, 0xFFD02Au };
+            float fx = x0 - fr + 2 + k * 3.2f + 1.5f * hashf(95, (uint32_t)(k + (int)x0)), fy = y1 + fr + 5 - 3 * hashf(96, (uint32_t)k);
+            disc(c, fx, fy + 2, 2.6f, 0x3E8A3Au, 1);
+            disc(c, fx, fy, 1.6f, st->box_flowers ? st->box_flowers : fl[k % 4], 1);
+        }
+    }
+}
+
+static void window(canvas *c, int cell, const winspec *w, const winstyle *st)
+{
+    window_px(c, X(cell, w->u0), Y(cell, w->h1), X(cell, w->u1), Y(cell, w->h0), st);
+}
+
+static void door(canvas *c, int cell, uint32_t rgb, int lintel)
+{
+    float x0 = X(cell, W_DOOR.u0 + 0.1f), x1 = X(cell, W_DOOR.u1 - 0.1f), y0 = Y(cell, 2.50f), y1 = Y(cell, 0.0f);
+    float mx = 0.5f * (x0 + x1);
+    int k;
+    if (lintel == 1)
+        rrect(c, x0 - 10, y0 - 22, x1 + 10, y0 - 10, 1.5f, 0xE8E0D0u);
+    rrect(c, x0 - 7, y0 - 22, x1 + 7, y1, 2, 0x3A3E4Cu);
+    rrect(c, x0 - 5.5f, y0 - 20.5f, x1 + 5.5f, y1, 1.5f, 0xFAF8F2u);
+    rrect(c, x0, y0 - 16, x1, y0 - 3, 6, 0xFFDC90u);                                  /* the fanlight */
+    for (k = -2; k <= 2; k++) {
+        float a = k * 0.45f;
+        rrect(c, mx + sinf(a) * 1 - 0.8f, y0 - 15 + fabsf(sinf(a)) * 3, mx + sinf(a) * 10 + 0.8f, y0 - 3, 0.3f, 0xFAF8F2u);
+    }
+    rrect(c, x0, y0, x1, y1, 1, rgb);                                                  /* the door */
+    for (k = 0; k < 3; k++) {                                                          /* panels */
+        float py0 = y0 + 5 + k * 22, py1 = py0 + (k == 2 ? 26 : 17);
+        rrect(c, x0 + 5, py0, mx - 2.5f, py1, 1.5f, rgb_scale(rgb, 0.78f));
+        rrect(c, x0 + 6, py0 + 1, mx - 3.5f, py1 - 1, 1.5f, rgb_scale(rgb, 1.15f));
+        rrect(c, mx + 2.5f, py0, x1 - 5, py1, 1.5f, rgb_scale(rgb, 0.78f));
+        rrect(c, mx + 3.5f, py0 + 1, x1 - 6, py1 - 1, 1.5f, rgb_scale(rgb, 1.15f));
+    }
+    disc(c, x1 - 7, y0 + 50, 2.4f, 0xFFD24Au, 1);                                     /* the knob */
+    rrect(c, mx - 6, y0 + 30, mx + 6, y0 + 33, 1, 0xFFD24Au);                          /* the letterbox */
+    rrect(c, x0 - 10, y1 - 4, x1 + 10, y1 + 1, 0.5f, 0xD8D2C8u);                       /* the step */
+}
+
+/* a gable's picture (GW x GH, its triangle base the bottom edge, apex top middle): plaster with a window, or
+ * plaster framed in dark timber with a window between the timbers */
+static void gable(canvas *c, int which, int timber)
+{
+    float gx0 = 256, gy0 = which ? 384.0f : 256.0f;
+    cell_win w;
+    winstyle st = { 0x4A78C8u, 0, 2, 2, 0, 0, 0 };
+    int x, y;
+    plaster_rect(c, (int)gx0, (int)gy0, (int)gx0 + GW, (int)gy0 + GH, timber ? 0xF6EEDCu : 0xF8F2E6u,
+                 timber ? 0xF6EEDCu : 0xF8F2E6u, 0);
+    if (timber)
+        for (y = (int)gy0; y < (int)gy0 + GH; y++)
+            for (x = (int)gx0; x < (int)gx0 + GW; x++) {
+                float u = (x + 0.5f - gx0) / GW, v = (gy0 + GH - (y + 0.5f)) / GH;
+                float pu = 1.0f / GW, pv = 1.0f / GH, edge = 1.0f - 2.0f * fabsf(u - 0.5f);
+                int beam = (v < 6 * pv) ||                                             /* the tie beam */
+                           (fabsf(u - 0.5f) < 3 * pu && v > 0.48f) ||                  /* the king post */
+                           ((fabsf(u - 0.30f) < 2.5f * pu || fabsf(u - 0.70f) < 2.5f * pu) && v < edge) ||
+                           (fabsf((v - 6 * pv) - (u - 0.30f) * 2.0f) < 3.5f * pv && u > 0.30f && u < 0.41f) ||
+                           (fabsf((v - 6 * pv) - (0.70f - u) * 2.0f) < 3.5f * pv && u > 0.59f && u < 0.70f) ||
+                           (v > edge - 6 * pv && v < edge + 1 * pv);                  /* along the roof's edge */
+                if (beam) {
+                    float d[3];
+                    col3(0x5A3A2Au, d);
+                    d[0] *= 0.9f + 0.1f * vnoise(u * 60, v * 8, 64, 97);
+                    over(c, x, y, d, 1);
+                }
+            }
+    gable_window(timber ? HC_BRICK_GABLE : HC_PLASTER_GABLE, &w);
+    st.lintel = timber ? 0 : 1;
+    window_px(c, gx0 + w.gu0 * GW, gy0 + GH - w.gv1 * GH, gx0 + w.gu1 * GW, gy0 + GH - w.gv0 * GH, &st);
 }
 
 static void paint_house_atlas(void)
 {
-    canvas c = cv_new(256, 256, 1, 1, 1, 1);
-    int x, y;
-    plaster(&c, HC_PLASTER_WIN, 0xF8F2E6u, 0xD9CCB8u);
-    window(&c, HC_PLASTER_WIN, &W_GROUND, 0xD0504Au, 1, 1);
-    window(&c, HC_PLASTER_WIN, &W_UPPER, 0x4A78C8u, 1, 1);
-    plaster(&c, HC_PLASTER_DOOR, 0xF8F2E6u, 0xD9CCB8u);
-    door(&c, HC_PLASTER_DOOR, 0x2E5FB0u);
-    window(&c, HC_PLASTER_DOOR, &W_DOOR_UP, 0xD0504Au, 0, 1);
-    disc(&c, X(HC_PLASTER_DOOR, 2.85f), Y(HC_PLASTER_DOOR, 2.2f), 2.2f, 0x30343Au, 1);  /* a door lamp */
-    disc(&c, X(HC_PLASTER_DOOR, 2.85f), Y(HC_PLASTER_DOOR, 2.2f), 1.4f, 0xFFE9A0u, 1);
+    canvas c = cv_new(AT, AT, 1, 1, 1, 1);
+    winstyle ground = { 0xD0504Au, 0x3E8A6Au, 3, 2, 1, 0, 0 }, upper = { 0x4A78C8u, 0x3E8A6Au, 2, 2, 1, 1, 0 };
+    winstyle bground = { 0x3F7F4Fu, 0, 3, 2, 2, 0, 0 }, bupper = { 0xE0A030u, 0, 2, 2, 2, 0, 0 };
+    winstyle side = { 0x4A78C8u, 0, 2, 2, 1, 0, 0 }, bside = { 0xE0A030u, 0, 2, 2, 2, 0, 0 };
+    winstyle dup = { 0xD0504Au, 0, 2, 2, 1, 1, 0xFFFFFFu }, bdup = { 0x3F7F4Fu, 0, 2, 2, 2, 0, 0 };
+    /* plaster is painted near white: the house's paint is in its light (gtbake.c), its windows and doors not */
+    plaster(&c, HC_PLASTER_WIN, 0xFAF6EEu, 0xD9CCB8u);
+    window(&c, HC_PLASTER_WIN, &W_GROUND, &ground);
+    window(&c, HC_PLASTER_WIN, &W_UPPER, &upper);
+    plaster(&c, HC_PLASTER_DOOR, 0xFAF6EEu, 0xD9CCB8u);
+    door(&c, HC_PLASTER_DOOR, 0x2E5FB0u, 1);
+    window(&c, HC_PLASTER_DOOR, &W_DOOR_UP, &dup);
+    disc(&c, X(HC_PLASTER_DOOR, 2.78f), Y(HC_PLASTER_DOOR, 2.25f), 4.4f, 0x30343Au, 1);  /* a door lamp */
+    disc(&c, X(HC_PLASTER_DOOR, 2.78f), Y(HC_PLASTER_DOOR, 2.25f), 2.8f, 0xFFE9A0u, 1);
     brick(&c, HC_BRICK_WIN);
-    window(&c, HC_BRICK_WIN, &W_GROUND, 0x3F7F4Fu, 0, 1);
-    window(&c, HC_BRICK_WIN, &W_UPPER, 0xE0A030u, 0, 1);
+    window(&c, HC_BRICK_WIN, &W_GROUND, &bground);
+    window(&c, HC_BRICK_WIN, &W_UPPER, &bupper);
     brick(&c, HC_BRICK_DOOR);
-    door(&c, HC_BRICK_DOOR, 0x2F7A4Au);
-    window(&c, HC_BRICK_DOOR, &W_DOOR_UP, 0x3F7F4Fu, 0, 1);
-    plaster(&c, HC_PLASTER_SIDE, 0xF8F2E6u, 0xD9CCB8u);
-    window(&c, HC_PLASTER_SIDE, &W_SIDE, 0x4A78C8u, 0, 0);
+    door(&c, HC_BRICK_DOOR, 0x2F7A4Au, 0);
+    window(&c, HC_BRICK_DOOR, &W_DOOR_UP, &bdup);
+    plaster(&c, HC_PLASTER_SIDE, 0xFAF6EEu, 0xD9CCB8u);
+    window(&c, HC_PLASTER_SIDE, &W_SIDE, &side);
+    window(&c, HC_PLASTER_SIDE, &W_SIDE_LOW, &side);
     brick(&c, HC_BRICK_SIDE);
-    window(&c, HC_BRICK_SIDE, &W_SIDE, 0xE0A030u, 0, 0);
-    /* Gables: a triangle maps the cell's foot, GABLE_PX tall (its wall's proportions: towngen.c's gable_uv),
-     * apex at the middle. Plaster with a round window; or plaster framed in dark timber. */
-    plaster(&c, HC_PLASTER_GABLE, 0xF8F2E6u, 0xF8F2E6u);
-    {
-        float gx = cx_of(HC_PLASTER_GABLE) + 32, gy = cy_of(HC_PLASTER_GABLE) + CH - 12.3f;
-        disc(&c, gx, gy, 5.6f, 0x3A3E4Cu, 1);
-        disc(&c, gx, gy, 4.8f, 0xFAF8F2u, 1);
-        disc(&c, gx, gy, 3.6f, 0xFFDA8Eu, 1);
-        rect(&c, (int)gx, (int)(gy - 3.6f), (int)gx + 1, (int)(gy + 3.6f), 0xFAF8F2u);
-    }
-    plaster(&c, HC_BRICK_GABLE, 0xF6EEDCu, 0xF6EEDCu);
-    for (y = (int)cy_of(HC_BRICK_GABLE) + CH - GABLE_PX; y < (int)cy_of(HC_BRICK_GABLE) + CH; y++)
-        for (x = (int)cx_of(HC_BRICK_GABLE); x < (int)cx_of(HC_BRICK_GABLE) + CW; x++) {
-            /* u across, v up the triangle (1 its apex); px a pixel in those units */
-            float u = (x + 0.5f - cx_of(HC_BRICK_GABLE)) / CW, v = (cy_of(HC_BRICK_GABLE) + CH - (y + 0.5f)) / GABLE_PX;
-            float pu = 1.0f / CW, pv = 1.0f / GABLE_PX, edge = 1.0f - 2.0f * fabsf(u - 0.5f);
-            int beam = (v < 2.2f * pv) ||                                       /* the tie beam */
-                       (fabsf(u - 0.5f) < 1.2f * pu) ||                         /* the king post */
-                       ((fabsf(u - 0.25f) < 1.0f * pu || fabsf(u - 0.75f) < 1.0f * pu) && v < edge) ||
-                       (fabsf((v - 2 * pv) - (u - 0.25f) * 2.2f) < 1.6f * pv && u > 0.25f && u < 0.5f) ||
-                       (fabsf((v - 2 * pv) - (0.75f - u) * 2.2f) < 1.6f * pv && u > 0.5f && u < 0.75f) ||
-                       (v > edge - 2.2f * pv && v < edge + 0.5f * pv);          /* along the roof's edge */
-            if (beam) {
-                float d[3];
-                col3(0x5A3A2Au, d);
-                over(&c, x, y, d, 1);
-            }
-        }
+    window(&c, HC_BRICK_SIDE, &W_SIDE, &bside);
+    window(&c, HC_BRICK_SIDE, &W_SIDE_LOW, &bside);
+    gable(&c, 0, 0);
+    gable(&c, 1, 1);
     to_image(&c, 3, GT_IMG_MIPMAP);
 }
 
 static void stone(canvas *c, int cell)
 {
     int x, y, k;
+    const float sw = 0.82f * PXM, sh = 0.41f * PXM;
     for (y = (int)cy_of(cell); y < (int)cy_of(cell) + CH; y++)
         for (x = (int)cx_of(cell); x < (int)cx_of(cell) + CW; x++) {
-            int ly = (int)cy_of(cell) + CH - 1 - y, row = ly / 8, lx = x - (int)cx_of(cell) + (row & 1) * 8;
-            int bx = lx % 16, by = ly % 8, id = row * 8 + lx / 16;
-            float *p = px(c, x, y), v[3], k2 = 0.92f + 0.12f * hashf(101, (uint32_t)(id + cell * 500));
-            col3(0xE0CDA6u, v);
-            if (bx == 15 || by == 7)
-                k2 *= 0.80f;
-            else if (by == 0 || bx == 0)
-                k2 *= 1.05f;
-            k2 *= 0.97f + 0.05f * fbm((float)x, (float)y, 256, 16, 2, 102);
+            float ly = cy_of(cell) + CH - (y + 0.5f), lx;
+            int row = (int)floorf(ly / sh), id;
+            float *p = px(c, x, y), v[3], fx, fy, k2;
+            lx = x - cx_of(cell) + 0.5f + ((row & 1) ? sw * 0.5f : 0);
+            fx = fmodf(lx, sw), fy = fmodf(ly, sh);
+            id = row * 16 + (int)floorf(lx / sw);
+            k2 = 0.90f + 0.14f * hashf(101, (uint32_t)(id + cell * 500));
+            col3(hashf(103, (uint32_t)(id + cell * 500)) < 0.3f ? 0xE6D2AEu : 0xDCC8A2u, v);
+            if (fx < 1.2f || fy < 1.2f)
+                k2 *= 0.74f;            /* joints */
+            else if (fy > sh - 2.5f || fx < 3.0f)
+                k2 *= 1.06f;
+            k2 *= 0.95f + 0.08f * fbm((float)x, (float)y, AT, 32, 3, 102);
             for (k = 0; k < 3; k++)
                 p[k] = v[k] * k2;
         }
 }
 
-/* stained glass: diamonds of four colours, lead between */
+/* stained glass: diamonds of four colours, lead between, a stone surround */
 static void stained(canvas *c, float x0, float y0, float x1, float y1, int arch)
 {
     static const uint32_t panes[4] = { 0xE84A4Au, 0x4A7CE8u, 0xF2C440u, 0x50B868u };
-    int x, y;
+    int x, y, k;
     float r = 0.5f * (x1 - x0);
-    for (y = (int)y0 - 3; y < (int)y1 + 3; y++)
-        for (x = (int)x0 - 3; x < (int)x1 + 3; x++) {
+    for (y = (int)y0 - 7; y < (int)y1 + 7; y++)
+        for (x = (int)x0 - 7; x < (int)x1 + 7; x++) {
             float fx = x + 0.5f, fy = y + 0.5f, cxp = 0.5f * (x0 + x1), d, inside;
             float col[3];
             if (arch && fy < y0 + r)
                 d = sqrtf((fx - cxp) * (fx - cxp) + (fy - (y0 + r)) * (fy - (y0 + r))) - r;
             else
                 d = fmaxf(fmaxf(x0 - fx, fx - x1), fmaxf(y0 - fy, fy - y1));
-            if (d > 3)
+            if (d > 7)
                 continue;
             if (d > 0) {
-                col3(d > 2 ? 0x8A7A62u : 0x3A3E4Cu, col);       /* a stone surround, then the lead */
+                col3(d > 5 ? 0x8A7A62u : d > 2 ? 0xC8B490u : 0x3A3E4Cu, col);   /* the surround, the lead */
                 over(c, x, y, col, 1);
                 continue;
             }
             {
-                float a = (fx - x0) / 7.0f + (fy - y0) / 7.0f, b = (fx - x0) / 7.0f - (fy - y0) / 7.0f;
+                float a = (fx - x0) / 12.0f + (fy - y0) / 12.0f, b = (fx - x0) / 12.0f - (fy - y0) / 12.0f;
                 int ia = (int)floorf(a), ib = (int)floorf(b);
                 float ea = a - ia, eb = b - ib;
-                inside = (ea > 0.12f && ea < 0.88f && eb > 0.12f && eb < 0.88f);
+                inside = (ea > 0.10f && ea < 0.90f && eb > 0.10f && eb < 0.90f);
                 col3(inside ? panes[((ia * 3 + ib * 5) % 4 + 4) % 4] : 0x3A3E4Cu, col);
                 if (inside)
-                    for (int k = 0; k < 3; k++) col[k] = 0.55f + 0.45f * col[k];
+                    for (k = 0; k < 3; k++) col[k] = (0.55f + 0.45f * col[k]) * (0.92f + 0.16f * ea);
                 over(c, x, y, col, 1);
             }
         }
@@ -567,135 +744,186 @@ static void stained(canvas *c, float x0, float y0, float x1, float y1, int arch)
 
 static void paint_civic_atlas(void)
 {
-    canvas c = cv_new(256, 256, 1, 1, 1, 1);
+    canvas c = cv_new(AT, AT, 1, 1, 1, 1);
+    winstyle up = { 0x9A5AC0u, 0, 2, 2, 1, 1, 0 }, side = { 0x4A78C8u, 0, 2, 2, 1, 0, 0 };
     int k, x, y;
-    /* shop front: a big lit window with goods on shelves; the flat over it */
-    plaster(&c, CC_SHOP_WIN, 0xF8F2E6u, 0x5A4A58u);
+    /* the shop front: a big window of goods on shelves over a dark stall riser; the flat over it */
+    plaster(&c, CC_SHOP_WIN, 0xFAF6EEu, 0x5A4A58u);
     {
         float x0 = X(CC_SHOP_WIN, W_SHOP.u0), x1 = X(CC_SHOP_WIN, W_SHOP.u1), y0 = Y(CC_SHOP_WIN, W_SHOP.h1),
               y1 = Y(CC_SHOP_WIN, W_SHOP.h0);
-        rrect(&c, x0 - 3, y0 - 3, x1 + 3, y1 + 3, 1, 0x3A3E4Cu);
-        rrect(&c, x0 - 2, y0 - 2, x1 + 2, y1 + 2, 1, 0x40566Eu);
-        rrect(&c, x0, y0, x1, y1, 0.5f, 0xFFE2A0u);
-        for (k = 0; k < 2; k++) {                       /* shelves of coloured goods */
-            float sy = y0 + 13 + k * 12;
+        rrect(&c, x0 - 7, y0 - 7, x1 + 7, y1 + 7, 2, 0x3A3E4Cu);
+        rrect(&c, x0 - 5, y0 - 5, x1 + 5, y1 + 5, 2, 0x40566Eu);
+        rrect(&c, x0, y0, x1, y1, 1, 0xFFE6AAu);
+        for (y = (int)y0; y < (int)y1; y++)       /* the light in the shop, brighter at the top */
+            for (x = (int)x0; x < (int)x1; x++)
+                shade(&c, x, y, 1.0f - 0.12f * (y - y0) / (y1 - y0));
+        for (k = 0; k < 3; k++) {                 /* shelves of goods: jars, boxes, loaves */
+            float sy = y0 + 18 + k * 22;
             int i;
-            rect(&c, (int)x0 + 1, (int)sy + 6, (int)x1 - 1, (int)sy + 8, 0xB88A5Au);
-            for (i = 0; i < 7; i++) {
-                static const uint32_t goods[6] = { 0xE84A6Au, 0x4AA8E8u, 0xF2B030u, 0x68C058u, 0xB070D8u, 0xF07A3Au };
-                float gx = x0 + 4 + i * (x1 - x0 - 8) / 6.5f;
-                rrect(&c, gx, sy, gx + 4.5f, sy + 6, 1.5f, goods[(i + k * 3) % 6]);
+            rect(&c, (int)x0 + 2, (int)sy + 12, (int)x1 - 2, (int)sy + 15, 0xB88A5Au);
+            for (i = 0; i < 11; i++) {
+                static const uint32_t goods[7] = { 0xE84A6Au, 0x4AA8E8u, 0xF2B030u, 0x68C058u, 0xB070D8u, 0xF07A3Au, 0xFFF0D8u };
+                float gx = x0 + 6 + i * (x1 - x0 - 12) / 10.5f, gh = 7 + 4 * hashf(98, (uint32_t)(i + k * 20));
+                uint32_t gc = goods[(i * 3 + k * 5) % 7];
+                rrect(&c, gx, sy + 12 - gh, gx + 7, sy + 12, (i + k) % 3 == 0 ? 3.5f : 1.0f, gc);
+                rrect(&c, gx + 1, sy + 12 - gh + 1, gx + 3, sy + 12 - gh + 4, 1, rgb_mix(gc, 0xFFFFFFu, 0.5f));
             }
         }
-        rect(&c, (int)(0.5f * (x0 + x1)), (int)y0, (int)(0.5f * (x0 + x1)) + 2, (int)y1, 0x40566Eu);
+        rect(&c, (int)(0.5f * (x0 + x1)) - 1, (int)y0, (int)(0.5f * (x0 + x1)) + 2, (int)y1, 0x40566Eu);
+        rect(&c, (int)x0, (int)(y0 + 10), (int)x1, (int)(y0 + 12), 0x40566Eu);    /* a transom bar */
+        rrect(&c, x0 - 5, y1 + 5, x1 + 5, Y(CC_SHOP_WIN, 0.05f), 1, 0x4A3A48u);   /* the stall riser */
+        rrect(&c, x0 + 3, y1 + 10, x1 - 3, Y(CC_SHOP_WIN, 0.15f), 1, 0x5A4A58u);
     }
-    window(&c, CC_SHOP_WIN, &W_UPPER, 0x9A5AC0u, 0, 1);
-    plaster(&c, CC_SHOP_DOOR, 0xF8F2E6u, 0x5A4A58u);
+    window(&c, CC_SHOP_WIN, &W_UPPER, &up);
+    plaster(&c, CC_SHOP_DOOR, 0xFAF6EEu, 0x5A4A58u);
     {
         float x0 = X(CC_SHOP_DOOR, W_SHOPDOOR.u0), x1 = X(CC_SHOP_DOOR, W_SHOPDOOR.u1), y0 = Y(CC_SHOP_DOOR, W_SHOPDOOR.h1),
               y1 = Y(CC_SHOP_DOOR, W_SHOPDOOR.h0);
-        rrect(&c, x0 - 3, y0 - 3, x1 + 3, y1, 1, 0x3A3E4Cu);
-        rrect(&c, x0 - 2, y0 - 2, x1 + 2, y1, 1, 0x40566Eu);
-        rrect(&c, x0 + 1, y0 + 1, x1 - 1, y1 - 1, 0.5f, 0xFFE2A0u);
-        rect(&c, (int)x0 + 1, (int)(y0 + 0.55f * (y1 - y0)), (int)x1 - 1, (int)(y0 + 0.55f * (y1 - y0)) + 2, 0x40566Eu);
-        disc(&c, x1 - 4, y0 + 0.55f * (y1 - y0) + 6, 1.3f, 0xFFD24Au, 1);
+        rrect(&c, x0 - 7, y0 - 7, x1 + 7, y1, 2, 0x3A3E4Cu);
+        rrect(&c, x0 - 5, y0 - 5, x1 + 5, y1, 2, 0x40566Eu);
+        rrect(&c, x0 + 2, y0 + 2, x1 - 2, y1 - 2, 1, 0xFFE2A0u);
+        rect(&c, (int)x0 + 2, (int)(y0 + 0.55f * (y1 - y0)), (int)x1 - 2, (int)y1 - 2, 0x40566Eu);
+        rrect(&c, x0 + 6, y0 + 0.62f * (y1 - y0), x1 - 6, y1 - 6, 1.5f, 0x4E6680u);
+        disc(&c, x1 - 8, y0 + 0.55f * (y1 - y0) + 12, 2.4f, 0xFFD24Au, 1);
+        rrect(&c, x0 + 8, y0 + 8, x1 - 8, y0 + 18, 2, 0xF4F0E4u);                    /* OPEN */
+        rect(&c, (int)x0 + 12, (int)y0 + 12, (int)x1 - 12, (int)y0 + 14, 0xC03030u);
     }
-    window(&c, CC_SHOP_DOOR, &W_DOOR_UP, 0x9A5AC0u, 0, 1);
+    window(&c, CC_SHOP_DOOR, &W_DOOR_UP, &up);
     /* the church */
     stone(&c, CC_CHURCH_WIN);
     stained(&c, X(CC_CHURCH_WIN, W_CHURCH.u0), Y(CC_CHURCH_WIN, W_CHURCH.h1), X(CC_CHURCH_WIN, W_CHURCH.u1),
             Y(CC_CHURCH_WIN, W_CHURCH.h0), 1);
     stone(&c, CC_STONE);
-    rrect(&c, X(CC_STONE, 1.45f), Y(CC_STONE, 4.6f), X(CC_STONE, 1.85f), Y(CC_STONE, 3.2f), 1, 0x2C2A34u);
+    rrect(&c, X(CC_STONE, 1.45f), Y(CC_STONE, 4.6f), X(CC_STONE, 1.85f), Y(CC_STONE, 3.2f), 2, 0x2C2A34u);
     stone(&c, CC_CLOCK);
     {
         float cxp = X(CC_CLOCK, 1.65f), cyp = Y(CC_CLOCK, 2.3f);
-        disc(&c, cxp, cyp, 27, 0x2C3A5Cu, 1);                  /* a blue dial ring with gold marks */
-        disc(&c, cxp, cyp, 23, 0xFBF7EAu, 1);
-        for (k = 0; k < 12; k++) {
-            float a = k * GT_PI / 6;
-            disc(&c, cxp + 19.5f * cosf(a), cyp + 19.5f * sinf(a), k % 3 ? 1.2f : 2.0f, 0x2C3A5Cu, 1);
+        disc(&c, cxp, cyp, 54, 0xC8B490u, 1);                  /* a stone ring, a blue dial ring with gold marks */
+        disc(&c, cxp, cyp, 50, 0x2C3A5Cu, 1);
+        disc(&c, cxp, cyp, 45, 0xFBF7EAu, 1);
+        for (k = 0; k < 60; k++) {
+            float a = k * GT_PI / 30;
+            disc(&c, cxp + 41 * cosf(a), cyp + 41 * sinf(a), k % 5 ? 0.9f : 2.2f, 0x2C3A5Cu, 1);
         }
         for (k = 0; k < 12; k++) {
             float a = k * GT_PI / 6;
-            disc(&c, cxp + 25 * cosf(a), cyp + 25 * sinf(a), 1.3f, 0xF2C440u, 1);
+            disc(&c, cxp + 47.5f * cosf(a), cyp + 47.5f * sinf(a), 2.2f, 0xF2C440u, 1);
         }
         /* the belfry's louvred, arched opening above */
-        rrect(&c, X(CC_CLOCK, 0.85f), Y(CC_CLOCK, 6.2f), X(CC_CLOCK, 2.45f), Y(CC_CLOCK, 4.0f), 9, 0x3A3448u);
-        for (y = (int)Y(CC_CLOCK, 5.6f); y < (int)Y(CC_CLOCK, 4.1f); y += 4)
-            rect(&c, (int)X(CC_CLOCK, 0.95f), y, (int)X(CC_CLOCK, 2.35f), y + 1, 0x6A5E70u);
+        rrect(&c, X(CC_CLOCK, 0.85f), Y(CC_CLOCK, 6.2f), X(CC_CLOCK, 2.45f), Y(CC_CLOCK, 4.0f), 18, 0x3A3448u);
+        for (y = (int)Y(CC_CLOCK, 5.6f); y < (int)Y(CC_CLOCK, 4.1f); y += 7)
+            rect(&c, (int)X(CC_CLOCK, 0.95f), y, (int)X(CC_CLOCK, 2.35f), y + 2, 0x6A5E70u);
     }
     stone(&c, CC_CHURCH_DOOR);
     {
         float x0 = X(CC_CHURCH_DOOR, 0.55f), x1 = X(CC_CHURCH_DOOR, 2.75f), y0 = Y(CC_CHURCH_DOOR, 3.5f),
               y1 = Y(CC_CHURCH_DOOR, 0.0f), r = 0.5f * (x1 - x0);
-        for (y = (int)y0 - 5; y < (int)y1; y++)
-            for (x = (int)x0 - 5; x < (int)x1 + 5; x++) {
+        for (y = (int)y0 - 10; y < (int)y1; y++)
+            for (x = (int)x0 - 10; x < (int)x1 + 10; x++) {
                 float fx = x + 0.5f, fy = y + 0.5f, cxp = 0.5f * (x0 + x1), d, col[3];
                 if (fy < y0 + r)
                     d = sqrtf((fx - cxp) * (fx - cxp) + (fy - (y0 + r)) * (fy - (y0 + r))) - r;
                 else
                     d = fmaxf(x0 - fx, fx - x1);
-                if (d > 4)
+                if (d > 8)
                     continue;
                 if (d > 0)
-                    col3(0xB8A27Eu, col);
+                    col3(d > 4 ? 0xC8B490u : 0xB8A27Eu, col);
                 else {
                     col3(0x8A5634u, col);
-                    if (((int)(fx - x0)) % 6 == 0)
+                    if (((int)(fx - x0)) % 11 < 1)
                         col3(0x6A402Au, col);           /* planks */
-                    if (fabsf(fy - (y1 - 10)) < 1.2f || fabsf(fy - (y0 + r + 6)) < 1.2f)
+                    if (fabsf(fy - (y1 - 20)) < 2.2f || fabsf(fy - (y0 + r + 12)) < 2.2f)
                         col3(0x2E2A2Au, col);           /* iron straps */
                 }
                 over(&c, x, y, col, 1);
             }
-        disc(&c, 0.5f * (x0 + x1) + 4, y1 - 22, 1.6f, 0x2E2A2Au, 1);
+        disc(&c, 0.5f * (x0 + x1) + 8, y1 - 44, 3.0f, 0x2E2A2Au, 1);
     }
     stone(&c, CC_STONE_GABLE);
     {
-        /* the church's gable maps 37 px of the cell's foot (12 m by 7 m): a rose window in it */
-        float cxp = cx_of(CC_STONE_GABLE) + 32, cyp = cy_of(CC_STONE_GABLE) + CH - 16;
-        disc(&c, cxp, cyp, 10, 0x8A7A62u, 1);
-        disc(&c, cxp, cyp, 8.6f, 0x3A3E4Cu, 1);
+        /* the church's gable maps the cell's foot (12 m by 7 m: 75 px): a rose window in it */
+        float cxp = cx_of(CC_STONE_GABLE) + 64, cyp = cy_of(CC_STONE_GABLE) + CH - 32;
+        disc(&c, cxp, cyp, 20, 0x8A7A62u, 1);
+        disc(&c, cxp, cyp, 17, 0x3A3E4Cu, 1);
         for (k = 0; k < 8; k++) {
             static const uint32_t petals[4] = { 0xE84A4Au, 0x4A7CE8u, 0xF2C440u, 0x50B868u };
             float a = k * GT_PI / 4;
-            disc(&c, cxp + 4.6f * cosf(a), cyp + 4.6f * sinf(a), 2.5f, rgb_mix(petals[k % 4], 0xFFFFFFu, 0.35f), 1);
+            disc(&c, cxp + 9.2f * cosf(a), cyp + 9.2f * sinf(a), 5.0f, rgb_mix(petals[k % 4], 0xFFFFFFu, 0.35f), 1);
         }
-        disc(&c, cxp, cyp, 2.2f, 0xF2C440u, 1);
+        disc(&c, cxp, cyp, 4.4f, 0xF2C440u, 1);
     }
-    plaster(&c, CC_SHOP_SIDE, 0xF8F2E6u, 0xD9CCB8u);
-    window(&c, CC_SHOP_SIDE, &W_SIDE, 0x4A78C8u, 0, 0);
+    plaster(&c, CC_SHOP_SIDE, 0xFAF6EEu, 0xD9CCB8u);
+    window(&c, CC_SHOP_SIDE, &W_SIDE, &side);
     to_image(&c, 3, GT_IMG_MIPMAP);
 }
 
-/* ---- The props atlas ----------------------------------------------------------------------------------------
- * Row 0 (y 0..127): leaves 0..127, bark 128..159, wood 160..191, then a 2 x 4 grid of 32 x 32 (white, glass;
- * hub, water; flowers, rubber; lantern, metal). Row 1 (128..191): the picket fence, 4 m. Row 2 (192..223): four
- * awnings. Row 3 (224..255): eight signs of 64 x 16. */
+/* ---- The props atlas (256 x 512) ----------------------------------------------------------------------------
+ * Rows: 0..127 leaves, bark, wood, paving and the 32 x 32 swatches (white, glass; hub, water; flowers, rubber;
+ * lantern, metal); 128..191 the picket fence, 4 m; 192..223 four awnings; 224..255 eight signs of 64 x 16;
+ * 256..383 the billboards (three trees of 64 x 128, a person, a phone box, a bicycle, a post box, a parasol);
+ * 384..447 crates, fruit, barn walls, stone, bronze, hay; 448..511 weatherboard, a silo, a farmhouse's walls. */
+#define PH 512
+static const short prr[PR_COUNT][4] = {
+    { 0, 0, 128, 128 },             /* leaves */
+    { 128, 0, 160, 128 },           /* bark */
+    { 160, 0, 192, 64 },            /* wood */
+    { 192, 0, 224, 32 },            /* white */
+    { 0, 128, 256, 192 },           /* fence */
+    { 192, 64, 224, 96 },           /* flowers */
+    { 192, 32, 224, 64 },           /* hub */
+    { 0, 192, 64, 224 }, { 64, 192, 128, 224 }, { 128, 192, 192, 224 }, { 192, 192, 256, 224 },
+    { 0, 224, 64, 240 }, { 64, 224, 128, 240 }, { 128, 224, 192, 240 }, { 192, 224, 256, 240 },
+    { 0, 240, 64, 256 }, { 64, 240, 128, 256 }, { 128, 240, 192, 256 }, { 192, 240, 256, 256 },
+    { 224, 32, 256, 64 },           /* water */
+    { 224, 0, 256, 32 },            /* glass */
+    { 224, 64, 256, 96 },           /* rubber */
+    { 192, 96, 224, 128 },          /* lantern */
+    { 224, 96, 256, 128 },          /* metal */
+    { 0, 256, 64, 384 },            /* billboards: lollipop, cone, oak, person */
+    { 64, 256, 128, 384 },
+    { 128, 256, 192, 384 },
+    { 192, 256, 224, 320 },
+    { 192, 320, 256, 352 },         /* bicycle */
+    { 224, 256, 256, 320 },         /* phone box */
+    { 0, 384, 32, 416 },            /* crate */
+    { 64, 384, 128, 448 },          /* barn wall */
+    { 128, 384, 160, 448 },         /* barn end */
+    { 160, 384, 192, 448 },         /* stone */
+    { 192, 384, 224, 416 },         /* bronze */
+    { 224, 384, 256, 448 },         /* hay */
+    { 0, 448, 32, 512 },            /* weatherboard */
+    { 32, 448, 64, 512 },           /* silo */
+    { 64, 448, 128, 512 },          /* farmhouse wall */
+    { 128, 448, 160, 512 },         /* farmhouse end */
+    { 224, 352, 256, 384 },         /* parasol */
+    { 192, 352, 224, 384 },         /* post box */
+    { 32, 384, 64, 416 },           /* fruit */
+    { 160, 64, 192, 128 },          /* paving (a planter's stone, a path's slabs) */
+};
+
 void props_uv(int what, float uv[4])
 {
-    static const short r[PR_COUNT][4] = {
-        { 0, 0, 128, 128 },             /* leaves */
-        { 128, 0, 160, 128 },           /* bark */
-        { 160, 0, 192, 64 },            /* wood */
-        { 192, 0, 224, 32 },            /* white */
-        { 0, 128, 256, 192 },           /* fence */
-        { 192, 64, 224, 96 },           /* flowers */
-        { 192, 32, 224, 64 },           /* hub */
-        { 0, 192, 64, 224 }, { 64, 192, 128, 224 }, { 128, 192, 192, 224 }, { 192, 192, 256, 224 },
-        { 0, 224, 64, 240 }, { 64, 224, 128, 240 }, { 128, 224, 192, 240 }, { 192, 224, 256, 240 },
-        { 0, 240, 64, 256 }, { 64, 240, 128, 256 }, { 128, 240, 192, 256 }, { 192, 240, 256, 256 },
-        { 224, 32, 256, 64 },           /* water */
-        { 224, 0, 256, 32 },            /* glass */
-        { 224, 64, 256, 96 },           /* rubber */
-        { 192, 96, 224, 128 },          /* lantern */
-        { 224, 96, 256, 128 },          /* metal */
-    };
-    uv[0] = (r[what][0] + 0.5f) / 256.0f;
-    uv[1] = (r[what][1] + 0.5f) / 256.0f;
-    uv[2] = (r[what][2] - 0.5f) / 256.0f;
-    uv[3] = (r[what][3] - 0.5f) / 256.0f;
+    const short *r = prr[what];
+    uv[0] = (r[0] + 0.5f) / 256.0f;
+    uv[1] = (r[1] + 0.5f) / PH;
+    uv[2] = (r[2] - 0.5f) / 256.0f;
+    uv[3] = (r[3] - 0.5f) / PH;
+}
+
+void sprites_get(gt_sprite *out)
+{
+    static const int which[GT_SPRITES] = { PR_SPR_LOLLY, PR_SPR_CONE, PR_SPR_OAK, PR_SPR_PERSON };
+    static const float size[GT_SPRITES][3] = { { 1.60f, 4.60f, 0 }, { 1.36f, 5.25f, 0 }, { 2.20f, 5.40f, 0 },
+                                               { 0.26f, 1.40f, 0 } };
+    int k;
+    for (k = 0; k < GT_SPRITES; k++) {
+        props_uv(which[k], out[k].uv);
+        out[k].half_w = size[k][0];
+        out[k].h = size[k][1];
+        out[k].foot = size[k][2];
+    }
 }
 
 /* A 5 x 7 font, the capitals the signs need: each row five bits, the top row first. */
@@ -729,13 +957,215 @@ static void text(canvas *c, float x, float y, const char *s, uint32_t rgb)
     }
 }
 
+/* a cut-out's coverage: alpha set where it is drawn (over() leaves alpha alone) */
+static void cover(canvas *c, int x, int y, float a)
+{
+    float *p = px(c, x, y);
+    p[3] = fmaxf(p[3], a);
+}
+
+/* leaf clumps over an area where inside(x, y) > 0 (its value its depth in pixels): light, rounded, darker low */
+typedef float (*shape_fn)(float x, float y, const void *ctx);
+static void crown(canvas *c, int x0, int y0, int x1, int y1, shape_fn inside, const void *ctx, uint32_t seed)
+{
+    int x, y, k;
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            float d = inside(x + 0.5f, y + 0.5f, ctx), v, *p;
+            if (d <= 0)
+                continue;
+            p = px(c, x, y);
+            /* clumps: a few octaves of round blobs */
+            v = 0.78f + 0.22f * vnoise(x * 0.28f, y * 0.28f, 64, seed) + 0.08f * vnoise(x * 0.7f, y * 0.7f, 64, seed + 1);
+            v *= 0.80f + 0.20f * clampf(1.0f - (float)(y - y0) / (y1 - y0), 0, 1);  /* lighter up top */
+            v *= 0.82f + 0.18f * clampf(d / 4.0f, 0, 1);                             /* the edge darker */
+            p[0] = v * 0.94f, p[1] = v, p[2] = v * 0.84f;
+            p[3] = 1;
+        }
+    for (k = 0; k < 40; k++) {          /* a few lit highlights on clumps' tops */
+        float hx = x0 + hashf(seed + 9, (uint32_t)k) * (x1 - x0), hy = y0 + hashf(seed + 10, (uint32_t)k) * (y1 - y0);
+        if (inside(hx, hy, ctx) > 3)
+            disc(c, hx, hy, 1.6f, 0xFFFFF0u, 0.5f);
+    }
+}
+
+typedef struct ell { float cx, cy, rx, ry; } ell;
+static float in_ell(float x, float y, const void *v)
+{
+    const ell *e = (const ell *)v;
+    float dx = (x - e->cx) / e->rx, dy = (y - e->cy) / e->ry, n = 1.0f - sqrtf(dx * dx + dy * dy);
+    /* a bumpy rim: leaves */
+    n += 0.06f * sinf(atan2f(dy, dx) * 9 + e->cx);
+    return n * fminf(e->rx, e->ry);
+}
+typedef struct ells { ell e[3]; int n; } ells;
+static float in_ells(float x, float y, const void *v)
+{
+    const ells *s = (const ells *)v;
+    float best = -1e9f;
+    int k;
+    for (k = 0; k < s->n; k++)
+        best = fmaxf(best, in_ell(x, y, &s->e[k]));
+    return best;
+}
+typedef struct tiers { float cx, base, top, hw; } tiers;
+static float in_cone(float x, float y, const void *v)
+{
+    const tiers *t = (const tiers *)v;
+    float best = -1e9f;
+    int k;
+    for (k = 0; k < 3; k++) {           /* three tiers, each a triangle */
+        float b = t->base - k * (t->base - t->top) * 0.28f, tp = t->top + (2 - k) * 0;
+        float h = b - (k == 2 ? t->top : b - (t->base - t->top) * 0.55f), w = t->hw * (1.0f - 0.22f * k);
+        float f = (b - y) / h, half;
+        if (f < 0 || f > 1)
+            continue;
+        half = w * (1 - f);
+        best = fmaxf(best, fminf(half - fabsf(x - t->cx), (b - y) * 0.5f));
+        (void)tp;
+    }
+    return best;
+}
+
+static void trunk(canvas *c, float cx, float y0, float y1, float w)
+{
+    int x, y;
+    for (y = (int)y0; y < (int)y1; y++)
+        for (x = (int)(cx - w); x < (int)(cx + w + 1); x++) {
+            float *p = px(c, x, y), t = (x + 0.5f - (cx - w)) / (2 * w);
+            if (fabsf(x + 0.5f - cx) > w)
+                continue;
+            p[0] = 0.50f * (0.75f + 0.4f * t), p[1] = 0.36f * (0.75f + 0.4f * t), p[2] = 0.26f * (0.75f + 0.4f * t);
+            p[3] = 1;
+        }
+}
+
+static void paint_sprites(canvas *c)
+{
+    int x, y;
+    /* clear the billboard rows to transparent */
+    for (y = 256; y < 384; y++)
+        for (x = 0; x < 256; x++) {
+            float *p = px(c, x, y);
+            p[0] = p[1] = p[2] = 0.5f, p[3] = 0;
+        }
+    {   /* lollipop: 3.2 m x 4.6 m in 64 x 128; the crown at 2.9 m, radii 1.45 x 1.55 (the model's) */
+        float sx = 64 / 3.2f, sy = 128 / 4.6f;
+        ell e = { 32, 384 - 2.9f * sy, 1.45f * sx, 1.55f * sy };
+        trunk(c, 32, 384 - 2.2f * sy, 384, 0.17f * sx);
+        crown(c, 0, 256, 64, 384, in_ell, &e, 801);
+    }
+    {   /* cone: 2.72 m x 5.25 m */
+        float sx = 64 / 2.72f, sy = 128 / 5.25f;
+        tiers t = { 96, 384 - 0.8f * sy, 384 - 5.15f * sy, 1.30f * sx };
+        trunk(c, 96, 384 - 1.2f * sy, 384, 0.14f * sx);
+        crown(c, 64, 256, 128, 384, in_cone, &t, 811);
+    }
+    {   /* oak: 4.4 m x 5.4 m, three clumps */
+        float sx = 64 / 4.4f, sy = 128 / 5.4f;
+        ells e = { { { 160 - 0.55f * sx, 384 - 3.2f * sy, 1.35f * sx, 1.2f * sy },
+                     { 160 + 0.65f * sx, 384 - 3.0f * sy, 1.25f * sx, 1.15f * sy },
+                     { 160 + 0.05f * sx, 384 - 4.05f * sy, 1.30f * sx, 1.10f * sy } }, 3 };
+        trunk(c, 160, 384 - 2.6f * sy, 384, 0.24f * sx);
+        crown(c, 128, 256, 192, 384, in_ells, &e, 821);
+    }
+    {   /* a person: 0.52 m x 1.4 m in 32 x 64: a round body (white: the test's paint), a ball head */
+        float sx = 32 / 0.52f, sy = 64 / 1.40f;
+        for (y = 256; y < 320; y++)
+            for (x = 192; x < 224; x++) {
+                float h = (320 - (y + 0.5f)) / sy, u = (x + 0.5f - 208) / sx, *p = px(c, x, y);
+                float body = h < 0.92f ? 0.19f - 0.02f * h / 0.92f : h < 1.02f ? 0.17f * sqrtf(fmaxf(0, 1 - ((h - 0.92f) / 0.10f) * ((h - 0.92f) / 0.10f))) : -1;
+                float hd = sqrtf(u * u + (h - 1.19f) * (h - 1.19f) * 0.9f);
+                if (fabsf(u) < body) {
+                    float v = 0.85f + 0.15f * (1 - fabsf(u) / body);
+                    p[0] = p[1] = p[2] = v * (h < 0.5f ? 0.62f : 1.0f), p[3] = 1;
+                } else if (hd < 0.155f) {
+                    int hair = h > 1.22f;
+                    p[0] = hair ? 0.32f : 0.95f, p[1] = hair ? 0.22f : 0.78f, p[2] = hair ? 0.16f : 0.66f, p[3] = 1;
+                }
+            }
+    }
+    /* a phone box's side: red frame, windows of small panes, a sign at the top */
+    rect(c, 224, 256, 256, 320, 0xD02A22u);
+    for (y = 0; y < 64; y++)
+        for (x = 0; x < 32; x++)
+            cover(c, 224 + x, 256 + y, 1);
+    rect(c, 226, 262, 254, 268, 0x1C1C22u);
+    rect(c, 228, 263, 252, 267, 0xFFF4D6u);
+    for (y = 0; y < 5; y++)
+        for (x = 0; x < 3; x++)
+            rrect(c, 228 + x * 8.2f, 272 + y * 8.0f, 234 + x * 8.2f, 278 + y * 8.0f, 0.5f, 0xBEDCF0u);
+    /* a bicycle side on: two wheels, the frame, a saddle and bars (cut-out) */
+    {
+        float wy = 344, r = 7.5f;
+        int k;
+        for (y = 320; y < 352; y++)
+            for (x = 192; x < 256; x++) {
+                float *p = px(c, x, y);
+                p[3] = 0;
+            }
+        for (k = 0; k < 2; k++) {
+            float wx = 204 + k * 32;
+            for (y = 320; y < 352; y++)
+                for (x = 192; x < 256; x++) {
+                    float d = sqrtf((x + 0.5f - wx) * (x + 0.5f - wx) + (y + 0.5f - wy) * (y + 0.5f - wy));
+                    if (fabsf(d - r) < 1.1f) {
+                        float *p = px(c, x, y);
+                        p[0] = p[1] = p[2] = 0.18f, p[3] = 1;
+                    } else if (d < r - 1 && (((x + y) & 3) == 0 && fabsf((x - wx) - (y - wy)) < 0.8f)) {
+                        float *p = px(c, x, y);
+                        p[0] = p[1] = p[2] = 0.75f, p[3] = 1;
+                    }
+                }
+            disc(c, wx, wy, 1.6f, 0xC8CCD4u, 1);
+            for (y = (int)(wy - 2); y <= (int)(wy + 2); y++)
+                for (x = (int)(wx - 2); x <= (int)(wx + 2); x++)
+                    cover(c, x, y, 1);
+        }
+        /* the frame: down tube, top tube, seat tube, the forks (bright paint: white, the vertex colour tints) */
+        {
+            static const float seg[6][4] = { { 204, 344, 220, 344 }, { 220, 344, 216, 330 }, { 216, 330, 232, 330 },
+                                             { 220, 344, 232, 330 }, { 232, 330, 236, 344 }, { 204, 344, 216, 330 } };
+            int s, t;
+            for (s = 0; s < 6; s++)
+                for (t = 0; t <= 40; t++) {
+                    float fx = lerpf(seg[s][0], seg[s][2], t / 40.0f), fy = lerpf(seg[s][1], seg[s][3], t / 40.0f);
+                    disc(c, fx, fy, 1.2f, 0xF4F4F4u, 1);
+                    for (y = (int)fy - 1; y <= (int)fy + 1; y++)
+                        for (x = (int)fx - 1; x <= (int)fx + 1; x++)
+                            cover(c, x, y, 1);
+                }
+            rrect(c, 212, 326, 220, 329, 1, 0x2A2A30u);           /* saddle */
+            rrect(c, 230, 324, 237, 327, 1, 0x2A2A30u);           /* bars */
+            for (y = 324; y < 330; y++)
+                for (x = 212; x < 238; x++)
+                    if ((x < 221 && y >= 326) || (x >= 230 && y < 328))
+                        cover(c, x, y, 1);
+        }
+    }
+    /* a post box: red, a dark slot, the crown on top; a parasol: bold stripes */
+    for (y = 352; y < 384; y++)
+        for (x = 192; x < 256; x++) {
+            float *p = px(c, x, y), col[3];
+            if (x < 224) {
+                col3(0xD8261Eu, col);
+                if (y >= 358 && y < 361 && x > 198 && x < 218)
+                    col3(0x1C1C22u, col);
+                if (y >= 364 && y < 371 && x > 201 && x < 215)
+                    col3(0xF2E6C8u, col);
+            } else
+                col3(((x - 224) / 4) & 1 ? 0xFFFBF2u : 0x2E9A5Au, col);
+            p[0] = col[0], p[1] = col[1], p[2] = col[2], p[3] = 1;
+        }
+}
+
 static void paint_props(void)
 {
     static const char *signs[8] = { "BAKERY", "CAFE", "TOYS", "BOOKS", "FLOWERS", "SWEETS", "POST", "GROCER" };
     static const uint32_t boards[8] = { 0xB0383Cu, 0x2E6A4Au, 0x3A5AB0u, 0x6A3A8Au, 0xD0507Au, 0xE08A2Au,
                                         0xC03030u, 0x3A7A3Au };
     static const uint32_t stripes[4] = { 0xE0383Cu, 0x2E9A5Au, 0x3A6AD0u, 0xF0B020u };
-    canvas c = cv_new(256, 256, 1, 1, 1, 1);
+    canvas c = cv_new(256, PH, 1, 1, 1, 1);
     int x, y, k;
     /* leaves: overlapping round clumps, each lit from the top left, light so the tint colours them */
     rect(&c, 0, 0, 128, 128, 0x9CB08Cu);
@@ -765,6 +1195,14 @@ static void paint_props(void)
             float *p = px(&c, x, y), v = (y % 8 == 7 ? 0.7f : 1.0f) * (0.9f + 0.1f * vnoise(x * 0.08f, y * 0.7f, 64, 131));
             p[0] = 0.80f * v, p[1] = 0.58f * v, p[2] = 0.38f * v;
         }
+    /* paving: light stone slabs, a planter's sides and a path's top */
+    for (y = 64; y < 128; y++)
+        for (x = 160; x < 192; x++) {
+            float *p = px(&c, x, y), v = 0.93f + 0.07f * vnoise(x * 0.3f, y * 0.3f, 64, 133);
+            if ((y - 64) % 16 == 0 || (x - 160 + ((y - 64) / 16) * 8) % 16 == 0)
+                v *= 0.80f;
+            p[0] = 0.92f * v, p[1] = 0.86f * v, p[2] = 0.76f * v;
+        }
     /* white; glass: dark blue with a streak of sky */
     rect(&c, 192, 0, 224, 32, 0xFAFAFAu);
     for (y = 0; y < 32; y++)
@@ -773,26 +1211,22 @@ static void paint_props(void)
             p[0] = lerpf(0.42f, 0.22f, t) + 0.35f * s, p[1] = lerpf(0.56f, 0.30f, t) + 0.35f * s;
             p[2] = lerpf(0.78f, 0.46f, t) + 0.25f * s;
         }
-    /* a wheel's face: tyre, a bright hub with five holes */
+    /* a hub (lamps' and benches' metal), water: blue ripples */
     rect(&c, 192, 32, 224, 64, 0x2A2A30u);
     disc(&c, 208, 48, 15.5f, 0x34343Cu, 1);
     disc(&c, 208, 48, 10.5f, 0xE6E8EEu, 1);
-    for (k = 0; k < 5; k++)
-        disc(&c, 208 + 6.2f * cosf(k * 2 * GT_PI / 5), 48 + 6.2f * sinf(k * 2 * GT_PI / 5), 1.8f, 0x8A8E98u, 1);
-    disc(&c, 208, 48, 2.4f, 0xB8BCC6u, 1);
-    /* water: blue ripples */
     for (y = 32; y < 64; y++)
         for (x = 224; x < 256; x++) {
             float *p = px(&c, x, y), v = 0.5f + 0.5f * sinf((x * 0.6f + y * 0.3f) + 2 * vnoise(x * 0.2f, y * 0.2f, 16, 141));
-            p[0] = 0.38f + 0.25f * v, p[1] = 0.62f + 0.2f * v, p[2] = 0.86f + 0.12f * v;
+            p[0] = 0.48f + 0.25f * v, p[1] = 0.66f + 0.2f * v, p[2] = 0.88f + 0.12f * v;
         }
-    /* flowers: dots of colour on green */
+    /* flowers: big bold blooms with a light middle, on a bed of leaves */
     rect(&c, 192, 64, 224, 96, 0x4E9A3Au);
-    for (k = 0; k < 26; k++) {          /* big bold blooms with a light middle, on a bed of leaves */
+    for (k = 0; k < 30; k++) {
         static const uint32_t fl[5] = { 0xFF4A64u, 0xFFD02Au, 0xFFFFFFu, 0xC060FFu, 0xFF7A20u };
-        float fx = 194 + hashf(151, (uint32_t)k) * 28, fy = 66 + hashf(152, (uint32_t)k) * 28;
+        float fx = 193 + hashf(151, (uint32_t)k) * 30, fy = 65 + hashf(152, (uint32_t)k) * 30;
         disc(&c, fx + 0.6f, fy + 0.8f, 2.9f, 0x2E6A2Au, 0.7f);
-        disc(&c, fx, fy, 2.7f, fl[k % 5], 1);
+        disc(&c, fx, fy, 2.6f, fl[k % 5], 1);
         disc(&c, fx - 0.5f, fy - 0.5f, 0.9f, 0xFFF6C0u, 1);
     }
     rect(&c, 224, 64, 256, 96, 0x2A2A30u);                     /* rubber */
@@ -841,7 +1275,345 @@ static void paint_props(void)
         text(&c, sx + 32 - w * 0.5f + 0.5f, sy + 5, signs[k], 0x1C1C22u);
         text(&c, sx + 32 - w * 0.5f, sy + 4, signs[k], 0xFFF4D6u);
     }
+    paint_sprites(&c);
+    /* crates: slatted, light wood; fruit: rows of round fruit in four colours */
+    for (y = 384; y < 416; y++)
+        for (x = 0; x < 64; x++) {
+            float *p = px(&c, x, y), col[3];
+            if (x < 32) {
+                col3(0xD8B07Au, col);
+                if ((y - 384) % 8 < 1 || x % 32 < 2 || x % 32 > 29)
+                    col3(0xA07848u, col);
+            } else {
+                static const uint32_t fr[4] = { 0xFF8A1Eu, 0xE83A2Au, 0x8AD040u, 0xFFD838u };
+                int fx = (x - 32) / 8, fy = (y - 384) / 8;
+                float dx = (x - 32) % 8 - 3.5f, dy = (y - 384) % 8 - 3.5f;
+                col3(dx * dx + dy * dy < 12 ? fr[(fx / 2 + (fy / 2) * 2) % 4] : 0x6A4A2Au, col);
+                if (dx * dx + dy * dy < 3 && dx < 0 && dy < 0)
+                    col[0] = col[0] * 0.6f + 0.4f, col[1] = col[1] * 0.6f + 0.4f, col[2] = col[2] * 0.6f + 0.4f;
+            }
+            p[0] = col[0], p[1] = col[1], p[2] = col[2];
+        }
+    /* a barn's long wall: red boards, white trim, a big door with a white cross; its end: boards, a hay door */
+    for (y = 384; y < 448; y++)
+        for (x = 64; x < 160; x++) {
+            float *p = px(&c, x, y), col[3], v = 0.92f + 0.08f * vnoise(x * 0.4f, y * 0.05f, 64, 161);
+            int lx = x < 128 ? x - 64 : x - 128, ly = y - 384, w = x < 128 ? 64 : 32;
+            col3(0xB83A30u, col);
+            if (lx % 4 == 0)
+                v *= 0.82f;
+            if (lx < 2 || lx >= w - 2 || ly < 2)
+                col3(0xF4F0E8u, col), v = 1;
+            if (x < 128 && lx >= 22 && lx < 42 && ly >= 30) {          /* the door */
+                int dx = lx - 22, dy = ly - 30;
+                col3(0x9A2A22u, col);
+                if (dx < 2 || dx >= 18 || dy < 2 || abs(dx * 34 / 20 - dy) < 2 || abs((19 - dx) * 34 / 20 - dy) < 2)
+                    col3(0xF4F0E8u, col), v = 1;
+            }
+            if (x >= 128 && lx >= 10 && lx < 22 && ly >= 8 && ly < 20)  /* the hay door */
+                col3(0x3A2A24u, col), v = 1;
+            p[0] = col[0] * v, p[1] = col[1] * v, p[2] = col[2] * v;
+        }
+    /* stone (a bridge, a plinth): blocks; bronze: dark green-brown with a sheen; hay: gold straw */
+    for (y = 384; y < 448; y++)
+        for (x = 160; x < 256; x++) {
+            float *p = px(&c, x, y), col[3], v;
+            if (x < 192) {
+                int row = (y - 384) / 8, bx = (x - 160 + (row & 1) * 6) % 12;
+                v = (bx == 0 || (y - 384) % 8 == 0) ? 0.72f : 0.92f + 0.12f * hashf(171, (uint32_t)(row * 16 + (x - 160 + (row & 1) * 6) / 12));
+                col3(0xCDBA9Au, col);
+            } else if (x < 224 && y < 416) {
+                v = 0.8f + 0.3f * vnoise(x * 0.3f, y * 0.3f, 64, 172);
+                col3(0x5A7A5Au, col);
+            } else if (x >= 224) {
+                v = 0.85f + 0.2f * vnoise(x * 0.9f, y * 0.12f, 64, 173);
+                col3(0xE8C870u, col);
+            } else {
+                v = 1;
+                col3(0xFFFFFFu, col);
+            }
+            p[0] = col[0] * v, p[1] = col[1] * v, p[2] = col[2] * v;
+        }
+    /* weatherboard (a windmill, a shed): white boards; a silo: ribbed metal; a farmhouse: cream walls and windows */
+    for (y = 448; y < 512; y++)
+        for (x = 0; x < 160; x++) {
+            float *p = px(&c, x, y), col[3], v = 1;
+            int ly = y - 448;
+            if (x < 32) {
+                col3(0xFAF6EEu, col);
+                v = ly % 5 == 4 ? 0.80f : 0.96f + 0.04f * (ly % 5);
+                if (x >= 12 && x < 20 && ly >= 46)
+                    col3(0x4A3A30u, col), v = 1;            /* a door at the foot */
+                if (x >= 13 && x < 19 && ly >= 14 && ly < 22)
+                    col3(0x3A4A6Au, col), v = 1;            /* a window */
+            } else if (x < 64) {
+                col3(0xE4E8EEu, col);
+                v = ((x - 32) % 4 == 0 ? 0.82f : 1.0f) * (ly % 12 == 0 ? 0.85f : 1.0f);
+            } else {
+                int lx = x < 128 ? x - 64 : x - 128, w = x < 128 ? 64 : 32;
+                col3(0xFFF4E2u, col);
+                v = 0.96f + 0.04f * vnoise(x * 0.5f, y * 0.5f, 64, 181);
+                if (x < 128) {
+                    int k2;
+                    for (k2 = 0; k2 < 2; k2++) {            /* two windows up, two down and a door */
+                        int wx = 8 + k2 * 40, top;
+                        for (top = 0; top < 2; top++) {
+                            int wy = top ? 10 : 38;
+                            if (lx >= wx && lx < wx + 12 && ly >= wy && ly < wy + 13) {
+                                col3((lx - wx) == 6 || (ly - wy) == 6 ? 0xFAF8F2u : 0x3A5A8Au, col), v = 1;
+                                if (lx == wx || lx == wx + 11 || ly == wy || ly == wy + 12)
+                                    col3(0xFAF8F2u, col);
+                            }
+                        }
+                    }
+                    if (lx >= 28 && lx < 37 && ly >= 40)
+                        col3(0x3A6A4Au, col), v = 1;
+                } else if (lx >= 10 && lx < 22 && ly >= 22 && ly < 35) {
+                    col3((lx - 10) == 6 ? 0xFAF8F2u : 0x3A5A8Au, col), v = 1;
+                }
+                (void)w;
+            }
+            p[0] = col[0] * v, p[1] = col[1] * v, p[2] = col[2] * v;
+        }
     to_image(&c, 4, GT_IMG_MIPMAP | GT_IMG_CUTOUT);
+}
+
+/* ---- The vehicle atlas (256 x 256) ------------------------------------------------------------------------ */
+static const short vhr[VH_COUNT][4] = {
+    { 0, 0, 128, 48 },              /* side glass: rear and front windows, the pillars */
+    { 128, 0, 192, 48 },            /* windscreen */
+    { 192, 0, 256, 48 },            /* rear window */
+    { 0, 48, 256, 96 },             /* the bus's windows */
+    { 0, 96, 64, 160 },             /* the bus's front */
+    { 128, 96, 256, 160 },          /* a van's side */
+    { 0, 160, 64, 224 },            /* crates */
+    { 128, 160, 160, 192 },         /* white */
+    { 160, 160, 192, 192 },         /* hub */
+    { 192, 160, 224, 192 },         /* tyre */
+    { 224, 160, 256, 192 },         /* headlamp */
+    { 128, 192, 160, 224 },         /* tail lamp */
+    { 160, 192, 192, 224 },         /* grille */
+    { 192, 192, 224, 208 },         /* rear plate */
+    { 192, 208, 224, 224 },         /* front plate */
+    { 224, 192, 256, 224 },         /* skin */
+    { 0, 224, 64, 256 },            /* a sail */
+    { 64, 224, 96, 256 },           /* dark (wheel arches) */
+    { 96, 224, 128, 256 },          /* chrome */
+    { 64, 96, 128, 160 },           /* the bus's back */
+    { 64, 160, 128, 224 },          /* one window in its frame (a truck's, a van's, the bus's door) */
+};
+
+void veh_uv(int what, float uv[4])
+{
+    const short *r = vhr[what];
+    uv[0] = (r[0] + 0.5f) / 256.0f;
+    uv[1] = (r[1] + 0.5f) / 256.0f;
+    uv[2] = (r[2] - 0.5f) / 256.0f;
+    uv[3] = (r[3] - 0.5f) / 256.0f;
+}
+
+/* glass with the evening sky in it: lilac above, warm below, a streak */
+static void glass_px(canvas *c, float x0, float y0, float x1, float y1, float r)
+{
+    int x, y, k;
+    rrect(c, x0, y0, x1, y1, r, 0x2A2E3Au);
+    for (y = (int)(y0 + 2); y < (int)(y1 - 2); y++)
+        for (x = (int)(x0 + 2); x < (int)(x1 - 2); x++) {
+            float t = (y - y0) / (y1 - y0), g[3], s = (x - x0) + (y - y0) * 1.2f;
+            g[0] = lerpf(0.62f, 0.32f, t), g[1] = lerpf(0.66f, 0.34f, t), g[2] = lerpf(0.86f, 0.52f, t);
+            if (fmodf(s, 34.0f) < 5.0f)
+                for (k = 0; k < 3; k++) g[k] = lerpf(g[k], 1.0f, 0.45f);
+            over(c, x, y, g, 1);
+        }
+}
+
+static void paint_vehicle(void)
+{
+    canvas c = cv_new(256, 256, 1, 1, 1, 1);
+    int x, y, k;
+    /* side glass: the pillars body-dark, two windows with rounded corners */
+    rect(&c, 0, 0, 128, 48, 0x22242Cu);
+    glass_px(&c, 7, 5, 60, 44, 4);
+    glass_px(&c, 67, 5, 122, 44, 4);
+    rect(&c, 0, 44, 128, 48, 0x22242Cu);
+    /* windscreen: a black rubber frame, glass, the wipers' sweep */
+    rect(&c, 128, 0, 192, 48, 0x22242Cu);
+    glass_px(&c, 131, 3, 189, 45, 3);
+    for (k = 0; k < 2; k++)
+        for (x = 0; x < 16; x++)
+            shade(&c, 142 + k * 22 + x, 42 - x / 3, 0.4f);
+    /* rear window: a frame, glass, a brake light at the top, demister lines */
+    rect(&c, 192, 0, 256, 48, 0x22242Cu);
+    glass_px(&c, 195, 4, 253, 45, 3);
+    rect(&c, 214, 5, 234, 8, 0xE03028u);
+    for (y = 14; y < 42; y += 5)
+        rect(&c, 199, y, 249, y + 1, 0x8A6A6Au);
+    /* the bus's windows: six in a row in dark frames, their tops sliding vents */
+    rect(&c, 0, 48, 256, 96, 0x22242Cu);
+    for (k = 0; k < 6; k++) {
+        float wx = 4 + k * 42.0f;
+        glass_px(&c, wx, 52, wx + 38, 92, 3);
+        rect(&c, (int)wx + 2, 62, (int)wx + 36, 63, 0x22242Cu);
+    }
+    /* the bus's front: a big windscreen, the destination board */
+    rect(&c, 0, 96, 64, 160, 0x22242Cu);
+    rect(&c, 4, 99, 60, 110, 0x16161Au);
+    {
+        static const char *dest = "TOWN";
+        int i;
+        for (i = 0; dest[i]; i++)
+            ;
+        text(&c, 32 - i * 3.0f, 101, dest, 0xFFB030u);
+    }
+    glass_px(&c, 3, 113, 61, 157, 3);
+    /* the bus's back: a rear window, an engine grille */
+    rect(&c, 64, 96, 128, 160, 0x22242Cu);
+    glass_px(&c, 68, 99, 124, 130, 3);
+    for (y = 136; y < 156; y += 3)
+        rect(&c, 72, y, 120, y + 1, 0x4A4A54u);
+    /* a van's side: white (the paint), the doors' seams and handles */
+    for (y = 96; y < 160; y++)
+        for (x = 128; x < 256; x++) {
+            float *p = px(&c, x, y), v = 1.0f;
+            int lx = x - 128;
+            if (lx == 44 || lx == 45 || lx == 92 || lx == 93 || lx == 124 || y == 156)
+                v = 0.55f;
+            if ((lx >= 36 && lx < 42 && y >= 120 && y < 123) || (lx >= 96 && lx < 102 && y >= 120 && y < 123))
+                v = 0.45f;
+            p[0] = p[1] = p[2] = v;
+        }
+    /* crates: slatted boards */
+    for (y = 160; y < 224; y++)
+        for (x = 0; x < 64; x++) {
+            float *p = px(&c, x, y), col[3], v = 0.92f + 0.08f * vnoise(x * 0.5f, y * 0.1f, 64, 191);
+            col3(0xD2A86Eu, col);
+            if ((y - 160) % 16 < 2 || x % 32 < 2)
+                v *= 0.7f;
+            if (x % 32 > 10 && x % 32 < 22 && (y - 160) % 32 > 10 && (y - 160) % 32 < 18)
+                col3(0x5A3A2Au, col);   /* a stencilled mark */
+            p[0] = col[0] * v, p[1] = col[1] * v, p[2] = col[2] * v;
+        }
+    /* one window in its frame */
+    rect(&c, 64, 160, 128, 224, 0x22242Cu);
+    glass_px(&c, 68, 164, 124, 220, 5);
+    rect(&c, 128, 160, 160, 192, 0xFFFFFFu);
+    /* a hub: chrome with five holes on a dark tyre wall */
+    rect(&c, 160, 160, 192, 192, 0x2A2A30u);
+    disc(&c, 176, 176, 15.5f, 0x34343Cu, 1);
+    disc(&c, 176, 176, 10.5f, 0xE6E8EEu, 1);
+    for (k = 0; k < 5; k++)
+        disc(&c, 176 + 6.2f * cosf(k * 2 * GT_PI / 5), 176 + 6.2f * sinf(k * 2 * GT_PI / 5), 1.8f, 0x8A8E98u, 1);
+    disc(&c, 176, 176, 2.4f, 0xB8BCC6u, 1);
+    /* a tyre's tread */
+    for (y = 160; y < 192; y++)
+        for (x = 192; x < 224; x++) {
+            float *p = px(&c, x, y), v = (x - 192) % 6 < 2 ? 0.13f : 0.19f;
+            p[0] = p[1] = p[2] = v;
+        }
+    /* a headlamp: a round lamp on chrome; a tail lamp: red with an amber band */
+    rect(&c, 224, 160, 256, 192, 0xC8CCD4u);
+    disc(&c, 240, 176, 13, 0xFFFFF0u, 1);
+    disc(&c, 240, 176, 8, 0xFFF4D0u, 1);
+    rect(&c, 128, 192, 160, 224, 0xD82A22u);
+    rect(&c, 128, 192, 160, 200, 0xFF9A1Eu);
+    rect(&c, 128, 216, 160, 224, 0xF4F4F4u);
+    /* a grille: chrome bars on black */
+    rect(&c, 160, 192, 192, 224, 0x1C1C22u);
+    for (y = 195; y < 222; y += 5)
+        rect(&c, 162, y, 190, y + 2, 0xB8BCC6u);
+    /* number plates: yellow at the back, white at the front, dark marks */
+    rect(&c, 192, 192, 224, 208, 0xFFD430u);
+    rect(&c, 192, 208, 224, 224, 0xF6F6F0u);
+    for (k = 0; k < 5; k++) {
+        rect(&c, 196 + k * 5, 197, 199 + k * 5, 204, 0x1C1C22u);
+        rect(&c, 196 + k * 5, 213, 199 + k * 5, 220, 0x1C1C22u);
+    }
+    rect(&c, 224, 192, 256, 224, 0xF2C8A8u);   /* skin */
+    /* a windmill's sail: a lattice of white bars on its red-brown canvas */
+    for (y = 224; y < 256; y++)
+        for (x = 0; x < 64; x++) {
+            float *p = px(&c, x, y), col[3];
+            col3(((x % 8) < 2 || (y % 8) < 2) ? 0xF4F0E8u : 0xA8503Cu, col);
+            p[0] = col[0], p[1] = col[1], p[2] = col[2];
+        }
+    rect(&c, 64, 224, 96, 256, 0x16161Cu);      /* dark */
+    for (y = 224; y < 256; y++)                 /* chrome: a bright band */
+        for (x = 96; x < 128; x++) {
+            float *p = px(&c, x, y), t = (y - 224) / 32.0f, v = 0.62f + 0.38f * expf(-(t - 0.35f) * (t - 0.35f) * 30);
+            p[0] = v * 0.96f, p[1] = v * 0.97f, p[2] = v;
+        }
+    to_image(&c, 3, GT_IMG_MIPMAP);
+}
+
+/* ---- The compass rose round the fountain: 17 m across in 256 ------------------------------------------- */
+static void paint_rose(void)
+{
+    canvas c = cv_new(256, 256, 0.72f, 0.68f, 0.64f, 1);
+    int x, y, k;
+    const float R = 128, ring0 = 124, ring1 = 116, star = 108, inner = 46;   /* (pixels from the middle) */
+    for (y = 0; y < 256; y++)
+        for (x = 0; x < 256; x++) {
+            float dx = x + 0.5f - 128, dy = y + 0.5f - 128, d = sqrtf(dx * dx + dy * dy), a = atan2f(dy, dx);
+            float *p = px(&c, x, y), col[3], v = 0.95f + 0.07f * vnoise(x * 0.25f, y * 0.25f, 64, 201);
+            int i;
+            col3(0xEAE0CCu, col);       /* pale sandstone slabs */
+            {                           /* slabs in rings and radial joints */
+                float ring = fmodf(d, 16.0f), seg = fmodf((a + GT_PI) * d / (2 * GT_PI) * (2 * GT_PI) / 22.0f, 1.0f);
+                if (ring < 1.0f || seg < 0.05f)
+                    v *= 0.82f;
+            }
+            /* the star: eight points, the long ones north, east, south, west (the town's -z is north) */
+            for (i = 0; i < 8; i++) {
+                float pa = i * GT_PI / 4, len = (i & 1) ? star * 0.62f : star, w = (i & 1) ? 15.0f : 22.0f;
+                float da = a - pa, along, across;
+                while (da > GT_PI) da -= 2 * GT_PI;
+                while (da < -GT_PI) da += 2 * GT_PI;
+                along = d * cosf(da);
+                across = d * sinf(da);
+                if (along > 0 && along < len && fabsf(across) < w * (1 - along / len)) {
+                    /* each point in two halves, light and dark: the toy's bevel */
+                    uint32_t lc = (i & 1) ? 0xC8A050u : (i == 6 ? 0xD8402Eu : 0x3A5A9Au);
+                    col3(across > 0 ? lc : rgb_scale(lc, 0.72f), col);
+                    v = 0.98f + 0.04f * vnoise(x * 0.4f, y * 0.4f, 64, 202);
+                    if (fabsf(across) > w * (1 - along / len) - 1.2f)
+                        v *= 0.7f;
+                }
+            }
+            if (d < inner)                      /* under the fountain: plain */
+                col3(0xD8CCB4u, col), v = 0.95f;
+            if (d > ring1 && d < ring0) {       /* a dark granite band */
+                col3(0x6A6470u, col);
+                v = 0.9f + 0.15f * hashf(203, (uint32_t)((int)((a + GT_PI) * 40)));
+            }
+            if (d >= ring0 && d < R)            /* its kerb */
+                col3(0xB8AEA0u, col), v = 0.95f;
+            if (d >= R)
+                col3(0xA89A8Cu, col), v = 1;
+            for (i = 0; i < 4; i++) {           /* N, E, S, W letters' marks: a bronze stud at each long point */
+                float sa = i * GT_PI / 2, sx = 128 + cosf(sa) * (star + 2), sy = 128 + sinf(sa) * (star + 2);
+                if ((x + 0.5f - sx) * (x + 0.5f - sx) + (y + 0.5f - sy) * (y + 0.5f - sy) < 10)
+                    col3(0xE8C050u, col), v = 1;
+            }
+            p[0] = col[0] * v, p[1] = col[1] * v, p[2] = col[2] * v;
+        }
+    (void)k;
+    to_image(&c, 3, GT_IMG_MIPMAP);
+}
+
+/* ---- The farmland's detail: pale, a little grain and clod, tiled every 8 m ------------------------------ */
+static void paint_field(void)
+{
+    /* (128 square: the same as the farmland's pages over it. DOS-GL's G400 path sets up a fogged triangle on the
+     * CPU, and there a second map smaller than the first is sampled at the first's size: 2026-12-10) */
+    canvas c = cv_new(128, 128, 1, 1, 1, 1);
+    int x, y;
+    for (y = 0; y < 128; y++)
+        for (x = 0; x < 128; x++) {
+            float *p = px(&c, x, y), n = fbm((float)x, (float)y, 128, 8, 3, 211), g = hashf(212, (uint32_t)(y * 128 + x));
+            float v = 0.90f + 0.10f * n + (g < 0.08f ? -0.06f : g > 0.94f ? 0.04f : 0);
+            p[0] = v, p[1] = v, p[2] = v * 0.98f;
+        }
+    to_image(&c, 3, GT_IMG_MIPMAP);
 }
 
 /* ---- Sprites --------------------------------------------------------------------------------------------- */
@@ -873,24 +1645,56 @@ static void paint_blob(void)
     to_image(&c, 3, GT_IMG_CLAMP);
 }
 
+/* Clouds: four in 128 x 128 cells (a bank of heaps, a towering heap, a long streak, a pair of puffs). Each a union
+ * of soft puffs lit from below (the low sun), its alpha easing to nothing well inside its cell on every side:
+ * no edge shows at any angle. Light so that the test's colours (gold towards the sun, rose and lilac away) tint
+ * them. */
+typedef struct puff { float x, y, r; } puff;
 static void paint_cloud(void)
 {
-    canvas c = cv_new(128, 64, 1, 1, 1, 0);
-    int x, y, k;
-    for (y = 0; y < 64; y++)
-        for (x = 0; x < 128; x++) {
-            float *p = px(&c, x, y), d = 0, u = (x + 0.5f) / 128.0f, v = (y + 0.5f) / 64.0f;
-            for (k = 0; k < 7; k++) {
-                float cx = 0.18f + 0.64f * k / 6.0f + 0.05f * (hashf(161, (uint32_t)k) - 0.5f);
-                float cy = 0.62f - 0.28f * sinf(GT_PI * k / 6.0f) * (0.7f + 0.3f * hashf(162, (uint32_t)k));
-                float r = 0.13f + 0.12f * sinf(GT_PI * k / 6.0f), dx = (u - cx) / r * 0.5f, dy = (v - cy) / r;
-                d += expf(-(dx * dx + dy * dy) * 2.2f);
+    static const puff shapes[4][9] = {
+        { { 0.26f, 0.60f, 0.13f }, { 0.40f, 0.52f, 0.17f }, { 0.55f, 0.48f, 0.19f }, { 0.70f, 0.55f, 0.15f },
+          { 0.80f, 0.62f, 0.10f }, { 0.48f, 0.62f, 0.14f }, { 0.62f, 0.63f, 0.13f }, { 0.34f, 0.64f, 0.10f }, { 0, 0, 0 } },
+        { { 0.50f, 0.40f, 0.17f }, { 0.40f, 0.52f, 0.16f }, { 0.60f, 0.54f, 0.16f }, { 0.50f, 0.28f, 0.12f },
+          { 0.32f, 0.64f, 0.12f }, { 0.68f, 0.64f, 0.12f }, { 0.50f, 0.62f, 0.16f }, { 0.58f, 0.36f, 0.12f }, { 0, 0, 0 } },
+        { { 0.22f, 0.55f, 0.08f }, { 0.32f, 0.52f, 0.10f }, { 0.44f, 0.50f, 0.11f }, { 0.56f, 0.51f, 0.11f },
+          { 0.68f, 0.53f, 0.10f }, { 0.78f, 0.55f, 0.08f }, { 0.50f, 0.56f, 0.09f }, { 0.38f, 0.57f, 0.08f }, { 0.62f, 0.57f, 0.08f } },
+        { { 0.32f, 0.55f, 0.13f }, { 0.42f, 0.48f, 0.12f }, { 0.36f, 0.62f, 0.10f }, { 0.64f, 0.58f, 0.12f },
+          { 0.72f, 0.50f, 0.10f }, { 0.58f, 0.62f, 0.09f }, { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } },
+    };
+    canvas c = cv_new(256, 256, 1, 1, 1, 0);
+    int s, x, y, k;
+    for (s = 0; s < 4; s++)
+        for (y = 0; y < 128; y++)
+            for (x = 0; x < 128; x++) {
+                float u = (x + 0.5f) / 128.0f, v = (y + 0.5f) / 128.0f, d = 0, lit = 0, wsum = 0, edge, a, *p;
+                for (k = 0; k < 9; k++) {
+                    const puff *f = &shapes[s][k];
+                    float dx, dy, q, w;
+                    if (f->r <= 0)
+                        continue;
+                    dx = (u - f->x) / f->r;
+                    dy = (v - f->y) / f->r;
+                    q = dx * dx + dy * dy;
+                    w = expf(-q * 2.4f);
+                    d += w;
+                    if (q < 1.6f) {     /* the puff as a ball lit from below and in front */
+                        float nz = sqrtf(fmaxf(0, 1.0f - q / 1.6f)), nd = dy / 1.26f;
+                        lit += w * clampf(0.55f * nz + 0.65f * nd + 0.25f, 0, 1);
+                        wsum += w;
+                    }
+                }
+                d *= smooth01((0.80f - v + 0.05f * vnoise(u * 8, 0, 8, 225 + (uint32_t)s)) / 0.24f);   /* a soft base */
+                /* the window: nothing past 6% from the cell's edges, all of it by 22% */
+                edge = fminf(fminf(u, 1 - u), fminf(v, 1 - v));
+                d *= smooth01((edge - 0.06f) / 0.16f);
+                a = smooth01((d - 0.16f) / 0.55f);
+                a *= 0.90f + 0.10f * vnoise(u * 10, v * 10, 10, 221 + (uint32_t)s);
+                p = px(&c, (s & 1) * 128 + x, (s >> 1) * 128 + y);
+                lit = wsum > 0 ? lit / wsum : 0.5f;
+                p[0] = p[1] = p[2] = clampf(0.50f + 0.50f * lit + 0.05f * (1 - a), 0, 1);
+                p[3] = a;
             }
-            d *= smooth01((0.80f - v) / 0.10f);        /* a flat base */
-            d = clampf((d - 0.30f) * 1.6f, 0, 1) * (0.8f + 0.2f * vnoise(u * 12, v * 6, 12, 163));
-            p[0] = p[1] = p[2] = lerpf(0.86f, 1.0f, 1.0f - v);
-            p[3] = d * 0.95f;
-        }
     to_image(&c, 4, GT_IMG_CLAMP | GT_IMG_MIPMAP);
 }
 
@@ -908,6 +1712,9 @@ void paint_textures(void)
     paint_glow();
     paint_blob();
     paint_cloud();
+    paint_rose();
+    paint_field();
+    paint_vehicle();
     if (nimages != GT_T_COUNT) {
         fprintf(stderr, "towngen: %d textures painted, %d expected\n", nimages, GT_T_COUNT);
         exit(1);

@@ -166,8 +166,8 @@ The first pieces of the tiered renderer, which the tests draw through:
   (`r_mesh_draw_part`: a quad, a chunk of triangles), or in immediate mode
   (`r_mesh_immediate`, unit 0's coordinates only). `r_mesh_draw_map` puts
   either UV set on either unit (a lightmap pass on one unit takes uv1 on unit
-  0). A mesh filled each frame (GTOWN's vehicles and glows) is drawn from
-  client arrays with spans of its own, each within 256 vertices.
+  0). A mesh filled each frame (GTOWN's vehicles, trees, people and glows) is
+  drawn from client arrays with spans of its own, each within 256 vertices.
 - **Textures**: RGBA8 uploads with every mipmap level box-filtered on the CPU
   (`texutil.c`'s), bilinear (`GL_LINEAR_MIPMAP_NEAREST`) or point sampled;
   DXT1 (`GL_COMPRESSED_RGB_S3TC_DXT1_EXT`, compressed here by `rimg.c`) where
@@ -226,6 +226,10 @@ among them).
 
 `make glbench-loopa CARD=g400` runs every test in 86Box with 5 frames each
 (`GLBENCH_ARGS`): which run and which skip, not speed (86Box's is no card's).
+GTOWN's whole story with its review frames takes about 6 minutes there and
+reports only at its end, past run.py's idle limit:
+`GLBENCH_ARGS="--tests GTOWN --frames 875 -fixed -test --story-shots
+75,240,330,450,560,650,760,874" LOOPA_FLAGS="--idle 1800 --timeout 3600"`.
 `GLBENCH_LOOPA` names the run and `LOOPA_FLAGS` passes run.py's own, after
 the target's (`--idle`, `--timeout` override them): DOS-GL's software
 renderer is `GLBENCH_LOOPA=glbench-soft LOOPA_FLAGS='--pre "SET
@@ -274,66 +278,115 @@ frees once its meshes and textures are with GL.
 
 ### GTOWN, Toy Town (DX6)
 
-A toy town at golden-hour dusk after Fifth Wheel's look ("Transport Tycoon x
-Ignition x Fortnite"): `tools/gen/towngen.c` lays it out, `gtmesh.c` builds it
-(rounded lofts, prisms, cones and blobs for the props and vehicles, walls of
-facade bays), `gtpaint.c` paints its textures, `gtbake.c` lights it, and
-`src/glbench/gtown.h` is the plan and the pack's layout both sides share.
+A toy town at dusk in its farmland, after Fifth Wheel's look ("Transport
+Tycoon x Ignition x Fortnite"): `tools/gen/towngen.c` lays the town out,
+`gtland.c` the farmland, `gtmodel.c` the models the test builds each frame,
+`gtmesh.c` the shapes (rounded lofts, prisms, frustums, cones, blobs and domes,
+walls of facade bays), `gtpaint.c` paints the textures, `gtbake.c` lights it,
+and `src/glbench/gtown.h` is the plan and the pack's layout both sides share.
 
-- **The town**: 3 x 3 blocks of 52 m round a cobbled square with a fountain,
-  benches, flower beds, trees and lamps; the church north of it (nave, clock
-  tower at the square, spire); twelve shops facing the square (gables to the
-  street, striped awnings, signs: BAKERY, CAFE, TOYS...); 36 houses (plaster
-  in eight pastel tints or brick, pitched roofs in seven colours, chimneys,
-  door canopies, front gardens with paths and picket fences or hedges); a
-  ring road; meadows rolling up into low hills; lollipop and cone trees in
-  the gardens, the square, the churchyard and the fields. Kerbs, pavements, junctions, bold road markings.
-- **Textures** (256x256 at most, mipmapped, bilinear): grass, asphalt with its
-  markings, paving, cobbles, roof tiles (tinted), a house facade atlas and a
-  civic one (bays two storeys tall: windows with frames, glazing bars and
-  curtains, doors, shop fronts with goods, the church's stained glass, clock
-  and door), a props atlas (leaves, bark, wood, the fence's cut-out, awnings,
-  signs, a wheel's hub, glass), a glow, a shadow blob and a cloud.
-- **Light**, baked by a small ray tracer over every shadow caster: the sky's
-  light by what a surface sees of it (ambient occlusion, a warm bounce from
-  the ground), the sun 17 degrees up in the west-south-west by eight jittered
-  rays (long soft shadows), the 20 lamps' pools, lit windows' and shop
-  windows' glow on the pavements; on the walls lit windows glow whatever
-  falls on them. Into 13 lightmap pages (the 9 blocks' at 256x256, the four
-  strips round the ring road's at 256x64) for the ground, walls and roofs; into
-  vertex colours for the props and the land outside. Warm sun, cool
-  lavender shade, no darker than about half.
-- **Drawing**: per cell (the 9 blocks, the 4 strips, 4 quarters of land, the
-  sky), frustum-culled: each lightmapped batch with its base texture on unit
-  0 and the cell's page on unit 1, both `GL_MODULATE` over the vertex colour
-  (a tint): the G400's combiner. One texture unit (the base tier, `floor`):
-  the same batches, then the lightmap pass `GL_DST_COLOR, GL_ZERO` with depth
-  writes off and the fog's colour white (so the haze is applied once). The
-  props: the props atlas over baked colours, alpha-tested cut-outs, near and
-  far models by the cell's distance (42 m). Linear fog in the horizon's
-  colour from 100 m (thinning as the camera rises), on only for cells reaching
+- **The town**: 3 x 3 blocks of 52 m round a square; the church north of it
+  (nave, clock tower at the square, spire); twelve shops facing the square
+  (gables to the street with their own windows, striped awnings, signs:
+  BAKERY, CAFE, TOYS...); 36 houses (plaster in eight pastel paints or brick,
+  pitched roofs in seven colours, chimneys, door canopies, front gardens with
+  paths and picket fences or hedges); a ring road; lamps; lollipop, cone and
+  oak trees in the gardens, the square and the churchyard. Kerbs, pavements,
+  junctions, bold road markings.
+- **The square**: a border of dark setts, four paths of slabs to a compass
+  rose round the fountain (its own texture: an eight-point star, a granite
+  band), cobbles between; raised round planters (stone rims, flowers heaped
+  in them); three market stalls with striped canopies and crates of fruit; a
+  cafe's tables under parasols; a statue on a plinth; a phone box, a post
+  box, bollards across the paths' ends, bicycles in a rack, benches round the
+  fountain; peg people (round bodies, ball heads, bright clothes) standing
+  about, six more walking round the rose and round the square.
+- **The farmland**: past the ring road a strip of fields to 133 m, then eight
+  squares of farmland to 400 m (hills rolling up from the town, a knoll, a
+  river's valley), then hazy land to the horizon. A patchwork of fields in
+  rows (pasture with mown stripes, young crops in rows, ploughed furrows,
+  yellow rapeseed, gold wheat with tramlines and bales, meadows), hedgerows
+  between them with trees along them, a river winding round the town's north
+  and east, two lanes from the ring road to two farms (farmhouse, barn, silos,
+  shed), a hump-backed bridge, a windmill on its knoll (its sails turn), woods
+  on the hills. The fields' colours are baked with their light into the
+  farmland's lightmap pages (a pale detail texture over them): the patchwork
+  is texels, not triangles; its trees are billboards.
+- **Textures** (mipmapped, bilinear): grass, asphalt with its markings,
+  paving, cobbles, roof tiles (tinted), the compass rose, the farmland's
+  pale detail (128x128); a house facade atlas and a civic one at 512x512 (bays two storeys
+  tall at 2.6 cm a texel: windows with lintels or brick arches, frames,
+  glazing bars, curtains, sills, shutters and window boxes, panelled doors,
+  shop fronts with goods, the church's stained glass, clock and door; the
+  gables' own pictures with their windows); a props atlas of 256x512 (leaves,
+  bark, wood, the fence's cut-out, awnings, signs, crates and fruit, barn,
+  farmhouse and weatherboard walls, stone, bronze, a phone box, a bicycle's
+  cut-out, the billboards: three trees and a person); a vehicle atlas (side
+  windows with their pillars and frames, windscreens, rear windows, the
+  bus's windows and destination board, lamps, grille, number plates, hubs,
+  tyres, a sail's lattice); a glow, a shadow blob, and four clouds whose
+  alpha fades to nothing well inside their edges.
+- **Light**, baked by a small ray tracer over every shadow caster: the dusk
+  sky's light by what a surface sees of it (ambient occlusion, a warm bounce
+  from the ground), the sun 8 degrees up in the west-south-west by eight
+  jittered rays (long soft shadows), the 22 lamps' pools, lit windows' and
+  shop windows' glow on the pavements; on the walls lit windows glow whatever
+  falls on them. A wall's paint goes in its light, so its windows and doors
+  keep their own colours. Over 1 the light is scaled down whole (a sunlit
+  wall stays orange). Into 21 lightmap pages (the 9 blocks' at 256x256, the
+  four strips' at 256x64, the farmland's at 128x128 with its colours) for the
+  ground, walls and roofs; into vertex colours for the props and the land
+  past the farmland; for each tree and person the sun and sky at its crown.
+  Warm orange sun, lavender shade, no darker than about half.
+- **Drawing**: per cell (the 9 blocks, the 4 strips, the 8 farmland squares,
+  the 4 sides of the land past them, the square's 4 quarters' props, the
+  sky's 6 sectors and cap), frustum-culled: each lightmapped batch with its
+  base texture on unit 0 and the cell's page on unit 1, both `GL_MODULATE`
+  over the vertex colour (a tint): the G400's combiner. One texture unit (the
+  base tier, `floor`): the same batches, then the lightmap pass
+  `GL_DST_COLOR, GL_ZERO` with depth writes off and the fog's colour white
+  (so the haze is applied once). The props: the props atlas over baked
+  colours, alpha-tested cut-outs, near and far models by the cell's distance
+  (42 m). Linear fog from 150 m (thinning as the camera rises) in the sky's
+  colour at the horizon in each cell's direction, on only for cells reaching
   past its start (a fogged triangle leaves the Matrox's WARP for its fog
-  slicing). The sky (a gradient dome with far hills and soft clouds) round
-  the eye; the sun, lamps, headlights, their pools on the road and tail lamps
-  as additive sprites; a soft shadow under each vehicle (`GL_DST_COLOR`).
-- **Traffic**: 13 toy cars and a bus, each on a lane round a block
-  (clockwise, the block on its right) or round the ring road (the other way,
-  its outer lane), so no two lanes cross; built from the pack's models each
-  frame on the CPU (big wheels spinning and the front ones steering), lit by
-  the same sun and sky as the bake, darker in the buildings' shadows (a sun
-  map of the ground), with a plastic glint; plainer models past 45 m, no
-  wheels past 110 m.
+  slicing). The farmland's detail texture is as big as its pages (128x128):
+  on that CPU path DOS-GL's G400 samples a second map smaller than the first
+  at the first's size (seen 2026-12-10 with 128x128 pages under a 256x256
+  detail: the fields repeated, garbage past them). The sky (a dusk gradient: gold and orange low towards the sun,
+  rose, mauve, a deep dusk blue overhead; two ranges of far hills; clouds lit
+  gold and pink from below) round the eye; the sun's glow behind the clouds;
+  lamps, their pools on the ground, headlights and their pools on the road,
+  tail lamps as additive sprites; a soft shadow under each vehicle
+  (`GL_DST_COLOR`).
+- **Trees and people** by their distance: a smooth model near (trees to 26 m,
+  people to 16 m), a plainer one further (to 40 m), then a billboard (a quad
+  turned to the camera about the vertical, alpha-tested, its corners lit by
+  where they face); the farmland's trees always billboards. Built each frame
+  on the CPU and lit by the sun and sky the baker found for each.
+- **Traffic**: toy cars, vans, little trucks and a bus (rounded bodies,
+  glasshouses with pillars, bumpers, wheel arches, lamps, plates), each on a
+  lane round a block (clockwise, the block on its right) or round the ring
+  road (the other way, its outer lane), so no two lanes cross; built from the
+  pack's models each frame on the CPU (big wheels spinning and the front ones
+  steering), lit by the same sun and sky as the bake, darker in the
+  buildings' shadows (a sun map of the ground), with a plastic glint; plainer
+  models past 45 m, no wheels past 110 m. Headlights on.
 - **The story** (875 frames, 35 s): following the yellow car round the square
-  at street level past the church and the shop row (0-12 s), swinging round
-  the square to the fountain and the church across it (12-21 s), up to the
-  clock tower (21-27 s), rising into an overview of the town from the
-  south-west (27-35 s). Catmull-Rom keys every 2 s, the chase blended in.
-  Frame 450 is the fixed frame.
+  at street level past the church and the shop row (0-12 s), across the
+  square into the sun to the fountain and the church across it (12-21 s), up
+  to the clock tower (21-27 s), rising into an overview of the town and its
+  fields, the river and the windmill from the south-west (27-35 s).
+  Catmull-Rom keys every 2 s, the chase blended in. Frame 450 is the fixed
+  frame.
 - **Budget** (a Pentium II 400 with a G400: DOS-GL about 9,000 cycles a
-  triangle): about 5,100 triangles and 70 draws a frame over the story, at
-  most about 7,100 and 105 (the rise into the overview); the T line's
-  `tris_frame` is the average, its note `draws`, `draws_max`, `tris_max` and
-  `passes`. `GTOWN_LOG=1` logs each frame's (`GT-FRAME`).
+  triangle): about 5,000 triangles and 74 draws a frame over the story, at
+  most about 6,500 (the fountain and the church, frame 465) and 106 draws
+  (the overview); the detail is in textures, lightmaps, levels of detail and
+  culling rather than triangles. The T line's `tris_frame` is the average,
+  its note `draws`, `draws_max`, `tris_max` and `passes`. `GTOWN_LOG=1` logs
+  each frame's (`GT-FRAME`). On one unit (the base tier) the lightmapped
+  batches are drawn twice: about 6,700 triangles and 111 draws a frame.
 - The higher tiers draw it the same way: the test is the DX6 tier's.
 
 Its review frames: `--story-shots 75,240,330,450,560,650,760,874`.

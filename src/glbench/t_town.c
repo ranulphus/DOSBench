@@ -1,19 +1,24 @@
-/* t_town.c - GTOWN, "Toy Town": GLBENCH's DX6-tier game test (docs/tests.md). A toy town at golden-hour dusk,
- * made and lit on the host by tools/gen/towngen.c (GTOWN.PAK beside the program; gtown.h), driven through for
- * 35 s at 25 story frames a second: the camera follows a yellow car round the square at street level, swings
- * round the square to the church, then rises into an overview. Frame n is a pure function of n.
+/* t_town.c - GTOWN, "Toy Town": GLBENCH's DX6-tier game test (docs/tests.md). A toy town at dusk in its
+ * farmland, made and lit on the host by tools/gen/towngen.c (GTOWN.PAK beside the program; gtown.h), driven
+ * through for 35 s at 25 story frames a second: the camera follows a yellow car round the square at street
+ * level, swings round the square to the church, then rises into an overview of the town and its fields. Frame n
+ * is a pure function of n.
  *
  * The DX6 look, within the G400's combiner (two units, MODULATE only):
  *   world      the base texture on unit 0 and the cell's baked lightmap on unit 1, both modulated over a tint;
- *              on one unit (the base tier) the lightmap is a second pass, GL_DST_COLOR x GL_ZERO, its fog white
- *   props      trees, lamps, fences, benches, awnings: the props atlas over baked vertex colours (cut-out alpha)
- *   vehicles   13 toy cars and a bus on lanes round the blocks (each keeps to its own lane: no two cross), lit on
- *              the CPU from the same sun and sky as the bake, darker in the buildings' shadows; their wheels turn
- *              and the front ones steer
- *   haze       GL linear fog in the sky's colour at the horizon; cells nearer than the fog's start draw without it
- *   glows      lamps, headlights and their pools on the road, tail lamps, the sun: additive sprites
- * Frustum culling a cell at a time; draws batched by cell and texture; props and vehicles by distance in two
- * levels of detail. Higher tiers draw it the same way. */
+ *              on one unit (the base tier) the lightmap is a second pass, GL_DST_COLOR x GL_ZERO, its fog white.
+ *              The farmland's pages hold its fields' colours with their light, under a pale detail texture
+ *   props      lamps, fences, planters, stalls, farms: the props atlas over baked vertex colours (cut-out alpha)
+ *   trees and people   by their distance: a smooth model near, a plainer one further, a billboard (alpha-tested,
+ *              turned to the camera about the vertical) far; lit on the CPU by the sun and sky the baker found
+ *   vehicles   toy cars, vans, trucks and a bus on lanes round the blocks (each keeps to its own lane: no two
+ *              cross), lit on the CPU from the same sun and sky, darker in the buildings' shadows; wheels turning,
+ *              the front ones steering; people walking the square's paths; the windmill's sails turning
+ *   haze       GL linear fog in the sky's colour at the horizon in each cell's direction; cells nearer than the
+ *              fog's start draw without it
+ *   glows      lamps and their pools on the ground, headlights and theirs, tail lamps, the sun: additive sprites
+ * Frustum culling a cell at a time (the sky by sectors); draws batched by cell and texture. Higher tiers draw it
+ * the same way. */
 #include "gb.h"
 #include "gtown.h"
 #include "dgk/gfx.h"
@@ -32,9 +37,13 @@
 #define NEAR_LOD 42.0f                  /* cells nearer than this draw their props' near models */
 #define CAR_LOD 45.0f                   /* nearer: the round model; further: the plain one */
 #define CAR_WHEELS 110.0f               /* further still: no wheels (less than a pixel) */
-#define DYN_V 8192
-#define DYN_I 16384
-#define SPR_MAX 160
+#define TREE_NEAR 34.0f                 /* trees: the smooth model nearer, the plain one to TREE_MID, then billboards */
+#define TREE_MID 44.0f
+#define PERSON_NEAR 16.0f
+#define PERSON_MID 40.0f
+#define DYN_V 12288
+#define DYN_I 24576
+#define SPR_MAX 200
 
 typedef struct tbatch {
     r_mesh mesh;
@@ -59,13 +68,18 @@ typedef struct town {
     int nlamps;
     tmodel models[GT_MODELS];
     uint8_t *sunvis;
-    r_mesh dyn, spr, blob;              /* per frame: the vehicles, the glows, the vehicles' shadows */
+    gt_inst *insts;
+    int ninsts;
+    gt_sprite sprite[GT_SPRITES];
+    /* per frame: vehicles and people, trees and billboards, the same past the haze's start (drawn hazed: only
+     * those leave the Matrox's fast set-up for DOS-GL's fog slicing), glows, the vehicles' shadows */
+    r_mesh dyn, dprops, dyn_far, dprops_far, spr, blob;
     int two_pass;                       /* one texture unit: the lightmap a second pass */
-    float fog_start, fog_end;
+    float fog_start, fog_end, fog_view[3];
     /* the timed frames' work */
     double draws;
     int frames, draws_max, tris_max;
-    int log, t_sky, t_world, mat_tris[GT_M_COUNT];
+    int log, t_sky, t_world, t_dyn, mat_tris[GT_M_COUNT];
 } town;
 
 /* ---- Loading -------------------------------------------------------------------------------------------- */
@@ -122,7 +136,9 @@ static int load(town *s, tctx *t)
     const gt_lamp *lamps;
     const gt_model *mods;
     const uint8_t *sv;
-    uint32_t sz[10];
+    const gt_inst *in;
+    const gt_sprite *sp;
+    uint32_t sz[11];
     int k;
     if (dgk_pak_load(&pak, dgk_path(DGK_DATA, GT_PACK)) != 0) {
         snprintf(t->note, sizeof t->note, "why=no_%s", GT_PACK);
@@ -137,10 +153,13 @@ static int load(town *s, tctx *t)
     lamps = (const gt_lamp *)dgk_pak_section(&pak, GT_SEC_LAMPS, &sz[6]);
     mods = (const gt_model *)dgk_pak_section(&pak, GT_SEC_MODELS, &sz[7]);
     sv = (const uint8_t *)dgk_pak_section(&pak, GT_SEC_SUNVIS, &sz[8]);
-    if (!h || !cells || !bt || !vx || !ix || !im || !lamps || !mods || !sv || sz[0] < sizeof *h ||
+    in = (const gt_inst *)dgk_pak_section(&pak, GT_SEC_INSTS, &sz[9]);
+    sp = (const gt_sprite *)dgk_pak_section(&pak, GT_SEC_SPRITES, &sz[10]);
+    if (!h || !cells || !bt || !vx || !ix || !im || !lamps || !mods || !sv || !in || !sp || sz[0] < sizeof *h ||
         h->version != GT_VERSION || sz[1] < h->ncells * sizeof *cells || sz[2] < h->nbatches * sizeof *bt ||
         sz[3] < h->nverts * sizeof *vx || sz[4] < h->nindices * 2 || sz[7] < GT_MODELS * sizeof *mods ||
-        sz[8] < GT_SV_N * GT_SV_N || h->nlamps > 64 || h->nimages < GT_T_COUNT) {
+        sz[8] < GT_SV_N * GT_SV_N || h->nlamps > 64 || h->nimages < GT_T_COUNT || sz[9] < h->ninsts * sizeof *in ||
+        sz[10] < GT_SPRITES * sizeof *sp) {
         dgk_pak_free(&pak);
         snprintf(t->note, sizeof t->note, "why=bad_%s", GT_PACK);
         return -1;
@@ -151,12 +170,16 @@ static int load(town *s, tctx *t)
     s->sunvis = (uint8_t *)malloc(GT_SV_N * GT_SV_N);
     s->npages = (int)(h->nimages - h->first_page);
     s->page = (GLuint *)calloc((size_t)s->npages + 1, sizeof *s->page);
-    if (!s->cells || !s->b || !s->sunvis || !s->page) {
+    s->insts = (gt_inst *)malloc((h->ninsts + 1) * sizeof *in);
+    if (!s->cells || !s->b || !s->sunvis || !s->page || !s->insts) {
         dgk_pak_free(&pak);
         return -1;
     }
     memcpy(s->cells, cells, h->ncells * sizeof *cells);
     memcpy(s->sunvis, sv, GT_SV_N * GT_SV_N);
+    memcpy(s->insts, in, h->ninsts * sizeof *in);
+    s->ninsts = (int)h->ninsts;
+    memcpy(s->sprite, sp, sizeof s->sprite);
     s->nlamps = (int)h->nlamps;
     memcpy(s->lamps, lamps, h->nlamps * sizeof *lamps);
     for (k = 0; k < GT_T_COUNT; k++)
@@ -176,8 +199,8 @@ static int load(town *s, tctx *t)
     for (k = 0; k < GT_MODELS; k++) {
         tmodel *m = &s->models[k];
         m->m = mods[k];
-        m->v = (gt_vtx *)malloc(m->m.nverts * sizeof *m->v);
-        m->ix = (uint16_t *)malloc(m->m.nindices * 2);
+        m->v = (gt_vtx *)malloc(m->m.nverts * sizeof *m->v + 1);
+        m->ix = (uint16_t *)malloc(m->m.nindices * 2 + 1);
         if (!m->v || !m->ix || m->m.first_vertex + m->m.nverts > h->nverts ||
             m->m.first_index + m->m.nindices > h->nindices)
             break;
@@ -193,7 +216,7 @@ static int load(town *s, tctx *t)
     return 0;
 }
 
-/* ---- Traffic: each car on a lane round a block (clockwise, the block on its right), the bus and two cars
+/* ---- Traffic: each vehicle on a lane round a block (clockwise, the block on its right), the bus and two more
  * round the ring road the other way in its outer lane; no two lanes cross. ------------------------------------ */
 typedef struct loop { float cx, cz, h, r; int cw; } loop;
 
@@ -250,19 +273,20 @@ static const loop loops[NLOOPS] = {
     { 0, 0, GT_TOWN_HALF + GT_LANE, 5.0f, 0 },                               /* the ring road, its outer lane */
 };
 
-typedef struct vehicle { int loop; float s0, v; uint32_t paint; int bus; } vehicle;
+enum { V_CAR, V_BUS, V_VAN, V_TRUCK };
+typedef struct vehicle { int loop; float s0, v; uint32_t paint; int kind; } vehicle;
 #define NVEH 14
 #define HERO_S0 160.0f
 #define HERO_V 7.5f
 static const vehicle fleet[NVEH] = {
-    { 0, HERO_S0, HERO_V, 0xFFC21Eu, 0 },       /* the hero: yellow */
-    { 0, HERO_S0 + 64, HERO_V, 0x3A7AE8u, 0 },
-    { 0, HERO_S0 + 126, HERO_V, 0xE8403Au, 0 },
-    { 1, 20, 6.8f, 0x3AB85Au, 0 }, { 2, 120, 7.2f, 0xFF8A2Au, 0 }, { 3, 60, 7.0f, 0x9A5AD8u, 0 },
-    { 4, 150, 6.5f, 0x2AB8B0u, 0 }, { 5, 95, 7.6f, 0xFF6AAAu, 0 }, { 6, 30, 6.9f, 0xF4F2ECu, 0 },
-    { 7, 170, 7.3f, 0x6AC8FFu, 0 }, { 8, 80, 7.1f, 0xA8D838u, 0 },
-    { 9, 40, 9.0f, 0xD8343Au, 1 },              /* the bus */
-    { 9, 260, 9.0f, 0xFFD24Au, 0 }, { 9, 430, 9.0f, 0x3A9AE8u, 0 },
+    { 0, HERO_S0, HERO_V, 0xFFC21Eu, V_CAR },       /* the hero: yellow */
+    { 0, HERO_S0 + 64, HERO_V, 0x3A7AE8u, V_CAR },
+    { 0, HERO_S0 + 126, HERO_V, 0xE8403Au, V_VAN },
+    { 1, 20, 6.8f, 0x3AB85Au, V_CAR }, { 2, 120, 7.2f, 0xFF8A2Au, V_VAN }, { 3, 60, 7.0f, 0x9A5AD8u, V_CAR },
+    { 4, 150, 6.5f, 0x2AB8B0u, V_TRUCK }, { 5, 95, 7.6f, 0xFF6AAAu, V_CAR }, { 6, 30, 6.9f, 0xF4F2ECu, V_VAN },
+    { 7, 170, 7.3f, 0x6AC8FFu, V_CAR }, { 8, 80, 7.1f, 0xA8D838u, V_TRUCK },
+    { 9, 40, 9.0f, 0xD8343Au, V_BUS },              /* the bus */
+    { 9, 260, 9.0f, 0xFFD24Au, V_CAR }, { 9, 430, 9.0f, 0x3A9AE8u, V_TRUCK },
 };
 
 static void veh_at(const vehicle *ve, float t, float *x, float *z, float *dx, float *dz, float *steer, float *dist)
@@ -277,6 +301,32 @@ static void veh_at(const vehicle *ve, float t, float *x, float *z, float *dx, fl
     }
     *steer = kk;
     *dist = s;
+}
+
+/* ---- People walking the square: round the compass rose, and round the square inside its border ----------- */
+typedef struct walker { int path; float s0, v; uint32_t top, legs; int hair; float size; } walker;
+#define NWALK 6
+static const walker walkers[NWALK] = {
+    { 0, 0.0f, 1.05f, 0xE84A3Au, 0x3A4A6Au, 0, 1.0f }, { 0, 23.0f, -0.95f, 0x30C0C0u, 0x5A3A2Au, 2, 0.95f },
+    { 1, 0.0f, 1.20f, 0xF0B020u, 0x2A3A5Au, 1, 1.0f }, { 1, 34.0f, 1.10f, 0xC060E0u, 0x3A3A44u, 3, 0.92f },
+    { 1, 70.0f, -1.15f, 0x3A7AE8u, 0x6A5A4Au, 0, 1.02f }, { 1, 101.0f, 1.0f, 0x2EA85Au, 0x4A4A54u, 2, 0.88f },
+};
+
+static void walker_at(const walker *w, float t, float *x, float *z, float *dx, float *dz)
+{
+    float s = w->s0 + w->v * t;
+    if (w->path == 0) {                 /* a circle on the rose */
+        const float r = 7.1f;
+        float a = s / r;
+        *x = r * cosf(a), *z = r * sinf(a);
+        *dx = -sinf(a), *dz = cosf(a);
+    } else {                            /* the square inside its border, its corners rounded */
+        static const loop L = { 0, 0, 16.9f, 1.6f, 1 };
+        float k;
+        loop_at(&L, s, x, z, dx, dz, &k);
+    }
+    if (w->v < 0)
+        *dx = -*dx, *dz = -*dz;
 }
 
 /* ---- The camera ------------------------------------------------------------------------------------------- */
@@ -294,9 +344,9 @@ static const float keys[NKEYS][6] = {   /* eye, then what it looks at, every KEY
     { -17.0f, 15.0f, -6.0f, -1.0f, 14.0f, -40.0f },
     { -28.0f, 26.0f, 0.0f, 0.0f, 9.0f, -30.0f },
     { -50.0f, 44.0f, 22.0f, 2.0f, 4.0f, -20.0f },
-    { -78.0f, 64.0f, 52.0f, 6.0f, 0.0f, -12.0f },
-    { -102.0f, 82.0f, 82.0f, 8.0f, 0.0f, -8.0f },
-    { -112.0f, 90.0f, 94.0f, 8.0f, 0.0f, -6.0f },
+    { -78.0f, 64.0f, 52.0f, 12.0f, 0.0f, -18.0f },
+    { -102.0f, 84.0f, 82.0f, 24.0f, 0.0f, -32.0f },
+    { -114.0f, 94.0f, 96.0f, 30.0f, 0.0f, -44.0f },
 };
 
 static void chase(float t, float *eye, float *at)
@@ -395,6 +445,14 @@ static float box_dist(const float *e, const float *lo, const float *hi, int fart
 }
 
 /* ---- Setup ------------------------------------------------------------------------------------------------ */
+static int dyn_init(r_mesh *m, int nv, int ni, int nspan)
+{
+    if (rm_init(m, nv, ni) < 0)
+        return -1;
+    m->span = (r_span *)malloc((size_t)nspan * sizeof *m->span);
+    return m->span ? 0 : -1;
+}
+
 static int town_setup(tctx *t)
 {
     town *s = (town *)calloc(1, sizeof *s);
@@ -403,13 +461,9 @@ static int town_setup(tctx *t)
         return -1;
     if (load(s, t) < 0)
         return -1;
-    if (rm_init(&s->dyn, DYN_V, DYN_I) < 0 || rm_init(&s->spr, SPR_MAX * 4, SPR_MAX * 6) < 0 ||
-        rm_init(&s->blob, NVEH * 4, NVEH * 6) < 0)
-        return -1;
-    s->dyn.span = (r_span *)malloc(64 * sizeof *s->dyn.span);
-    s->spr.span = (r_span *)malloc(16 * sizeof *s->spr.span);
-    s->blob.span = (r_span *)malloc(4 * sizeof *s->blob.span);
-    if (!s->dyn.span || !s->spr.span || !s->blob.span)
+    if (dyn_init(&s->dyn, DYN_V, DYN_I, 96) < 0 || dyn_init(&s->dprops, DYN_V, DYN_I, 96) < 0 ||
+        dyn_init(&s->dyn_far, DYN_V / 2, DYN_I / 2, 48) < 0 || dyn_init(&s->dprops_far, DYN_V / 2, DYN_I / 2, 48) < 0 ||
+        dyn_init(&s->spr, SPR_MAX * 4, SPR_MAX * 6, 16) < 0 || dyn_init(&s->blob, NVEH * 4, NVEH * 6, 4) < 0)
         return -1;
     s->two_pass = caps.units < 2;
     s->log = getenv("GTOWN_LOG") && atoi(getenv("GTOWN_LOG")) > 0;
@@ -435,26 +489,26 @@ static void town_done(tctx *t)
             free(s->models[k].ix);
         }
         rm_free(&s->dyn);
+        rm_free(&s->dprops);
+        rm_free(&s->dyn_far);
+        rm_free(&s->dprops_far);
         rm_free(&s->spr);
         rm_free(&s->blob);
         free(s->cells);
         free(s->b);
         free(s->page);
         free(s->sunvis);
+        free(s->insts);
     }
     free(s);
     t->p = NULL;
 }
 
 /* ---- Drawing ---------------------------------------------------------------------------------------------- */
-static void fog_colour(const town *s, int white)
+static void fog_rgb(const float *rgb)
 {
-    GLfloat c[4] = { 1, 1, 1, 1 };
-    if (!white) {
-        c[0] = s->head.fog_rgb[0];
-        c[1] = s->head.fog_rgb[1];
-        c[2] = s->head.fog_rgb[2];
-    }
+    GLfloat c[4];
+    c[0] = rgb[0], c[1] = rgb[1], c[2] = rgb[2], c[3] = 1;
     glFogfv(GL_FOG_COLOR, c);
 }
 
@@ -472,43 +526,59 @@ static void fog(const town *s, int on)
 static GLuint base_tex(const town *s, int mat)
 {
     switch (mat) {
-    case GT_M_GRASS: case GT_M_FAR: return s->tex[GT_T_GRASS];
+    case GT_M_GRASS: return s->tex[GT_T_GRASS];
     case GT_M_ROAD: return s->tex[GT_T_ROAD];
     case GT_M_PAVE: return s->tex[GT_T_PAVE];
     case GT_M_COBBLE: return s->tex[GT_T_COBBLE];
     case GT_M_HOUSE: return s->tex[GT_T_HOUSE];
     case GT_M_CIVIC: return s->tex[GT_T_CIVIC];
     case GT_M_ROOF: return s->tex[GT_T_ROOF];
+    case GT_M_ROSE: return s->tex[GT_T_ROSE];
+    case GT_M_FIELD: case GT_M_FAR: return s->tex[GT_T_FIELD];
     case GT_M_CLOUDS: return s->tex[GT_T_CLOUD];
     default: return s->tex[GT_T_PROPS];
     }
 }
 
-static void draw_sky(town *s, const r_cam *cam, const float *eye)
+static int is_sky(const town *s, int c)
 {
-    const gt_cell *c = &s->cells[s->head.sky_cell];
+    return c >= (int)s->head.sky_cell && c < (int)(s->head.sky_cell + s->head.nsky);
+}
+
+/* the sky by sectors round the eye: the dome and hills of those in view (pass 0), or their clouds (pass 1) */
+static void draw_sky(town *s, const r_cam *cam, const float *eye, const float pl[6][4], int pass)
+{
     mat4 m;
-    int k;
+    int c, k;
     m4_identity(&m);
     m4_translate(&m, eye[0], eye[1], eye[2]);
     r_cam_load(cam, &m);
     r_depth(0, 0);
     r_cull(0);
     fog(s, 0);
-    for (k = 0; k < c->nbatch; k++) {
-        tbatch *b = &s->b[c->first_batch + k];
-        if (b->mat == GT_M_SKY) {
-            r_blend(R_BLEND_OFF);
-            r_tex(0, 0);
-            r_tex(1, 0);
-            r_mesh_draw_map(&b->mesh, -1, -1, 0, 1);
-        } else {
-            r_blend(R_BLEND_ALPHA);
-            r_tex(0, s->tex[GT_T_CLOUD]);
-            r_tex(1, 0);
-            r_mesh_draw_map(&b->mesh, 0, -1, 0, 1);
+        for (c = (int)s->head.sky_cell; c < (int)(s->head.sky_cell + s->head.nsky); c++) {
+            const gt_cell *cell = &s->cells[c];
+            float lo[3], hi[3];
+            for (k = 0; k < 3; k++)
+                lo[k] = cell->min[k] + eye[k], hi[k] = cell->max[k] + eye[k];
+            if (!box_visible(pl, lo, hi))
+                continue;
+            for (k = 0; k < cell->nbatch; k++) {
+                tbatch *b = &s->b[cell->first_batch + k];
+                if (b->mat == GT_M_SKY && pass == 0) {
+                    r_blend(R_BLEND_OFF);
+                    r_tex(0, 0);
+                    r_tex(1, 0);
+                    r_mesh_draw_map(&b->mesh, -1, -1, 0, 1);
+                } else if (b->mat == GT_M_CLOUDS && pass == 1) {
+                    r_blend(R_BLEND_ALPHA);
+                    r_tex(0, s->tex[GT_T_CLOUD]);
+                    r_tex(1, 0);
+                    r_texenv(0, GL_MODULATE);
+                    r_mesh_draw_map(&b->mesh, 0, -1, 0, 1);
+                }
+            }
         }
-    }
     r_blend(R_BLEND_OFF);
     r_cull(1);
     r_depth(1, 1);
@@ -521,14 +591,22 @@ static void draw_cells(town *s, const r_cam *cam, const float pl[6][4], const fl
     for (c = 0; c < (int)s->head.ncells; c++) {
         const gt_cell *cell = &s->cells[c];
         int near_, fogged, pass;
-        if (c == (int)s->head.sky_cell || !cell->nbatch || !box_visible(pl, cell->min, cell->max))
+        float haze[3];
+        if (is_sky(s, c) || !cell->nbatch || !box_visible(pl, cell->min, cell->max))
             continue;
         near_ = box_dist(eye, cell->min, cell->max, 0) < NEAR_LOD;
         fogged = box_dist(eye, cell->min, cell->max, 1) > s->fog_start;
         fog(s, fogged);
+        if (fogged) {                   /* the haze in the sky's colour where the cell lies */
+            gt_horizon(gt_toward(0.5f * (cell->min[0] + cell->max[0]) - eye[0],
+                                 0.5f * (cell->min[2] + cell->max[2]) - eye[2]), haze);
+            fog_rgb(haze);
+        }
         for (pass = 0; pass < (s->two_pass ? 2 : 1); pass++) {
-            if (fogged && s->two_pass)
-                fog_colour(s, pass == 1);
+            if (fogged && s->two_pass && pass == 1) {
+                static const float white[3] = { 1, 1, 1 };
+                fog_rgb(white);
+            }
             for (k = 0; k < cell->nbatch; k++) {
                 tbatch *b = &s->b[cell->first_batch + k];
                 int lit = b->mat <= GT_M_LIT_LAST && cell->page >= 0;
@@ -566,9 +644,8 @@ static void draw_cells(town *s, const r_cam *cam, const float pl[6][4], const fl
             r_blend(R_BLEND_OFF);
             r_depth(1, 1);
         }
-        if (fogged && s->two_pass)
-            fog_colour(s, 0);
     }
+    fog(s, 0);
 }
 
 /* close the dynamic mesh's open span when the next n vertices would not fit its 256-vertex window */
@@ -617,12 +694,23 @@ static void v3(float *r, float x, float y, float z)
 
 static uint8_t c8(float v) { return (uint8_t)(v <= 0 ? 0 : v >= 255 ? 255 : v + 0.5f); }
 
-/* Append a model's vertices, placed: p' = at + R (part (v)), lit for the vehicle. Returns 0, or -1 when full. */
+/* the light on a surface with normal n where the sun's share is sun and the sky's sky: the baker's, at most 1 */
+static void light_at(const float *n, float sun, float sky, float *light)
+{
+    float cn = n[0] * GT_SUN_X + n[1] * GT_SUN_Y + n[2] * GT_SUN_Z, f = gt_facing(cn) * sun;
+    float a = sky * (0.80f + 0.30f * n[1]), b = n[1] < 0 ? -n[1] : 0;
+    light[0] = GT_AMB_R * a + GT_SUN_R * f + 0.12f * b;
+    light[1] = GT_AMB_G * a + GT_SUN_G * f + 0.10f * b;
+    light[2] = GT_AMB_B * a + GT_SUN_B * f + 0.10f * b;
+    gt_fit(light);
+}
+
+/* Append a model's vertices, placed: p' = at + R (part (v)), lit. Returns 0, or -1 when full. */
 typedef struct place {
-    float at[3], fwd[3], right[3];      /* the vehicle's frame: x forward, z right */
-    float part_rot[9], part_at[3], scale;   /* a part's own turn (a wheel's), then where it sits on the vehicle */
-    uint32_t paint;
-    float sun, view[3];
+    float at[3], fwd[3], right[3];      /* the model's frame in the world: x forward, z right */
+    float part_rot[9], part_at[3], scale;   /* a part's own turn (a wheel's), then where it sits on the model */
+    uint32_t paint, paint2, hair;
+    float sun, sky, spec, view[3];
 } place;
 
 static int append(r_mesh *d, const tmodel *m, const place *pl)
@@ -632,18 +720,21 @@ static int append(r_mesh *d, const tmodel *m, const place *pl)
     float hx = L[0] + pl->view[0], hy = L[1] + pl->view[1], hz = L[2] + pl->view[2], hl = sqrtf(hx * hx + hy * hy + hz * hz);
     if (d->nv + (int)m->m.nverts > d->max_v || d->ni + (int)m->m.nindices > d->max_i)
         return -1;
+    span_room(d, (int)m->m.nverts);
+    base = d->nv;
     hx /= hl, hy /= hl, hz /= hl;
     for (k = 0; k < (int)m->m.nverts; k++) {
         const gt_vtx *v = &m->v[k];
         r_vtx *o = &d->v[d->nv++];
-        float p[3], n[3], q[3], wn[3], cn, f, light[3], spec;
+        float p[3], n[3], q[3], wn[3], light[3], spec = 0;
+        uint32_t col;
         int j;
-        for (j = 0; j < 3; j++) {       /* the part's turn, scale and place on the vehicle */
+        for (j = 0; j < 3; j++) {       /* the part's turn, scale and place on the model */
             q[j] = pl->part_rot[j * 3] * v->pos[0] + pl->part_rot[j * 3 + 1] * v->pos[1] + pl->part_rot[j * 3 + 2] * v->pos[2];
             n[j] = pl->part_rot[j * 3] * v->nrm[0] + pl->part_rot[j * 3 + 1] * v->nrm[1] + pl->part_rot[j * 3 + 2] * v->nrm[2];
             p[j] = q[j] * pl->scale + pl->part_at[j];
         }
-        for (j = 0; j < 3; j++) {       /* then the vehicle's: x forward, y up, z right */
+        for (j = 0; j < 3; j++) {       /* then the model's: x forward, y up, z right */
             o->pos[j] = pl->at[j] + pl->fwd[j] * p[0] + (j == 1 ? p[1] : 0) + pl->right[j] * p[2];
             wn[j] = pl->fwd[j] * n[0] + (j == 1 ? n[1] : 0) + pl->right[j] * n[2];
             o->nrm[j] = wn[j];
@@ -656,30 +747,24 @@ static int append(r_mesh *d, const tmodel *m, const place *pl)
             o->rgba[3] = 255;
             continue;
         }
-        cn = wn[0] * L[0] + wn[1] * L[1] + wn[2] * L[2];
-        f = gt_facing(cn) * pl->sun;
-        light[0] = GT_AMB_R * (0.78f + 0.22f * wn[1]) + GT_SUN_R * f + 0.12f * (wn[1] < 0 ? -wn[1] : 0);
-        light[1] = GT_AMB_G * (0.78f + 0.22f * wn[1]) + GT_SUN_G * f + 0.11f * (wn[1] < 0 ? -wn[1] : 0);
-        light[2] = GT_AMB_B * (0.78f + 0.22f * wn[1]) + GT_SUN_B * f + 0.09f * (wn[1] < 0 ? -wn[1] : 0);
-        spec = wn[0] * hx + wn[1] * hy + wn[2] * hz;
-        spec = spec > 0 ? spec : 0;
-        spec *= spec;
-        spec *= spec;
-        spec *= spec;
-        spec *= spec;                   /* ^16: a toy's plastic glint */
-        spec *= 110.0f * pl->sun;
-        {
-            const uint8_t *src = v->rgba;
-            uint8_t pc[3];
-            if (src[3] == 1) {
-                pc[0] = (uint8_t)(pl->paint >> 16), pc[1] = (uint8_t)(pl->paint >> 8), pc[2] = (uint8_t)pl->paint;
-                src = pc;
-            }
-            o->rgba[0] = c8(src[0] * light[0] + spec);
-            o->rgba[1] = c8(src[1] * light[1] + spec);
-            o->rgba[2] = c8(src[2] * light[2] + spec);
-            o->rgba[3] = 255;
+        light_at(wn, pl->sun, pl->sky, light);
+        if (pl->spec > 0) {             /* a toy's plastic glint */
+            spec = wn[0] * hx + wn[1] * hy + wn[2] * hz;
+            spec = spec > 0 ? spec : 0;
+            spec *= spec;
+            spec *= spec;
+            spec *= spec;
+            spec *= spec;
+            spec *= pl->spec * pl->sun;
         }
+        col = v->rgba[3] == 1 ? pl->paint : v->rgba[3] == 3 ? pl->paint2 : v->rgba[3] == 4 ? pl->hair
+            : ((uint32_t)v->rgba[0] << 16 | (uint32_t)v->rgba[1] << 8 | v->rgba[2]);
+        if (v->rgba[3] == 1 && pl->paint == 0xFFFFFFFFu)
+            col = (uint32_t)v->rgba[0] << 16 | (uint32_t)v->rgba[1] << 8 | v->rgba[2];
+        o->rgba[0] = c8(((col >> 16) & 255) * light[0] + spec);
+        o->rgba[1] = c8(((col >> 8) & 255) * light[1] + spec);
+        o->rgba[2] = c8((col & 255) * light[2] + spec);
+        o->rgba[3] = 255;
     }
     for (k = 0; k < (int)m->m.nindices; k++)
         d->idx[d->ni++] = (uint16_t)(base + m->ix[k]);
@@ -723,13 +808,150 @@ static void sprite(r_mesh *d, const float *c, const float *rx, const float *ry, 
     d->idx[d->ni++] = (uint16_t)(base + 3);
 }
 
-/* The vehicles, their shadows and lamps: into s->dyn, s->blob and (lamps, pools) s->spr. */
-static void build_vehicles(town *s, float t, const float pl[6][4], const float *eye, const float *rx, const float *ry,
-                           float *far_most)
+static void place_upright(place *p, const float *at, float yaw, float scale)
 {
+    memset(p, 0, sizeof *p);
+    memcpy(p->at, at, sizeof p->at);
+    v3(p->fwd, cosf(yaw), 0, sinf(yaw));
+    v3(p->right, -sinf(yaw), 0, cosf(yaw));
+    p->part_rot[0] = p->part_rot[4] = p->part_rot[8] = 1;
+    p->scale = scale;
+    p->sun = 1;
+    p->sky = 1;
+}
+
+static uint32_t rgb3(const uint8_t *c) { return (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2]; }
+static const uint32_t hairs[4] = { 0x3A2A20u, 0x8A5A30u, 0xE0B860u, 0x26262Cu };
+
+/* A billboard: a quad from a foot, turned to the camera about the vertical, its corners lit by where they face;
+ * a person's in two (the body in its clothes' colour, the head as painted). */
+static void billboard(r_mesh *d, const gt_sprite *sp, const float *foot, float size, const float *rxh, const float *tocam,
+                      uint32_t tint, float sun, float sky, float split, uint32_t tint2)
+{
+    float w = sp->half_w * size, h = sp->h * size;
+    int part;
+    for (part = 0; part < (split > 0 ? 2 : 1); part++) {
+        float y0 = part ? split : 0, y1 = split > 0 && !part ? split : 1;
+        uint32_t col = part ? tint2 : tint;
+        int k, base;
+        if (d->nv + 4 > d->max_v || d->ni + 6 > d->max_i)
+            return;
+        span_room(d, 4);
+        base = d->nv;
+        for (k = 0; k < 4; k++) {
+            r_vtx *o = &d->v[d->nv++];
+            float sx = (k == 1 || k == 2) ? 1.0f : -1.0f, fy = k >= 2 ? y1 : y0, n[3], light[3], l;
+            int j;
+            for (j = 0; j < 3; j++)
+                o->pos[j] = foot[j] + rxh[j] * sx * w + (j == 1 ? fy * h : 0);
+            /* the corner's face: out to its side, towards the camera, up at the top */
+            for (j = 0; j < 3; j++)
+                n[j] = rxh[j] * sx * 0.75f + tocam[j] * 0.55f;
+            n[1] = fy > 0.5f ? 0.65f : -0.05f;
+            l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            n[0] /= l, n[1] /= l, n[2] /= l;
+            memcpy(o->nrm, n, sizeof o->nrm);
+            light_at(n, sun, sky, light);
+            o->rgba[0] = c8(((col >> 16) & 255) * light[0]);
+            o->rgba[1] = c8(((col >> 8) & 255) * light[1]);
+            o->rgba[2] = c8((col & 255) * light[2]);
+            o->rgba[3] = 255;
+            o->uv0[0] = sx > 0 ? sp->uv[2] : sp->uv[0];
+            o->uv0[1] = sp->uv[3] + (sp->uv[1] - sp->uv[3]) * fy;
+            o->uv1[0] = o->uv1[1] = 0;
+        }
+        d->idx[d->ni++] = (uint16_t)base;
+        d->idx[d->ni++] = (uint16_t)(base + 1);
+        d->idx[d->ni++] = (uint16_t)(base + 2);
+        d->idx[d->ni++] = (uint16_t)base;
+        d->idx[d->ni++] = (uint16_t)(base + 2);
+        d->idx[d->ni++] = (uint16_t)(base + 3);
+    }
+}
+
+/* The trees and people placed by the town and the farmland: into s->dprops (trees: the props atlas) and s->dyn
+ * (people: the vehicle atlas); billboards past the haze's start into s->dprops_far. */
+static void build_insts(town *s, const float pl[6][4], const float *eye, const float *rxh, const float *fwdh)
+{
+    int i;
+    float tocam[3];
+    v3(tocam, -fwdh[0], 0, -fwdh[2]);
+    for (i = 0; i < s->ninsts; i++) {
+        const gt_inst *in = &s->insts[i];
+        int person = in->kind == GT_IN_PERSON, spr = in->kind;
+        const gt_sprite *sp = &s->sprite[spr];
+        float c[3], d, h = sp->h * in->size, sun = in->sun / 255.0f, sky = in->sky / 255.0f;
+        v3(c, in->pos[0], in->pos[1] + 0.5f * h, in->pos[2]);
+        d = sqrtf((c[0] - eye[0]) * (c[0] - eye[0]) + (c[1] - eye[1]) * (c[1] - eye[1]) + (c[2] - eye[2]) * (c[2] - eye[2]));
+        if (d > s->fog_end + 20 || !sphere_visible(pl, c, 0.5f * h + sp->half_w * in->size))
+            continue;
+        if ((in->flags & GT_INF_FAR) || d > (person ? PERSON_MID : TREE_MID)) {
+            r_mesh *m = d + 0.5f * h > s->fog_start ? &s->dprops_far : &s->dprops;
+            if (person)
+                billboard(m, sp, in->pos, in->size, rxh, tocam, rgb3(in->rgb), sun, sky, 0.75f, 0xFFFFFFu);
+            else
+                billboard(m, sp, in->pos, in->size, rxh, tocam, rgb3(in->rgb), sun, sky, 0, 0);
+        } else {
+            static const int near_m[GT_IN_KINDS] = { GT_MOD_LOLLY, GT_MOD_CONE, GT_MOD_OAK, GT_MOD_PERSON };
+            static const int mid_m[GT_IN_KINDS] = { GT_MOD_LOLLY_MID, GT_MOD_CONE_MID, GT_MOD_OAK_MID, GT_MOD_PERSON_MID };
+            int near_ = d < (person ? PERSON_NEAR : TREE_NEAR);
+            place p;
+            place_upright(&p, in->pos, in->yaw, in->size);
+            p.paint = rgb3(in->rgb);
+            p.paint2 = rgb3(in->rgb2);
+            p.hair = hairs[in->rgb[3] & 3];
+            p.sun = sun;
+            p.sky = sky;
+            append(person ? &s->dyn : &s->dprops, &s->models[near_ ? near_m[spr] : mid_m[spr]], &p);
+        }
+    }
+}
+
+/* the people walking the square */
+static void build_walkers(town *s, float t, const float pl[6][4], const float *eye, const float *rxh, const float *fwdh)
+{
+    int i;
+    float tocam[3];
+    v3(tocam, -fwdh[0], 0, -fwdh[2]);
+    for (i = 0; i < NWALK; i++) {
+        const walker *w = &walkers[i];
+        float x, z, dx, dz, at[3], c[3], d, ph = (w->s0 + fabsf(w->v) * t) * 5.2f;
+        place p;
+        walker_at(w, t, &x, &z, &dx, &dz);
+        v3(at, x, GT_KERB + 0.04f * fabsf(sinf(ph)), z);
+        v3(c, x, 0.8f, z);
+        d = sqrtf((c[0] - eye[0]) * (c[0] - eye[0]) + (c[1] - eye[1]) * (c[1] - eye[1]) + (c[2] - eye[2]) * (c[2] - eye[2]));
+        if (!sphere_visible(pl, c, 1.0f))
+            continue;
+        if (d > PERSON_MID) {
+            billboard(d > s->fog_start ? &s->dprops_far : &s->dprops, &s->sprite[GT_SPR_PERSON], at, w->size, rxh,
+                      tocam, w->top, sun_at(s, x, z), 0.95f, 0.75f, 0xFFFFFFu);
+            continue;
+        }
+        place_upright(&p, at, atan2f(dz, dx), w->size);
+        /* a toy's waddle: a sway side to side as it goes */
+        {
+            float sw = 0.07f * sinf(ph * 0.5f), cs = cosf(sw), sn = sinf(sw);
+            p.part_rot[0] = 1, p.part_rot[1] = 0, p.part_rot[2] = 0;
+            p.part_rot[3] = 0, p.part_rot[4] = cs, p.part_rot[5] = -sn;
+            p.part_rot[6] = 0, p.part_rot[7] = sn, p.part_rot[8] = cs;
+        }
+        p.paint = w->top;
+        p.paint2 = w->legs;
+        p.hair = hairs[w->hair & 3];
+        p.sun = sun_at(s, x, z);
+        p.sky = 0.95f;
+        append(&s->dyn, &s->models[d < PERSON_NEAR ? GT_MOD_PERSON : GT_MOD_PERSON_MID], &p);
+    }
+}
+
+/* The vehicles, their shadows and lamps: into s->dyn, s->blob and (lamps, pools) s->spr. */
+static void build_vehicles(town *s, float t, const float pl[6][4], const float *eye, const float *rx, const float *ry)
+{
+    static const int body_near[4] = { GT_MOD_CAR, GT_MOD_BUS, GT_MOD_VAN, GT_MOD_TRUCK };
+    static const int body_far[4] = { GT_MOD_CAR_FAR, GT_MOD_BUS_FAR, GT_MOD_VAN_FAR, GT_MOD_TRUCK_FAR };
     int i, k;
-    r_mesh *d = &s->dyn;
-    *far_most = 0;
+    r_mesh *d;
     for (i = 0; i < NVEH; i++) {
         const vehicle *ve = &fleet[i];
         float x, z, dx, dz, steer, dist, c[3], dd, sun;
@@ -738,11 +960,10 @@ static void build_vehicles(town *s, float t, const float pl[6][4], const float *
         veh_at(ve, t, &x, &z, &dx, &dz, &steer, &dist);
         v3(c, x, 1.0f, z);
         dd = sqrtf((x - eye[0]) * (x - eye[0]) + (z - eye[2]) * (z - eye[2]) + (1 - eye[1]) * (1 - eye[1]));
-        if (!sphere_visible(pl, c, ve->bus ? 5.5f : 2.5f))
+        if (!sphere_visible(pl, c, ve->kind == V_BUS ? 5.5f : 3.0f))
             continue;
-        if (dd > *far_most)
-            *far_most = dd;
-        body = ve->bus ? (dd < CAR_LOD ? GT_MOD_BUS : GT_MOD_BUS_FAR) : (dd < CAR_LOD ? GT_MOD_CAR : GT_MOD_CAR_FAR);
+        d = dd + 5.0f > s->fog_start ? &s->dyn_far : &s->dyn;
+        body = dd < CAR_LOD ? body_near[ve->kind] : body_far[ve->kind];
         wheel = dd < CAR_LOD ? GT_MOD_WHEEL : GT_MOD_WHEEL_FAR;
         sun = sun_at(s, x, z);
         memset(&p, 0, sizeof p);
@@ -751,12 +972,13 @@ static void build_vehicles(town *s, float t, const float pl[6][4], const float *
         v3(p.right, -dz, 0, dx);
         p.paint = ve->paint;
         p.sun = sun;
+        p.sky = 1;
+        p.spec = 110.0f;
         v3(p.view, eye[0] - x, eye[1] - 1, eye[2] - z);
         {
             float l = sqrtf(p.view[0] * p.view[0] + p.view[1] * p.view[1] + p.view[2] * p.view[2]);
             p.view[0] /= l, p.view[1] /= l, p.view[2] /= l;
         }
-        span_room(d, (int)s->models[body].m.nverts);     /* (a span a part at most: each indexes its own) */
         nwheels = dd < CAR_WHEELS ? (int)s->models[body].m.nwheels : 0;
         p.part_rot[0] = p.part_rot[4] = p.part_rot[8] = 1;
         p.scale = 1;
@@ -774,7 +996,6 @@ static void build_vehicles(town *s, float t, const float pl[6][4], const float *
             p.part_rot[6] = -sy * cs, p.part_rot[7] = sy * ss, p.part_rot[8] = cy;
             memcpy(p.part_at, m->wheel[k], sizeof p.part_at);
             p.scale = m->wr;
-            span_room(d, (int)s->models[wheel].m.nverts);
             if (append(d, &s->models[wheel], &p) < 0)
                 break;
         }
@@ -782,7 +1003,7 @@ static void build_vehicles(town *s, float t, const float pl[6][4], const float *
         if (dd < 90.0f) {
             r_mesh *b = &s->blob;
             const gt_model *m = &s->models[body].m;
-            float hl = m->half_len + 0.5f, hw = m->half_wid + 0.45f, ox = -GT_SUN_X * 0.35f, oz = -GT_SUN_Z * 0.35f;
+            float hl = m->half_len + 0.5f, hw = m->half_wid + 0.45f, ox = -GT_SUN_X * 0.5f, oz = -GT_SUN_Z * 0.5f;
             int base, j;
             span_room(b, 4);
             base = b->nv;
@@ -801,66 +1022,91 @@ static void build_vehicles(town *s, float t, const float pl[6][4], const float *
             b->idx[b->ni++] = (uint16_t)base, b->idx[b->ni++] = (uint16_t)(base + 2), b->idx[b->ni++] = (uint16_t)(base + 1);
             b->idx[b->ni++] = (uint16_t)base, b->idx[b->ni++] = (uint16_t)(base + 3), b->idx[b->ni++] = (uint16_t)(base + 2);
         }
-        /* head and tail lamps, the pool ahead on the road */
+        /* head and tail lamps, the pool ahead on the road: dusk, so they show */
         {
             const gt_model *m = &s->models[body].m;
             float fade = 1.0f - (dd - s->fog_start) / (s->fog_end - s->fog_start), q[3];
             uint8_t head[3], tail[3], pool[3];
             int j;
             fade = fade > 1 ? 1 : fade < 0 ? 0 : fade;
-            head[0] = c8(255 * fade), head[1] = c8(236 * fade), head[2] = c8(190 * fade);
-            tail[0] = c8(230 * fade), tail[1] = c8(40 * fade), tail[2] = c8(30 * fade);
-            pool[0] = c8(70 * fade), pool[1] = c8(58 * fade), pool[2] = c8(36 * fade);
+            head[0] = c8(255 * fade), head[1] = c8(240 * fade), head[2] = c8(200 * fade);
+            tail[0] = c8(240 * fade), tail[1] = c8(44 * fade), tail[2] = c8(30 * fade);
+            pool[0] = c8(130 * fade), pool[1] = c8(112 * fade), pool[2] = c8(74 * fade);
             for (j = 0; j < 2; j++) {
                 for (k = 0; k < 3; k++)
                     q[k] = p.at[k] + p.fwd[k] * m->head[j][0] + (k == 1 ? m->head[j][1] : 0) + p.right[k] * m->head[j][2];
-                sprite(&s->spr, q, rx, ry, 0.55f, 0.55f, head);
+                sprite(&s->spr, q, rx, ry, 0.75f, 0.75f, head);
                 for (k = 0; k < 3; k++)
                     q[k] = p.at[k] + p.fwd[k] * m->tail[j][0] + (k == 1 ? m->tail[j][1] : 0) + p.right[k] * m->tail[j][2];
-                sprite(&s->spr, q, rx, ry, 0.32f, 0.32f, tail);
+                sprite(&s->spr, q, rx, ry, 0.38f, 0.38f, tail);
             }
-            if (dd < 70.0f) {
+            if (dd < 80.0f) {
                 float fwd[3], side[3];
-                v3(q, x + dx * (m->half_len + 4.5f), 0.06f, z + dz * (m->half_len + 4.5f));
+                v3(q, x + dx * (m->half_len + 5.0f), 0.07f, z + dz * (m->half_len + 5.0f));
                 v3(fwd, dx, 0, dz);
                 v3(side, -dz, 0, dx);
-                sprite(&s->spr, q, side, fwd, m->half_wid + 0.9f, 4.2f, pool);
+                sprite(&s->spr, q, side, fwd, m->half_wid + 1.0f, 5.0f, pool);
             }
         }
     }
-    span_close(d);
+}
+
+/* the windmill's sails, turning */
+static void build_sails(town *s, float t, const float pl[6][4], const float *eye)
+{
+    const float *h = s->head.mill;
+    float a = t * 0.85f, cs = cosf(a), sn = sinf(a), c[3], d;
+    place p;
+    v3(c, h[0], h[1], h[2]);
+    d = sqrtf((c[0] - eye[0]) * (c[0] - eye[0]) + (c[1] - eye[1]) * (c[1] - eye[1]) + (c[2] - eye[2]) * (c[2] - eye[2]));
+    if (d > s->fog_end + 20 || !sphere_visible(pl, c, 9.0f))
+        return;
+    place_upright(&p, c, h[3], 1.0f);
+    p.part_rot[0] = 1, p.part_rot[1] = 0, p.part_rot[2] = 0;     /* about x, the hub's axis */
+    p.part_rot[3] = 0, p.part_rot[4] = cs, p.part_rot[5] = -sn;
+    p.part_rot[6] = 0, p.part_rot[7] = sn, p.part_rot[8] = cs;
+    p.paint = 0xFFFFFFFFu;
+    p.sun = 1;
+    p.sky = 1;
+    append(d + 9.0f > s->fog_start ? &s->dyn_far : &s->dyn, &s->models[GT_MOD_SAILS], &p);
 }
 
 static void town_frame(tctx *t, int f)
 {
     town *s = (town *)t->p;
-    float time = f / GT_FPS, eye[3], at[3], fovy, pl[6][4], rx[3], ry[3], far_most;
+    float time = f / GT_FPS, eye[3], at[3], fovy, pl[6][4], rx[3], ry[3], rxh[3], fwdh[3], l;
     static const float up[3] = { 0, 1, 0 };
     uint32_t draws0 = dgk_gfx_draws, tris0 = dgk_gfx_tris;
     r_cam cam;
     int k;
     camera(time, eye, at, &fovy);
-    s->fog_start = 100.0f + 0.6f * eye[1];      /* (the haze thins as the camera rises: the town stays clear) */
-    s->fog_end = 340.0f + 1.7f * eye[1];
+    s->fog_start = 150.0f + 0.6f * eye[1];      /* (the haze thins as the camera rises: the town stays clear) */
+    s->fog_end = 470.0f + 1.6f * eye[1];
     r_cam_persp(&cam, fovy, (float)gb.w / (float)gb.h, ZNEAR, ZFAR);
     r_cam_look(&cam, eye, at, up);
     planes_of(&cam.proj, &cam.view, pl);
     v3(rx, cam.view.m[0], cam.view.m[4], cam.view.m[8]);
     v3(ry, cam.view.m[1], cam.view.m[5], cam.view.m[9]);
-    r_clear(s->head.fog_rgb[0], s->head.fog_rgb[1], s->head.fog_rgb[2], 1);
-    fog_colour(s, 0);
+    v3(fwdh, at[0] - eye[0], 0, at[2] - eye[2]);
+    l = sqrtf(fwdh[0] * fwdh[0] + fwdh[2] * fwdh[2]);
+    fwdh[0] /= l, fwdh[2] /= l;
+    v3(rxh, -fwdh[2], 0, fwdh[0]);
+    gt_horizon(gt_toward(fwdh[0], fwdh[2]), s->fog_view);
+    r_clear(s->fog_view[0], s->fog_view[1], s->fog_view[2], 1);
+    fog_rgb(s->fog_view);
     r_texenv(0, GL_MODULATE);
     r_texenv(1, GL_MODULATE);
-    draw_sky(s, &cam, eye);
-    /* the sun: a disc and a wide glow, low in the west-south-west, drawn with the sky */
+    draw_sky(s, &cam, eye, pl, 0);
+    /* the sun: a disc and a wide glow, low in the west-south-west, drawn with the sky (the clouds over it) */
     {
-        static const uint8_t disc[3] = { 255, 236, 186 }, glow[3] = { 150, 96, 54 };
+        static const uint8_t disc[3] = { 255, 220, 150 }, glow[3] = { 190, 104, 50 }, halo[3] = { 70, 40, 30 };
         float c[3];
         mat4 m;
         dyn_reset(&s->spr);
         v3(c, GT_SUN_X * 450.0f, GT_SUN_Y * 450.0f, GT_SUN_Z * 450.0f);
-        sprite(&s->spr, c, rx, ry, 120.0f, 120.0f, glow);
-        sprite(&s->spr, c, rx, ry, 16.0f, 16.0f, disc);
+        sprite(&s->spr, c, rx, ry, 260.0f, 170.0f, halo);
+        sprite(&s->spr, c, rx, ry, 110.0f, 110.0f, glow);
+        sprite(&s->spr, c, rx, ry, 18.0f, 18.0f, disc);
         m4_identity(&m);
         m4_translate(&m, eye[0], eye[1], eye[2]);
         r_cam_load(&cam, &m);
@@ -873,20 +1119,43 @@ static void town_frame(tctx *t, int f)
         r_blend(R_BLEND_OFF);
         r_depth(1, 1);
     }
+    draw_sky(s, &cam, eye, pl, 1);
     s->t_sky = (int)(dgk_gfx_tris - tris0);
     draw_cells(s, &cam, pl, eye);
     s->t_world = (int)(dgk_gfx_tris - tris0) - s->t_sky;
-    /* the vehicles */
+    /* what moves or turns to the camera: trees, people, vehicles, the sails */
     r_cam_load(&cam, NULL);
     dyn_reset(&s->dyn);
+    dyn_reset(&s->dprops);
+    dyn_reset(&s->dyn_far);
+    dyn_reset(&s->dprops_far);
     dyn_reset(&s->blob);
     dyn_reset(&s->spr);
-    build_vehicles(s, time, pl, eye, rx, ry, &far_most);
-    if (s->dyn.ni) {
-        fog(s, far_most > s->fog_start);
-        r_tex(0, s->tex[GT_T_PROPS]);
-        r_tex(1, 0);
-        r_mesh_draw_map(&s->dyn, 0, -1, 0, 1);
+    build_insts(s, pl, eye, rxh, fwdh);
+    build_walkers(s, time, pl, eye, rxh, fwdh);
+    build_vehicles(s, time, pl, eye, rx, ry);
+    build_sails(s, time, pl, eye);
+    span_close(&s->dprops);
+    span_close(&s->dyn);
+    span_close(&s->dprops_far);
+    span_close(&s->dyn_far);
+    fog_rgb(s->fog_view);
+    for (k = 0; k < 2; k++) {           /* the near ones clear, those past the haze's start in it */
+        r_mesh *dp = k ? &s->dprops_far : &s->dprops, *dv = k ? &s->dyn_far : &s->dyn;
+        fog(s, k);
+        if (dp->ni) {
+            r_tex(0, s->tex[GT_T_PROPS]);
+            r_tex(1, 0);
+            glEnable(GL_ALPHA_TEST);
+            glAlphaFunc(GL_GEQUAL, 0.5f);
+            r_mesh_draw_map(dp, 0, -1, 0, 1);
+            glDisable(GL_ALPHA_TEST);
+        }
+        if (dv->ni) {
+            r_tex(0, s->tex[GT_T_VEHICLE]);
+            r_tex(1, 0);
+            r_mesh_draw_map(dv, 0, -1, 0, 1);
+        }
     }
     fog(s, 0);
     span_close(&s->blob);
@@ -896,18 +1165,25 @@ static void town_frame(tctx *t, int f)
         r_tex(0, s->tex[GT_T_BLOB]);
         r_mesh_draw_map(&s->blob, 0, -1, 0, 0);
     }
-    /* the glows: street lamps, then the vehicles' lamps and pools (already in spr) */
+    /* the glows: street lamps and their pools on the ground, then the vehicles' lamps and pools (already in spr) */
     for (k = 0; k < s->nlamps; k++) {
-        const gt_lamp *l = &s->lamps[k];
-        float d = sqrtf((l->pos[0] - eye[0]) * (l->pos[0] - eye[0]) + (l->pos[1] - eye[1]) * (l->pos[1] - eye[1]) +
-                        (l->pos[2] - eye[2]) * (l->pos[2] - eye[2]));
-        float fade = 1.0f - (d - s->fog_start) / (s->fog_end - s->fog_start);
+        const gt_lamp *lp = &s->lamps[k];
+        float d = sqrtf((lp->pos[0] - eye[0]) * (lp->pos[0] - eye[0]) + (lp->pos[1] - eye[1]) * (lp->pos[1] - eye[1]) +
+                        (lp->pos[2] - eye[2]) * (lp->pos[2] - eye[2]));
+        float fade = 1.0f - (d - s->fog_start) / (s->fog_end - s->fog_start), g[3];
         uint8_t c[3];
-        if (!sphere_visible(pl, l->pos, 2.0f))
+        if (!sphere_visible(pl, lp->pos, 6.0f))
             continue;
-        fade = (fade > 1 ? 1 : fade < 0 ? 0 : fade) * 0.85f;
-        c[0] = c8(l->rgba[0] * fade), c[1] = c8(l->rgba[1] * fade), c[2] = c8(l->rgba[2] * fade);
-        sprite(&s->spr, l->pos, rx, ry, 1.5f, 1.5f, c);
+        fade = (fade > 1 ? 1 : fade < 0 ? 0 : fade) * 0.9f;
+        c[0] = c8(lp->rgba[0] * fade), c[1] = c8(lp->rgba[1] * fade), c[2] = c8(lp->rgba[2] * fade);
+        sprite(&s->spr, lp->pos, rx, ry, 1.7f, 1.7f, c);
+        if (d < 90.0f) {                /* its pool of light on the ground */
+            static const float gx[3] = { 1, 0, 0 }, gz[3] = { 0, 0, 1 };     /* (z then x: facing up) */
+            float k2 = fade * (d < 60.0f ? 1.0f : (90.0f - d) / 30.0f);
+            v3(g, lp->pos[0], lp->ground + 0.06f, lp->pos[2]);
+            c[0] = c8(185 * k2), c[1] = c8(132 * k2), c[2] = c8(66 * k2);
+            sprite(&s->spr, g, gz, gx, 5.5f, 5.5f, c);
+        }
     }
     span_close(&s->spr);
     if (s->spr.ni) {
@@ -923,10 +1199,12 @@ static void town_frame(tctx *t, int f)
         int draws = (int)(dgk_gfx_draws - draws0), tris = (int)(dgk_gfx_tris - tris0);
         if (s->log)                     /* GTOWN_LOG=1: each frame's work, to find the busiest views */
         {
-            dgk_log("GT-FRAME %d tris=%d draws=%d sky=%d world=%d rest=%d (lit %d props %d far %d)", f, tris, draws,
-                    s->t_sky, s->t_world, tris - s->t_sky - s->t_world,
-                    s->mat_tris[0] + s->mat_tris[1] + s->mat_tris[2] + s->mat_tris[3] + s->mat_tris[4] +
-                    s->mat_tris[5] + s->mat_tris[6], s->mat_tris[GT_M_PROPS], s->mat_tris[GT_M_FAR]);
+            int lit = 0, m;
+            for (m = 0; m <= GT_M_LIT_LAST; m++)
+                lit += s->mat_tris[m];
+            dgk_log("GT-FRAME %d tris=%d draws=%d sky=%d world=%d rest=%d (lit %d props %d far %d dyn %d+%d)", f, tris,
+                    draws, s->t_sky, s->t_world, tris - s->t_sky - s->t_world, lit, s->mat_tris[GT_M_PROPS],
+                    s->mat_tris[GT_M_FAR], (s->dprops.ni + s->dprops_far.ni) / 3, (s->dyn.ni + s->dyn_far.ni) / 3);
             memset(s->mat_tris, 0, sizeof s->mat_tris);
         }
         if (gb.phase == GB_PHASE_TIMED) {
