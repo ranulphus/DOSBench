@@ -209,9 +209,9 @@ GTOWN's content is `build/data/GTOWN.PAK`, made by `build/tools/towngen`
 `DGK_DATA_DIR` (the host test sets `build/data`). Without it GTOWN fails with
 `why=no_GTOWN.PAK`.
 
-GHARB's is `build/data/GHARB.PAK` (10.5 MB), made by `build/tools/harbgen`
-(`tools/gen/harbgen.c` and `hb*.c`, host C, about a minute: the baking, the
-cube and sphere maps), beside GLBENCH.EXE the same way (`--file` in Loop A);
+GHARB's is `build/data/GHARB.PAK` (13.5 MB), made by `build/tools/harbgen`
+(`tools/gen/harbgen.c` and `hb*.c`, host C, about 80 s: the baking, the
+cube, hemisphere and sphere maps), beside GLBENCH.EXE the same way (`--file` in Loop A);
 without it GHARB fails with `why=no_GHARB.PAK`.
 
 The host test (`tools/glbench_test.py`, in the dev container) runs every
@@ -364,50 +364,88 @@ compresses them (a range-fit DXT1 and DXT5 encoder), `hbbake.c` lights it and
 bakes the reflections, `hbmodel.c` builds the boats and machines; and
 `src/glbench/gharb.h` is the plan and the pack's layout both sides share.
 
-- **The harbour**: a basin walled in dressed stone (ashlar, bump mapped): the
-  town's quay along its north side with bollards, ladders, tyres hung as
-  fenders, a pontoon for the sailing boats, the fish market (striped
-  awnings, fish boxes), the ferry's terminal and the harbour stores (painted
-  signs); the container terminal down its east side; the breakwater round its
+- **The harbour**: a basin walled in dressed stone (ashlar, bump mapped:
+  courses of their own heights, rounded arrises, chisel-drafted margins round
+  rock-faced or point-tooled faces, recessed joints; wet and weedy up to the
+  tide's line in the lightmaps): the town's quay along its north side with
+  bollards, ladders, tyres hung as fenders, a pontoon for the sailing boats,
+  the fish market (striped awnings, fish boxes), the ferry's terminal and the
+  harbour stores (painted signs, fascias, high windows, framed roller doors,
+  skylights in the roof sheets, ventilators along the ridges), a clock tower;
+  the container terminal down its east side; the breakwater round its
   south-west (a walk, a parapet, a revetment) with the lighthouse on its
   head (a stone base, a white tower, a red-capped lantern).
 - **The terminal**: three ship-to-shore cranes, lattice and truss (portal
   legs and beams, a boom of two Warren trusses with its cross members, the
-  apex's A-frames and their stays, the machinery house); 12 blocks of
+  apex's A-frames and their stays, the machinery house; each face of the
+  steel its own light, darker where the members meet); 12 blocks of
   container stacks one to four high in eight liveries (corrugated sides in
   the texture and the normal map, bump mapped, lightmapped), a cargo office;
   a container ship alongside with its cargo.
 - **The town**: eight rows of houses up the hill behind the quay, each row's
-  reach its own (a ragged edge): whitewashed (now and then tinted) with blue
-  or green shutters, or stone with wooden ones, two or three storeys, hip
-  roofs of terracotta barrel tiles or flat roofs behind parapets; streets of
-  setts, garden walls of rubble (bump mapped), cypresses and umbrella pines,
-  a church with a bell tower; the hillside of dry grass, scrub and rock
-  rising into ridged hills all round.
+  reach its own (a ragged edge): whitewashed (now and then cream, ochre, pink
+  or yellow) with blue or green shutters, or stone with wooden ones, one to
+  four storeys, now and then set back behind a front garden; hipped roofs of
+  terracotta barrel tiles, gabled either way, lean-tos, or flat behind
+  parapets; streets of setts, four lanes zigzagging up from street to street
+  and stone stairs up from the quay, garden walls of rubble (bump mapped),
+  cypresses, olives and umbrella pines (a flat, wide crown on a tall, bare,
+  forking trunk); a church with a bell tower, a villa in its walled garden, a
+  domed chapel at the top.
+- **The hills**: ridged hills all round, their broad colour from the land
+  itself in a macro texture over a fine-grained detail (no patches to repeat
+  from high up): golden grass, scrub, pine woods on the upper slopes and in
+  the valleys, rock on the steep slopes and the crests, terraces of olives
+  round the town, the road up the hill in its bends (the town's ground takes
+  the same in its lightmaps); over them a castle on the knoll above the town,
+  the terraces' dry-stone walls along the contours with their olives, and
+  the woods' pines (crossed cut-outs).
+- **The boats** (`hbmodel.c`; hulls lofted from stations with sheer, flare
+  and more flare forward, bulwarks, rows at the paint's lines; names as
+  cut-out decals following the hull): three kinds of fishing boat in their
+  own liveries (a stern trawler: wheelhouse forward, its windows and door,
+  the mast, an orange gantry over the stern, the net drum, trawl doors; a
+  purse seiner: wheelhouse aft, a tall mast, its derrick and power block,
+  outriggers raised, the net heaped on the afterdeck; a lamp boat: a small
+  cabin, booms spread wide, a rack of lamps); the ferry (STELLA MARIS: two
+  decks of windows, raked fronts, rails round the promenade and upper decks,
+  the bridge with its wings, a round raked funnel in the line's colours,
+  lifeboats on davits, portholes along the car deck, the stern door); the
+  container ship (MERIDIAN STAR: a sheer rising forward, bow flare, a
+  bulbous bow, plating, a white sheer line, its name on the bows and across
+  the stern, draught marks at the stem and the stern, ribbed hatch covers
+  under the stacks, lashing bridges, a stepped white superstructure aft with
+  the bridge's wings, the funnel behind, the freefall lifeboat); the tug;
+  sloops with cambered sails (under sail) or furled (moored). Each has a
+  far model (100 to 250 triangles) from a distance of its own.
 - **Life**: the ferry crossing from the sea to its berth; a tug up the
   basin; six fishing boats moored along the quay and three sloops at the
   pontoon, bobbing (a pure function of the frame); two sloops under sail off
   the breakwater, heeled; the cranes' trolleys out over the ship and back;
-  two straddle carriers along the yard's lanes; two buoys at the mouth; ten
-  gulls (sprites of three wing beats) circling the boats and the lighthouse.
+  two straddle carriers along the yard's lanes; two buoys at the mouth;
+  four flocks of six gulls (sprites of three wing beats, about 1.7 m across)
+  over the fishing boats, round the lighthouse, after the ferry and over the
+  fish market.
 - **Textures** (512x512 at most, mipmapped, trilinear, the preset's
   anisotropy): the base textures DXT1 (or DXT5 where they have alpha: the
-  props atlas's cut-outs and gulls, the clouds) in the pack, sent as they
+  props atlas's cut-outs, names and gulls, the clouds, the foam) in the pack, sent as they
   are where `GL_EXT_texture_compression_s3tc` is listed, else decoded at load
   to 565 (`GL_RGB5`) or 4444 (`GL_RGBA4`); the normal maps (ashlar, rubble,
-  corrugation, the water's) and the lightmaps as RGB (S3TC's blocks would
-  spoil a normal map's dot products and a lightmap's gradients).
+  corrugation, the water's), the lightmaps and the water's reflection as RGB
+  (S3TC's blocks would spoil a normal map's dot products and a lightmap's
+  gradients).
 - **Light**, baked by the ray tracer over every shadow caster (trees'
   crowns let some through): the sky by what a surface sees of it, a bounce
   from the sea and the ground below the horizon, the sun by six jittered
   rays; into 7 lightmap pages (four 512x512, three 512x256) for the ground,
   walls, roofs and containers, into vertex colours for the props, the
-  cranes and the far land. Into the bumped surfaces' vertex colours goes
+  cranes (with a near occlusion: darker where the members meet) and the far
+  land. Into the bumped surfaces' vertex colours goes
   the sun's way in each vertex's tangent space, its part across the surface
   scaled by how much of the sun the vertex sees, its part out of it a half.
-- **Drawing**, by material, then cell (14 cells: the town's two halves, the
+- **Drawing**, by material, then cell (15 cells: the town's two halves, the
   quay's two, the terminal's two, the breakwater, each crane, the far land's
-  three, the sky), frustum-culled; the static world in vertex buffers (on
+  three, the shore's foam, the sky), frustum-culled; the static world in vertex buffers (on
   the card where it transforms, `GL_DGL_hw_tnl`):
   - bumped (ashlar, rubble, containers): unit 0 the normal map `DOT3_RGB`
     with the primary colour, unit 1 `MODULATE` the base texture at
@@ -417,30 +455,59 @@ bakes the reflections, `hbmodel.c` builds the boats and machines; and
     (`passes=2`);
   - lightmapped: the base texture over the vertex colour (a tint) on unit 0,
     the page on unit 1;
-  - vertex-lit: the props atlas (cut-outs alpha-tested), the far land;
+  - vertex-lit: the props atlas (cut-outs alpha-tested); the far land, its
+    fine detail on unit 0 and its broad colour (the macro texture, stored at
+    a half) on unit 1 `MODULATE` at `RGB_SCALE` 2;
   - the boats, ship, trolleys, straddle carriers and buoys: their own
-    matrices over their meshes in vertex buffers, lit by GL's lights (the sun
-    `GL_LIGHT0` directional, the sky's fill `GL_LIGHT1`, colour material,
-    a specular glint), the paint glossy: unit 1 the reflection by
-    `GL_INTERPOLATE` with the colour's alpha (the gloss: a hull's about 28%);
-  - the water: a grid of 22 rings round the eye each frame (a sector of the
-    view, all round looking down), its normals waving with a few long swells
-    (each fading where the rings are too far apart to follow it); one pass of
-    the sea's colour and the reflection mixed by the alpha, Fresnel-like
-    (`0.08 + 0.92 (1 - n.v)^4`: more reflection at grazing angles), then the
-    sun's sparkle added (`GL_ONE, GL_ONE`): a scrolling normal map
-    `DOT3_RGB` with the half-way vector (in the colour, shortened near and
-    far), less a scrolling threshold (`GL_SUBTRACT`), times 4;
-  - the reflection: a cube map of six 128x128 faces baked from the basin's
-    middle (the sky, the clouds, the sun and the harbour's skyline, softened),
-    by `GL_REFLECTION_MAP` with the texture matrix taking eye space to the
-    world's; without cube maps (the Quadro2, or `GLBENCH_NOCUBE=1`) a 256x256
-    sphere map baked from the same scene for a camera looking north and a
-    little down (`GL_SPHERE_MAP`), the haze toward its rim (`refl=sphere`);
+    matrices over their meshes in vertex buffers (the near model, or past
+    its distance the far one), lit by GL's lights (the sun `GL_LIGHT0`
+    directional, the sky's fill `GL_LIGHT1`, colour material, a specular
+    glint), the atlas's alpha cutting out the rails and the names, the paint
+    glossy: unit 1 the reflection by `GL_INTERPOLATE` with the colour's
+    alpha (the gloss: a hull's about 28%);
+  - the water: a grid laid over the screen each frame (28 columns across the
+    view, 21 rows up to the horizon, each vertex where its ray meets the sea,
+    at most 3 km out), its normals waving with long swells and a light chop
+    (each fading where the vertices are too far apart to follow it). Pass 1:
+    unit 0 the ripples' normal map (two drifting layers in the pack's
+    texture, about 7 m and 4 m a tile) `DOT3_RGB` with the colour, a vector
+    whose height is one less the vertex's Fresnel term (Schlick's, 2.5%
+    straight down) and whose other parts are the way to the eye in the map's
+    plane: the sea's share per pixel, the facets turned to the eye showing
+    more sea and those turned away more sky; unit 1 `GL_INTERPOLATE` between
+    the sea's deep blue-green (the unit's constant) and the reflection by
+    that share. Pass 2, added (`GL_ONE, GL_ONE`): the second layer `DOT3_RGB`
+    with a half-way vector (the sun's where its glitter can reach the eye,
+    else, where the eye is low, a bright sky's ahead: small sharp glints;
+    shortened near and far), less a threshold texture that is 1 but at sparse
+    seeds (`GL_SUBTRACT`), times 4: a glint where a seed's facet turns to the
+    light. Then the bands, over it with a polygon offset and no depth writes:
+    the water darker where the walls' and the hulls' reflections lie (each
+    wall's and hull's footprint swept toward the eye as far as the mirror
+    puts its top, the factor from the Fresnel term: multiplied in, `GL_DST_COLOR,
+    GL_ZERO`, built each frame from the pack's walls and the boats'
+    waterlines), and the foam (alpha blended, drifting a little): along the
+    walls, the breakwater's revetment and the rocky coast (static), round the
+    hulls (wider forward when they move: their bow waves), and the moving
+    boats' wakes (the churned trail and the bow wave's arms at Kelvin's
+    angle, along where they were);
+  - the reflection: the sky (its gradient, the clouds, the sun's glow; the
+    sun's disc is the sparkle's), crisp, over a thin band of the far
+    skyline (the hills and the upper town, traced past 190 m from the
+    basin's middle, hazed); nothing near (a reflection baked at one point
+    can't put the boats and quays where the eye sees them: the bands darken
+    the water there instead). As a cube map of six 256x256 faces by
+    `GL_REFLECTION_MAP` with the texture matrix taking eye space to the
+    world's; without cube maps (the Quadro2, or `GLBENCH_NOCUBE=1`) the
+    water's is a 512x512 hemisphere map of the same (the world's directions
+    as a paraboloid's), its coordinates computed per vertex from the
+    reflected ray (`refl=sphere`), and the boats' paint a 256x256 sphere map
+    for a camera looking north and a little down (`GL_SPHERE_MAP`), the haze
+    toward its rim;
   - the sky round the eye: a dome of colours, the sun's glow, the cumulus
     (alpha blended); linear fog in the horizon's colour from 380 m to
     3,200 m.
-  - Near and far models by the cell's distance (180 m): the cranes' truss
+  - Near and far models by the cell's distance (160 m): the cranes' truss
     web and the trees' full crowns near only.
 - **The story** (950 frames, 38 s): in low from the sea past the
   lighthouse, the ferry ahead (0-6 s); after the ferry through the mouth,
@@ -449,11 +516,14 @@ bakes the reflections, `hbmodel.c` builds the boats and machines; and
   sun's glitter, over the ship's bow, up the first crane's legs and boom
   (20-27 s); over the container yard (27-33 s); back out over the
   harbour, the town above it (33-38 s). Catmull-Rom keys every 2 s, the
-  ferry chase blended in. Frame 420 is the fixed frame.
+  ferry chase blended in. Frame 420 is the fixed frame. GHARB_UNITS=2 (the
+  bumped surfaces' lightmap a second pass) adds about 2,800 triangles and 25
+  draws a frame.
 - **Budget** (a Radeon 7000 or Quadro2 class card on a Pentium III): about
-  16,600 triangles and 137 draws a frame over the story (on cards without
+  19,400 triangles and 153 draws a frame over the story (on cards without
   `GL_DGL_hw_tnl` a mesh is drawn in its 256-vertex spans, as here on
-  OSMesa), at most about 22,500 and 194 (the wide views); the T line's
+  OSMesa), at most about 25,700 and 213 (the ferry chase, 6-10 s: the town,
+  the terminal, the ferry and the tug in one view); the T line's
   `tris_frame` the average, its note `passes`, `refl`, `draws`, `draws_max`,
   `tris_max`. `GHARB_LOG=1` logs each frame's (`HB-FRAME`, by material).
 - **Tiers**: the registry's `tier` and `floor` are `dx7`: below DX7 it

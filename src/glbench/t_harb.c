@@ -12,13 +12,15 @@
  *              where offered, else a pass GL_DST_COLOR x GL_ZERO; the rest base texture times lightmap, or baked
  *              vertex light (the props, the cranes' lattice)
  *   boats      the ferry, the tug, the fishing and sailing boats, the ship, the cranes' trolleys, the straddle
- *              carriers, the buoys: their own matrices, lit by GL's lights (the sun GL_LIGHT0, the sky's fill
- *              GL_LIGHT1, colour material), the paint glossy: a cube-map reflection on unit 1 (GL_REFLECTION_MAP)
- *              mixed in by the colour's alpha
- *   water      a grid round the eye each frame: the sea's colour and the cube map's reflection mixed by a
- *              Fresnel-like alpha (more reflection at grazing angles), its normals waving; then the sun's sparkle
- *              added: a scrolling normal map DOT3_RGB with the half-way vector, less a scrolling threshold, times four
- *   no cubes   (the Quadro2; GLBENCH_NOCUBE=1): the same reflections from a sphere map (GL_SPHERE_MAP)
+ *              carriers, the buoys: their own matrices (a far model past a distance), lit by GL's lights (the sun
+ *              GL_LIGHT0, the sky's fill GL_LIGHT1, colour material), the paint glossy: a cube-map reflection on
+ *              unit 1 (GL_REFLECTION_MAP) mixed in by the colour's alpha
+ *   water      a grid over the screen each frame (build_water): the ripples' normal map DOT3 a vector carrying the
+ *              Fresnel term, mixing the sea's colour and the reflection per pixel; then the sparkle added (the
+ *              sun's glitter, a low eye's glints of the sky); then the bands: the water darker where the walls and
+ *              hulls are mirrored, the foam along them, the bow waves and the wakes
+ *   no cubes   (the Quadro2; GLBENCH_NOCUBE=1): the water's reflection from a hemisphere map (coordinates per vertex
+ *              from the reflected ray), the paint's from a sphere map (GL_SPHERE_MAP)
  *   S3TC       the base textures DXT1 or DXT5 in the pack, sent so where GL_EXT_texture_compression_s3tc is
  *              listed, else decoded here to 565 or 4444
  *   haze       linear fog to the horizon's colour, far out
@@ -492,7 +494,7 @@ static const float cam_keys[][6] = {
     { -50.0f, 5.0f, -14.0f, -20.0f, 5.0f, -48.0f },
     { -30.0f, 4.2f, -20.0f, 0.0f, 5.0f, -50.0f },
     { -8.0f, 4.0f, -21.0f, 30.0f, 6.0f, -50.0f },
-    { 10.0f, 4.2f, -21.0f, 84.0f, 3.0f, 12.0f },
+    { 10.0f, 4.2f, -21.0f, 84.0f, -2.5f, 12.0f },
     /* 22-27 s: over the ship's bow to the terminal, up the first crane's legs and boom from its north side */
     { 68.0f, 27.0f, -45.0f, 95.0f, 20.0f, -8.0f },
     { 100.0f, 13.0f, -38.0f, 95.0f, 30.0f, -2.0f },
@@ -1212,8 +1214,9 @@ static int build_water(harb *s, const r_cam *cam, const float *eye, float fovy, 
                 const float *p = wpos[j][i], *qa = wpos[j][i < W_COLS ? i + 1 : i - 1], *qb = wpos[j < W_ROWS ? j + 1 : j - 1][i];
                 float e[3], n[3], r[3], tu[3], tv[3], v1[3], hs[3], hk[3], hv[3], dist, spc, c, f, h, a, b, fade, g, den;
                 r_vtx *o = &w->v[w->nv++], *q = &sp->v[sp->nv++];
-                spc = fmaxf(sqrtf((qa[0] - p[0]) * (qa[0] - p[0]) + (qa[2] - p[2]) * (qa[2] - p[2])),
-                            sqrtf((qb[0] - p[0]) * (qb[0] - p[0]) + (qb[2] - p[2]) * (qb[2] - p[2])));
+                spc = sqrtf((qa[0] - p[0]) * (qa[0] - p[0]) + (qa[2] - p[2]) * (qa[2] - p[2]));
+                den = sqrtf((qb[0] - p[0]) * (qb[0] - p[0]) + (qb[2] - p[2]) * (qb[2] - p[2]));
+                spc = spc > den ? spc : den;
                 v3(e, eye[0] - p[0], eye[1], eye[2] - p[2]);
                 dist = sqrtf(dot3f(e, e));
                 e[0] /= dist, e[1] /= dist, e[2] /= dist;
@@ -1250,7 +1253,7 @@ static int build_water(harb *s, const r_cam *cam, const float *eye, float fovy, 
                     for (k = 0; k < 3; k++)
                         hv[k] = a * hs[k] + b * hk[k];
                     norm3f(hv);
-                    g = fade * (a + 0.935f * b) / (a + b);
+                    g = fade * (a + 0.915f * b) / (a + b);
                 } else
                     v3(hv, 0, 0, 0), g = 0;
                 pack_tangent(q->rgba, hv, tu, tv, n, g);

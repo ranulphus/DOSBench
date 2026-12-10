@@ -1192,9 +1192,9 @@ static void paint_water(void)
     for (y = 0; y < 128; y++)
         for (x = 0; x < 128; x++) {
             float c[3], t = 1.0f;
-            uint32_t q = (uint32_t)((y >> 1) * 64 + (x >> 1));      /* (seeds of 2 x 2 texels, about one in 11) */
-            if (hashf(q, 202) < 0.09f)
-                t = 0.80f + 0.14f * hashf(q, 203);
+            uint32_t q = (uint32_t)((y >> 1) * 64 + (x >> 1));      /* (seeds of 2 x 2 texels, about one in 8) */
+            if (hashf(q, 202) < 0.125f)
+                t = 0.76f + 0.16f * hashf(q, 203);
             v3(c, t, t, t);
             put(sp, x, y, c, 1);
         }
