@@ -14,9 +14,15 @@ frames. OSMesa lists no GL_DGL_hw_tnl, so GLBENCH_FAKE_TNL=1 lets the tests that
   g      -samples 4 (OSMesa has none): the MSAA test skipped with why=needs_samples:asked_4_got_0
   h      GTOWN (the DX6 game test, GTOWN.PAK from build/data) held to the base tier by GLBENCH_TIER=base: its
          fallback (the lightmaps a second pass) drawn, the same frame as d's --tier base
+  i      GFORS (the DX9 game test, GFORS.PAK) held to DX7 by GLBENCH_TIER=dx7: skipped with why=needs_dx9:...
+  j      GFORS with GFORS_LITE=1: every fragment program family on its cheaper variant (lite=f), a different frame,
+         twice the same
+  k      GFORS with -samples 4: drawn multisampled (Mesa's llvmpipe gives no samples to the screen: a multisampled
+         framebuffer, resolved to it), its foliage by alpha to coverage (samples=4), twice the same frame
 
 GTOWN in a and b: its record (group game, tier dx6, one pass, its draws and triangles a frame within budget), the
-same frame both times, a picture neither dark nor blank; the S line its score.
+same frame both times, a picture neither dark nor blank; the S line its score. GFORS likewise (group game, tier dx9,
+every program its full variant, no samples, its draws and triangles within the DX9 budget).
 
 Standard library only; reads the records as tools/report.py does.
 """
@@ -161,6 +167,32 @@ def town(recs, by, mode):
     check(srec and srec[0].get("GTOWN") == t.get("fps"), "a: the S line scores GTOWN")
 
 
+def mean_lum(path):
+    data = open(path, "rb").read()
+    body = data[data.index(b"255\n") + 4:]
+    return sum(body[::97]) / max(1, len(body[::97]))
+
+
+def forest(recs, by, mode):
+    """GFORS's record in a run of every test: ok, its programs' full variants, no samples, its work a frame within
+    the DX9 budget (the story's opening: the busiest stretch), a lit picture, the S line its score."""
+    t = by.get(("GFORS", mode), {})
+    check(t.get("status") == "ok" and t.get("group") == "game" and t.get("tier") == "dx9" and t.get("lite") == 0.0
+          and t.get("samples") == 0.0,
+          "a GFORS: ok, group game, tier dx9, lite=0, samples=0 (%s)" %
+          {k: t.get(k) for k in ("status", "group", "tier", "lite", "samples", "why")})
+    check(isinstance(t.get("draws"), float) and 60 <= t["draws"] <= 300 and t.get("draws_max", 999) <= 400,
+          "a GFORS: draws a frame %s (max %s) within 400" % (t.get("draws"), t.get("draws_max")))
+    check(30000 <= t.get("tris_frame", 0) <= 75000 and t.get("tris_max", 999999) <= 90000,
+          "a GFORS: %s triangles a frame (max %s) within the budget" % (t.get("tris_frame"), t.get("tris_max")))
+    path = os.path.join(OUT, "a", "BGFORS.PPM")
+    if check(os.path.exists(path), "a GFORS: its frame saved"):
+        lum = mean_lum(path)
+        check(60 <= lum <= 220, "a GFORS: its frame neither dark nor blank (mean %.0f)" % lum)
+    srec = [r for r in recs["S"] if "GFORS" in r]
+    check(srec and srec[0].get("GFORS") == t.get("fps"), "a: the S line scores GFORS")
+
+
 def main():
     if not os.path.exists(EXE):
         sys.exit("glbench test: no %s (make glbench-host)" % EXE)
@@ -194,6 +226,7 @@ def main():
           "a GF5OCC: 256 queries, some quads seen")
     check(ta.get(("GF2HLT", mode), {}).get("tnl") == 0.0, "a GF2HLT: tnl=0 (drawn by GLBENCH_FAKE_TNL)")
     town(a, ta, mode)
+    forest(a, ta, mode)
 
     card = a["H"][0].get("tier") if a["H"] else "?"
     c, _ = run("c", common, {"GLBENCH_TIER": "dx6"})
@@ -223,6 +256,32 @@ def main():
         check(t["status"] == "ok" and t.get("passes") == 2.0 and t.get("crc") == tg_d.get("crc"),
               "h: GTOWN at GLBENCH_TIER=base: the fallback, as --tier base drew it (crc %s, d's %s)" %
               (t.get("crc"), tg_d.get("crc")))
+
+    i, _ = run("i", ["--tests", "GFORS", "--frames", "3", "-fixed"], {"GLBENCH_TIER": "dx7"})
+    ti = well_formed("i", i, ["GFORS"], 3)
+    for t in ti.values():
+        why = str(t.get("why", ""))
+        check(t["status"] == "skip" and why.startswith("needs_dx9:") and all(x in why for x in NEEDS["dx9"]) and
+              t.get("forced") == "dx7", "i: GFORS at GLBENCH_TIER=dx7 skipped with why=needs_dx9:... (%s %s)" %
+              (t["status"], why))
+
+    ta_f = ta.get(("GFORS", mode), {})
+    for name, args, env, want in (("j", [], {"GFORS_LITE": "1"}, {"lite": 15.0, "samples": 0.0}),
+                                  ("k", ["-samples", "4"], {}, {"lite": 0.0, "samples": 4.0})):
+        crcs = []
+        for rep in ("1", "2"):
+            r, _ = run(name + rep, ["--tests", "GFORS", "--frames", "3", "-fixed", "--shots"] + args, env)
+            tr = well_formed(name + rep, r, ["GFORS"], 3)
+            for t in tr.values():
+                check(t["status"] == "ok" and all(t.get(k) == v for k, v in want.items()),
+                      "%s: GFORS ok with %s (got %s)" % (name + rep, want, {k: t.get(k) for k in want}))
+                crcs.append(t.get("crc"))
+            path = os.path.join(OUT, name + rep, "BGFORS.PPM")
+            if check(os.path.exists(path), "%s: GFORS's frame saved" % (name + rep)):
+                lum = mean_lum(path)
+                check(60 <= lum <= 220, "%s: GFORS's frame neither dark nor blank (mean %.0f)" % (name + rep, lum))
+        check(len(crcs) == 2 and crcs[0] == crcs[1] and crcs[0] != ta_f.get("crc"),
+              "%s: GFORS the same frame twice, not a's (%s, a's %s)" % (name, crcs, ta_f.get("crc")))
 
     print("glbench test: %d checks, %d failures (records in %s)" % (checks, failures, os.path.relpath(OUT, ROOT)))
     return 1 if failures else 0

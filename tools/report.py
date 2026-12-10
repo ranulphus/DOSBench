@@ -94,7 +94,9 @@ def rescore(s, tests, weights=None):
         if fps.get(tid) is None or abs(fps[tid] - f) > 0.011:
             probs.append("%s %.2f fps, its T line %s" % (tid, f, fps.get(tid)))
     if s.get("status") in ("ok", "quick"):
-        if got is None or abs(got - s.get("score", 0)) > 1:
+        # (within 1, and what the T lines' fps rounded to 0.01 can move a geometric mean: slow tests move it most)
+        tol = 1 + (got or 0) * 0.0051 * sum(1.0 / f for f in s["fps"].values() if f > 0) / max(1, len(s["fps"]))
+        if got is None or abs(got - s.get("score", 0)) > tol:
             probs.append("score %s, recomputed %s" % (s.get("score"), "none" if got is None else "%.0f" % got))
     elif s.get("score") is not None:
         probs.append("status %s carries a score" % s.get("status"))

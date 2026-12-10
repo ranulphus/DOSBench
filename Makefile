@@ -246,6 +246,21 @@ glbench-loopa: glbench
 	  --out $(CURDIR)/out/loopa-$(GLBENCH_LOOPA) \
 	  --idle 300 --timeout 1500 $(LOOPA_FLAGS); cat out/loopa-$(GLBENCH_LOOPA)/status
 
+# GFORS's content (src/glbench/gfors.h, tools/gen/forestgen.c and its fg*.c): made on the host, deterministic, as
+# GTOWN.PAK is; GFORS.PAK goes beside GLBENCH.EXE (C:\TEST in Loop A), DGK_DATA_DIR off DOS.
+FORESTGEN_SRCS := tools/gen/forestgen.c tools/gen/fgutil.c tools/gen/fgpaint.c tools/gen/fgmodel.c
+build/tools/forestgen: $(FORESTGEN_SRCS) tools/gen/fg.h src/glbench/gfors.h $(DGK)/tools/pakw.c $(DGK)/src/base.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  CC      $@"
+	$(Q)$(HOST_CC) -std=gnu99 -O2 -Wall -Wextra -Werror -ffp-contract=off -Isrc/glbench -Itools/gen \
+	  -I$(DGK)/include -I$(DGK)/tools -o $@ $(FORESTGEN_SRCS) $(DGK)/tools/pakw.c $(DGK)/src/base.c -lm
+build/data/GFORS.PAK: build/tools/forestgen
+	@mkdir -p $(dir $@)
+	$(Q)echo "  GEN     $@"
+	$(Q)build/tools/forestgen $@ > build/data/forestgen.log
+glbench glbench-host: build/data/GFORS.PAK
+glbench-loopa: override LOOPA_FLAGS += --file build/data/GFORS.PAK
+
 # ---- Content and runs -----------------------------------------------------
 data:
 	$(PYTHON) tools/assets.py fetch convert

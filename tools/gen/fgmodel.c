@@ -1,0 +1,900 @@
+/* fgmodel.c - GFORS's models (fg.h): three trees (a spruce, a beech, a birch) at three levels of detail, each a bark
+ * part (trunk and branches: tubes over the bark atlas) and a leaf part (cards from the foliage atlas), unit height;
+ * a fern; patches of grass and of meadow (4 m square, their tufts on the ground the test lays them on); and the
+ * static pieces the valley places: rocks, fallen logs, the ruined chapel, the footbridge, the dry-stone wall and
+ * its stile.
+ *
+ * Vertex colours: bark and stone tint (RGB) and ambient occlusion (A); leaves the same. aux: a model's (slot 0, its
+ * sway, its phase, its moss); a static mesh's (0, its wetness, 0, its moss). */
+#include "fg.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const float UP[3] = { 0, 1, 0 };
+
+static uint32_t rgba_of(float r, float g, float b, float a)
+{
+    uint32_t R = (uint32_t)(clampf(r, 0, 1) * 255 + 0.5f), G = (uint32_t)(clampf(g, 0, 1) * 255 + 0.5f);
+    uint32_t B = (uint32_t)(clampf(b, 0, 1) * 255 + 0.5f), A = (uint32_t)(clampf(a, 0, 1) * 255 + 0.5f);
+    return R << 24 | G << 16 | B << 8 | A;
+}
+
+/* a unit vector perpendicular to d */
+static void perp(float *o, const float *d)
+{
+    const float x[3] = { 1, 0, 0 }, z[3] = { 0, 0, 1 };
+    cross3(o, d, fabsf(d[1]) < 0.9f ? UP : (fabsf(d[0]) < 0.9f ? x : z));
+    norm3(o);
+}
+
+/* turn v about the unit axis k by a radians */
+static void rot(float *o, const float *v, const float *k, float a)
+{
+    float c = cosf(a), s = sinf(a), kv[3], d = dot3(k, v);
+    int i;
+    cross3(kv, k, v);
+    for (i = 0; i < 3; i++)
+        o[i] = v[i] * c + kv[i] * s + k[i] * d * (1 - c);
+}
+
+/* ---- Tubes: bark ---------------------------------------------------------------------------------------- */
+typedef struct tube_opt {
+    int sides, segs, col;               /* the bark atlas's column */
+    float sway0, sway1, phase, moss;    /* sway at its start and end, its phase, moss */
+    float ao0, ao1;                     /* occlusion at its ends */
+    float vscale;                       /* v a metre */
+    float flare;                        /* a trunk's root flare at its foot (0 none) */
+} tube_opt;
+
+/* from a to b bending through c (a quadratic), radius ra to rb */
+static void tube(fmesh *m, const float *a, const float *c, const float *b, float ra, float rb, const tube_opt *o,
+                 float v0)
+{
+    int i, k, base = m->nv;
+    float ref[3], prev[3], len = 0;
+    float d0[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+    norm3(d0);
+    perp(ref, d0);
+    memcpy(prev, a, sizeof prev);
+    for (i = 0; i <= o->segs; i++) {
+        float t = (float)i / o->segs, u = 1 - t, p[3], tg[3], s1[3], s2[3], r;
+        int j;
+        for (j = 0; j < 3; j++) {
+            p[j] = u * u * a[j] + 2 * u * t * c[j] + t * t * b[j];
+            tg[j] = 2 * u * (c[j] - a[j]) + 2 * t * (b[j] - c[j]);
+        }
+        norm3(tg);
+        len += sqrtf((p[0] - prev[0]) * (p[0] - prev[0]) + (p[1] - prev[1]) * (p[1] - prev[1]) +
+                     (p[2] - prev[2]) * (p[2] - prev[2]));
+        memcpy(prev, p, sizeof prev);
+        cross3(s1, tg, ref);                    /* the ring's frame, carried along */
+        norm3(s1);
+        cross3(s2, s1, tg);
+        memcpy(ref, s2, sizeof ref);
+        r = ra + (rb - ra) * t;
+        if (o->flare > 0)
+            r *= 1 + o->flare * expf(-len / (ra * 2.0f));
+        for (k = 0; k <= o->sides; k++) {
+            float a2 = (float)k / o->sides * 2 * FG_PI, n[3], q[3], uu;
+            int vi;
+            for (j = 0; j < 3; j++) {
+                n[j] = s1[j] * cosf(a2) + s2[j] * sinf(a2);
+                q[j] = p[j] + n[j] * r;
+            }
+            uu = o->col * 0.25f + 0.004f + 0.242f * (float)k / o->sides;
+            vi = fm_v(m, q, n, rgba_of(1, 1, 1, o->ao0 + (o->ao1 - o->ao0) * t), uu, v0 + len * o->vscale);
+            fm_aux(m, vi, 0, o->sway0 + (o->sway1 - o->sway0) * t, o->phase, o->moss * (1 - t));
+        }
+    }
+    for (i = 0; i < o->segs; i++)
+        for (k = 0; k < o->sides; k++) {
+            int a0 = base + i * (o->sides + 1) + k, a1 = a0 + 1, b0 = a0 + o->sides + 1, b1 = b0 + 1;
+            fm_quad(m, a0, a1, b1, b0);
+        }
+}
+
+/* ---- Cards: foliage --------------------------------------------------------------------------------------- */
+enum { ALONG_U, ALONG_V };
+/* A strip of n + 1 rows: row i at centre p[i], across side[i] (half width w[i]), normal nrm[i], along t[i] (0..1
+ * from the base to the tip); the cell's u (ALONG_U) or v (ALONG_V, the base at v1) along it. */
+static void strip(fmesh *m, int n, const float (*p)[3], const float (*side)[3], const float *w, const float (*nrm)[3],
+                  const float *t, const float *cell, int along, uint32_t col, const float *sway, const float *ao,
+                  float phase)
+{
+    int i, base = m->nv;
+    for (i = 0; i <= n; i++) {
+        int s;
+        for (s = -1; s <= 1; s += 2) {
+            float q[3], u, v;
+            int j, vi;
+            for (j = 0; j < 3; j++)
+                q[j] = p[i][j] + side[i][j] * w[i] * (float)s;
+            if (along == ALONG_U)
+                u = cell[0] + (cell[2] - cell[0]) * t[i], v = s < 0 ? cell[1] : cell[3];
+            else
+                v = cell[3] + (cell[1] - cell[3]) * t[i], u = s < 0 ? cell[0] : cell[2];
+            vi = fm_v(m, q, nrm[i], (col & 0xFFFFFF00u) | (uint32_t)(clampf(ao[i], 0, 1) * 255 + 0.5f), u, v);
+            fm_aux(m, vi, 0, sway[i], phase, 0);
+        }
+    }
+    for (i = 0; i < n; i++)
+        fm_quad(m, base + i * 2, base + i * 2 + 2, base + i * 2 + 3, base + i * 2 + 1);
+}
+
+/* a flat card: from base p along dir (length len), across side (width wid), one row */
+static void card(fmesh *m, const float *p, const float *dir, const float *side, float len, float wid, const float *nrm,
+                 const float *cell, int along, uint32_t col, float sway0, float sway1, float ao0, float ao1, float phase)
+{
+    float pp[2][3], ss[2][3], ww[2] = { wid * 0.5f, wid * 0.5f }, nn[2][3], tt[2] = { 0, 1 }, sw[2] = { sway0, sway1 };
+    float aa[2] = { ao0, ao1 };
+    int j;
+    for (j = 0; j < 3; j++) {
+        pp[0][j] = p[j], pp[1][j] = p[j] + dir[j] * len;
+        ss[0][j] = ss[1][j] = side[j];
+        nn[0][j] = nn[1][j] = nrm[j];
+    }
+    strip(m, 1, (const float (*)[3])pp, (const float (*)[3])ss, ww, (const float (*)[3])nn, tt, cell, along, col, sw, aa,
+          phase);
+}
+
+/* a leaf card's normal: its own facing, but mostly out from the crown's middle (a soft, rounded crown) */
+static void crown_normal(float *o, const float *p, const float *centre, const float *face, float face_k)
+{
+    float out[3] = { p[0] - centre[0], (p[1] - centre[1]) * 0.8f + 0.25f, p[2] - centre[2] };
+    int j;
+    norm3(out);
+    for (j = 0; j < 3; j++)
+        o[j] = out[j] + face[j] * face_k + UP[j] * 0.2f;
+    norm3(o);
+}
+
+static void scale_mesh(fmesh *m, float k)
+{
+    int i, j;
+    for (i = 0; i < m->nv; i++)
+        for (j = 0; j < 3; j++)
+            m->v[i].pos[j] *= k;
+}
+
+static uint32_t leaf_tint(rng *r, float base_r, float base_g, float base_b)
+{
+    float v = rng_range(r, 0.86f, 1.12f), h = rng_range(r, -0.06f, 0.06f);
+    return rgba_of(base_r * v * (1 + h), base_g * v, base_b * v * (1 - h), 1);
+}
+
+/* ---- The spruce: a straight trunk, whorls of drooping branches carrying sprays, a conical crown ------------ */
+#define SPRUCE_H 22.0f
+static void spruce(int lod)
+{
+    fmesh *bark = fm_new(GF_K_MODEL, GF_PART_BARK, GF_MOD_SPRUCE + 3 * lod, GF_MF_CAST, -1);
+    fmesh *leaf = fm_new(GF_K_MODEL, GF_PART_LEAF, GF_MOD_SPRUCE + 3 * lod, GF_MF_CAST, -1);
+    rng r = { 1001u + (uint32_t)lod };
+    const float H = SPRUCE_H, *cell = fa_cells[GF_FA_SPRUCE];
+    float a[3] = { 0, -0.3f, 0 }, b[3] = { 0, H, 0 }, c[3] = { 0, H * 0.5f, 0 };
+    tube_opt to = { 8, 12, 0, 0, 0.010f, 0, 0.0f, 0.45f, 1.0f, 0.25f, 0.45f };
+    float y, crown_c[3] = { 0, H * 0.45f, 0 };
+    int tier = 0;
+    if (lod == 2) {                             /* two crossed cards of the whole tree */
+        int k;
+        const float *fc = fa_cells[GF_FA_FAR_SPRUCE];
+        for (k = 0; k < 2; k++) {
+            float d[3] = { 0, 1, 0 }, s[3] = { k ? 0.0f : 1.0f, 0, k ? 1.0f : 0.0f }, p[3] = { 0, -0.2f, 0 }, n[3];
+            float face[3] = { k ? 1.0f : 0.0f, 0, k ? 0.0f : 1.0f };
+            v3(n, face[0] * 0.3f, 0.5f, face[2] * 0.3f);
+            norm3(n);
+            card(leaf, p, d, s, H + 0.2f, H, n, fc, ALONG_V, rgba_of(1, 1, 1, 1), 0, 0.006f, 0.7f, 1.0f, 0);
+        }
+        bark->flags = 0;                        /* (no bark part: the trunk is in the card) */
+        scale_mesh(leaf, 1.0f / H);
+        return;
+    }
+    if (lod == 1)
+        to.sides = 6, to.segs = 4;
+    tube(bark, a, c, b, 0.34f, 0.03f, &to, 0);
+    for (y = 2.2f; y < H - 0.6f; y += lod ? 1.7f : 1.05f, tier++) {
+        float t = (y - 2.2f) / (H - 2.8f), L = 5.2f * powf(1 - t, 0.85f) + 0.5f, az0 = rng_f(&r) * 2 * FG_PI;
+        int nb = 5, k;
+        for (k = 0; k < nb; k++) {
+            float az = az0 + (float)k / nb * 2 * FG_PI + rng_range(&r, -0.3f, 0.3f), droop = 0.25f + 0.25f * (1 - t);
+            float out[3] = { cosf(az), 0, sinf(az) }, base[3] = { out[0] * 0.15f, y, out[2] * 0.15f }, mid[3], tip[3];
+            float side[3], ph = rng_f(&r), len = L * rng_range(&r, 0.85f, 1.1f);
+            int j, half;
+            v3(mid, out[0] * len * 0.5f, y - droop * len * 0.25f, out[2] * len * 0.5f);
+            v3(tip, out[0] * len, y - droop * len * 0.3f + 0.15f * len * (1 - t), out[2] * len);
+            if (!lod && t < 0.6f) {
+                tube_opt bo = { 3, 1, 0, 0.004f, 0.022f, ph, 0, 0.5f, 0.8f, 1.0f, 0 };
+                float bt[3];
+                for (j = 0; j < 3; j++)
+                    bt[j] = mid[j] + (tip[j] - mid[j]) * 0.5f;
+                tube(bark, base, mid, bt, 0.05f * len / 5.0f + 0.012f, 0.008f, &bo, 0);
+            }
+            cross3(side, out, UP);
+            norm3(side);
+            for (half = 0; half < (lod ? 2 : 3); half++) {     /* two cards in a shallow V along the branch, and
+                                                                     * (near) a skirt of sprays hanging under it */
+                float tilt = half == 2 ? 1.35f : (half ? 1 : -1) * 0.42f, s2[3], pts[3][3], sd[3][3], wv[3];
+                float nv[3][3], tv[3] = { 0, 1, 1 };
+                float sw[3], ao[3], face[3];
+                int i;
+                rot(s2, side, out, tilt);
+                cross3(face, s2, out);
+                if (face[1] < 0)
+                    face[0] = -face[0], face[1] = -face[1], face[2] = -face[2];
+                for (i = 0; i < 3; i++) {
+                    float u = 0.12f + 0.98f * tv[i], uu = 1 - u;
+                    for (j = 0; j < 3; j++) {
+                        /* along the branch's curve: base, mid, tip */
+                        pts[i][j] = uu * uu * base[j] + 2 * uu * u * mid[j] + u * u * tip[j];
+                        sd[i][j] = s2[j];
+                    }
+                    wv[i] = len * (lod ? 0.46f - 0.1f * tv[i] : 0.44f - 0.12f * tv[i]) + 0.3f;
+                    if (half == 2) {            /* (the skirt: its top edge along the branch) */
+                        wv[i] *= 0.55f;
+                        for (j = 0; j < 3; j++)
+                            pts[i][j] -= s2[j] * wv[i] * (s2[1] < 0 ? -0.9f : 0.9f);
+                    }
+                    crown_normal(nv[i], pts[i], crown_c, face, 0.4f);
+                    sw[i] = 0.006f + 0.02f * tv[i] * (0.4f + t);
+                    ao[i] = clampf(0.55f + 0.35f * tv[i] + 0.25f * t, 0, 1);
+                }
+                strip(leaf, 1, (const float (*)[3])pts, (const float (*)[3])sd, wv, (const float (*)[3])nv, tv, cell,
+                      ALONG_U, leaf_tint(&r, 0.95f, 1.0f, 0.95f), sw, ao, ph);
+            }
+        }
+    }
+    {                                           /* the leader: crossed cards at the top */
+        int k;
+        for (k = 0; k < 2; k++) {
+            float d[3] = { 0, 1, 0 }, s[3] = { k ? 0.0f : 1.0f, 0, k ? 1.0f : 0.0f }, p[3] = { 0, H - 1.8f, 0 }, n[3] = { 0.3f, 0.9f, 0.3f };
+            norm3(n);
+            card(leaf, p, d, s, 2.2f, 1.2f, n, cell, ALONG_U, rgba_of(1.05f, 1.1f, 1.0f, 1), 0.02f, 0.03f, 0.9f, 1.0f,
+                 0.3f);
+        }
+    }
+    (void)tier;
+    scale_mesh(bark, 1.0f / H);
+    scale_mesh(leaf, 1.0f / H);
+}
+
+/* ---- Broadleaves: limbs branching, leaf clusters at the twigs ---------------------------------------------- */
+typedef struct grow {
+    fmesh *bark, *leaf;
+    rng r;
+    int lod, birch, maxlevel, col;
+    float crown[3], H;
+} grow;
+
+static void leaves_at(grow *g, const float *p, const float *dir, int n, float size, float phase, float level_t)
+{
+    int k;
+    const float *cell = fa_cells[g->birch ? GF_FA_BIRCH : GF_FA_BEECH];
+    for (k = 0; k < n; k++) {
+        float d[3], s[3], q[3], face[3], nrm[3], up = g->birch ? -1.0f : 1.0f;
+        float sz = size * rng_range(&g->r, 0.8f, 1.15f), j3[3];
+        int j;
+        for (j = 0; j < 3; j++)
+            j3[j] = rng_range(&g->r, -1, 1);
+        if (g->birch) {                         /* hanging: the cell's top at the twig */
+            v3(d, dir[0] * 0.3f + j3[0] * 0.25f, -1.0f, dir[2] * 0.3f + j3[2] * 0.25f);
+        } else {
+            v3(d, dir[0] + j3[0] * 0.7f, dir[1] * 0.6f + 0.5f + j3[1] * 0.4f, dir[2] + j3[2] * 0.7f);
+        }
+        norm3(d);
+        perp(s, d);
+        rot(s, s, d, rng_f(&g->r) * FG_PI);
+        cross3(face, s, d);
+        for (j = 0; j < 3; j++)
+            q[j] = p[j] + j3[j] * size * 0.35f - (up < 0 ? 0 : d[j] * sz * 0.35f);
+        if (up < 0)                             /* (a hanging card runs down from its top: base at the twig) */
+            for (j = 0; j < 3; j++)
+                d[j] = -d[j];
+        crown_normal(nrm, q, g->crown, face, 0.35f);
+        {
+            float dist = sqrtf((q[0] - g->crown[0]) * (q[0] - g->crown[0]) + (q[2] - g->crown[2]) * (q[2] - g->crown[2]));
+            float ao = clampf(0.5f + 0.5f * dist / (g->H * 0.3f) + 0.15f * level_t, 0.45f, 1.0f);
+            uint32_t col = g->birch ? leaf_tint(&g->r, 1.0f, 1.0f, 0.95f) : leaf_tint(&g->r, 1.0f, 1.0f, 1.0f);
+            if (up < 0) {                       /* hanging: from the twig down: v from the cell's top */
+                float base[3];
+                for (j = 0; j < 3; j++)
+                    base[j] = q[j] + d[j] * sz;
+                for (j = 0; j < 3; j++)
+                    d[j] = -d[j];
+                card(g->leaf, base, d, s, sz, sz, nrm, cell, ALONG_V, col, 0.03f, 0.02f, ao, ao * 0.9f, phase);
+            } else
+                card(g->leaf, q, d, s, sz, sz, nrm, cell, ALONG_V, col, 0.02f, 0.035f, ao * 0.9f, ao, phase);
+        }
+    }
+}
+
+static void limb(grow *g, const float *a, const float *dir, float len, float r, int level, float sway0)
+{
+    float b[3], c[3], d[3], ph = rng_f(&g->r);
+    float bend = g->birch ? (level >= 1 ? -0.25f : 0.05f) : 0.22f;      /* beech curves up, the birch's droop */
+    int j, nchild, k;
+    float sway1 = sway0 + (level == 0 ? 0.008f : 0.012f);
+    tube_opt o = { level == 0 ? 8 : level == 1 ? 5 : 3, level == 0 ? 7 : level == 1 ? 3 : 1,
+                   g->col, sway0, sway1, ph, level == 0 && !g->birch ? 0.6f : 0, level == 0 ? 0.45f : 0.8f, 1.0f,
+                   level == 0 ? 0.25f : 0.5f, level == 0 ? 0.35f : 0 };
+    if (g->lod == 1) {
+        o.sides = o.sides > 4 ? o.sides - 2 : 3;
+        o.segs = o.segs > 2 ? o.segs / 2 : 1;
+    }
+    for (j = 0; j < 3; j++) {
+        b[j] = a[j] + dir[j] * len + UP[j] * len * bend * 0.5f;
+        c[j] = a[j] + dir[j] * len * 0.5f + UP[j] * len * bend * (bend > 0 ? 0.05f : 0.3f);
+    }
+    if (!(g->lod == 1 && level >= 3))
+        tube(g->bark, a, c, b, r, r * (level == 0 ? 0.55f : 0.45f), &o, 0);
+    if (level >= g->maxlevel) {
+        float t[3];
+        for (j = 0; j < 3; j++)
+            t[j] = b[j] - a[j];
+        norm3(t);
+        leaves_at(g, b, t, g->lod ? (g->birch ? 2 : 6) : (g->birch ? 5 : 7), g->lod ? (g->birch ? 2.4f : 2.6f) : (g->birch ? 1.25f : 1.35f),
+                  ph, 1);
+        if (!g->lod) {                          /* and along its last half */
+            float m[3];
+            for (j = 0; j < 3; j++)
+                m[j] = a[j] + (b[j] - a[j]) * 0.6f;
+            leaves_at(g, m, t, g->birch ? 3 : 3, g->birch ? 1.1f : 1.2f, ph, 0.6f);
+        }
+        return;
+    }
+    nchild = level == 0 ? (g->birch ? (g->lod ? 6 : 8) : 3) : level == 1 ? (g->birch && g->lod ? 2 : 3) : 2;
+    for (k = 0; k < nchild; k++) {
+        float at = level == 0 ? (g->birch ? 0.35f + 0.6f * k / nchild : 0.9f + 0.05f * k) : 0.45f + 0.5f * (k + 1) / (nchild + 1);
+        float p[3], ax[3], nd[3], ang, uu = 1 - at;
+        for (j = 0; j < 3; j++)
+            p[j] = uu * uu * a[j] + 2 * uu * at * c[j] + at * at * b[j];
+        for (j = 0; j < 3; j++)
+            d[j] = b[j] - a[j];
+        norm3(d);
+        perp(ax, d);
+        rot(ax, ax, d, (float)k / nchild * 2 * FG_PI + rng_range(&g->r, -0.5f, 0.5f) + (float)level);
+        ang = g->birch ? (level == 0 ? rng_range(&g->r, 0.6f, 0.85f) : rng_range(&g->r, 0.5f, 0.9f))
+                       : rng_range(&g->r, 0.45f, 0.8f);
+        rot(nd, d, ax, ang);
+        if (!g->birch && level == 0)
+            nd[1] = fmaxf(nd[1], 0.55f);
+        norm3(nd);
+        limb(g, p, nd, len * (level == 0 ? (g->birch ? 0.32f - 0.12f * at : 0.62f) : 0.68f) * rng_range(&g->r, 0.85f, 1.1f),
+             r * (level == 0 ? (g->birch ? 0.28f : 0.62f) : 0.55f), level + 1, sway1);
+    }
+    if (g->birch && level == 0)                 /* the birch's leader: twigs at its top */
+        leaves_at(g, b, UP, g->lod ? 3 : 8, g->lod ? 2.0f : 1.2f, ph, 1);
+}
+
+static void broad(int species, int lod)
+{
+    grow g;
+    int birch = species == GF_MOD_BIRCH;
+    float a[3] = { 0, -0.3f, 0 }, d[3] = { 0, 1, 0 };
+    memset(&g, 0, sizeof g);
+    g.bark = fm_new(GF_K_MODEL, GF_PART_BARK, species + 3 * lod, GF_MF_CAST, -1);
+    g.leaf = fm_new(GF_K_MODEL, GF_PART_LEAF, species + 3 * lod, GF_MF_CAST, -1);
+    g.r.s = (birch ? 3001u : 2001u) + (uint32_t)lod;
+    g.lod = lod, g.birch = birch, g.col = birch ? 2 : 1;
+    g.H = birch ? 18.0f : 20.0f;
+    v3(g.crown, 0, birch ? 11.5f : 12.5f, 0);
+    if (lod == 2) {
+        int k;
+        const float *fc = fa_cells[birch ? GF_FA_FAR_BIRCH : GF_FA_FAR_BROAD];
+        for (k = 0; k < 2; k++) {
+            float dd[3] = { 0, 1, 0 }, s[3] = { k ? 0.0f : 1.0f, 0, k ? 1.0f : 0.0f }, p[3] = { 0, -0.2f, 0 }, n[3];
+            v3(n, k ? 0.3f : 0.0f, 0.6f, k ? 0.0f : 0.3f);
+            norm3(n);
+            card(g.leaf, p, dd, s, g.H + 0.2f, g.H, n, fc, ALONG_V, rgba_of(1, 1, 1, 1), 0, 0.006f, 0.75f, 1.0f, 0);
+        }
+        g.bark->flags = 0;
+        scale_mesh(g.leaf, 1.0f / g.H);
+        return;
+    }
+    g.maxlevel = birch ? 2 : lod ? 2 : 3;
+    if (birch) {
+        float tilt[3] = { 0.05f, 1, 0.03f };
+        norm3(tilt);
+        limb(&g, a, tilt, g.H * 0.92f, 0.20f, 0, 0);
+    } else
+        limb(&g, a, d, 5.6f, 0.38f, 0, 0);
+    scale_mesh(g.bark, 1.0f / g.H);
+    scale_mesh(g.leaf, 1.0f / g.H);
+}
+
+/* ---- The fern: fronds arching out of a crown ------------------------------------------------------------- */
+static void fern(void)
+{
+    fmesh *m = fm_new(GF_K_MODEL, GF_PART_LEAF, GF_MOD_FERN, 0, -1);
+    fm_new(GF_K_MODEL, GF_PART_BARK, GF_MOD_FERN, 0, -1);      /* (no bark: empty) */
+    rng r = { 4001 };
+    const float *cell = fa_cells[GF_FA_FERN];
+    int k, n = 13;
+    for (k = 0; k < n; k++) {
+        float az = (float)k / n * 2 * FG_PI + rng_range(&r, -0.2f, 0.2f), L = rng_range(&r, 0.9f, 1.25f);
+        float rise = rng_range(&r, 0.45f, 0.7f), out[3] = { cosf(az), 0, sinf(az) }, side[3], ph = rng_f(&r);
+        float pts[6][3], sd[6][3], w[6], nv[6][3], tv[6], sw[6], ao[6], roll = rng_range(&r, -0.35f, 0.35f);
+        int i, j;
+        cross3(side, out, UP);
+        norm3(side);
+        for (i = 0; i <= 5; i++) {
+            float t = (float)i / 5, h = L * (rise * sinf(FG_PI * 0.85f * t) + 0.05f) - 0.02f, s2[3], f[3];
+            for (j = 0; j < 3; j++)
+                pts[i][j] = out[j] * L * t * 0.95f + UP[j] * h;
+            rot(s2, side, out, roll + 0.3f * t);
+            memcpy(sd[i], s2, sizeof s2);
+            w[i] = 0.21f * (0.55f + 0.45f * sinf(FG_PI * (0.25f + 0.75f * t)));
+            cross3(f, s2, out);
+            if (f[1] < 0)
+                f[0] = -f[0], f[1] = -f[1], f[2] = -f[2];
+            for (j = 0; j < 3; j++)
+                nv[i][j] = f[j] * 0.5f + UP[j] * 0.6f + out[j] * 0.3f;
+            norm3(nv[i]);
+            tv[i] = t;
+            sw[i] = 0.30f * t * t;
+            ao[i] = 0.45f + 0.55f * t;
+        }
+        strip(m, 5, (const float (*)[3])pts, (const float (*)[3])sd, w, (const float (*)[3])nv, tv, cell, ALONG_V,
+              leaf_tint(&r, 0.78f, 0.80f, 0.74f), sw, ao, ph);
+    }
+}
+
+/* ---- Patches: 4 m square, tufts of grass (and flowers in the meadow's) as crossed cards ------------------- */
+static void patch(int model, int flowers, uint32_t seed)
+{
+    fmesh *m = fm_new(GF_K_MODEL, GF_PART_LEAF, model, 0, -1);
+    rng r;
+    int k, n = flowers ? 56 : 56;
+    fm_new(GF_K_MODEL, GF_PART_BARK, model, 0, -1);            /* (no bark) */
+    r.s = seed;
+    for (k = 0; k < n; k++) {
+        int gx = k % 8, gz = k / 8, cx, kind;
+        float x = (gx + rng_range(&r, 0.05f, 0.95f)) * GF_PATCH / 8, z = (gz + rng_range(&r, 0.05f, 0.95f)) * GF_PATCH / (n / 8);
+        float h = rng_range(&r, 0.22f, 0.48f), wd = h * rng_range(&r, 1.2f, 1.7f), az = rng_f(&r) * FG_PI, ph = rng_f(&r);
+        float pick = rng_f(&r);
+        kind = flowers && pick < 0.6f ? (pick < 0.33f ? GF_FA_FLOWER0 : GF_FA_FLOWER1) : (pick < 0.8f ? GF_FA_GRASS0 : GF_FA_GRASS1);
+        if (kind == GF_FA_FLOWER0 || kind == GF_FA_FLOWER1)
+            h *= 1.15f;
+        for (cx = 0; cx < 2; cx++) {
+            float a = az + cx * FG_PI * 0.5f, s[3] = { cosf(a), 0, sinf(a) }, p[3] = { x, -0.04f, z }, d[3] = { 0, 1, 0 };
+            float nrm[3] = { -s[2] * 0.25f, 1, s[0] * 0.25f };
+            norm3(nrm);
+            card(m, p, d, s, h, wd, nrm, fa_cells[kind], ALONG_V, leaf_tint(&r, 0.95f, 0.95f, 0.95f), 0, 0.55f * h, 0.6f, 1.0f, ph);
+        }
+    }
+}
+
+/* ---- Rocks: a displaced icosphere ------------------------------------------------------------------------ */
+static float vn3(float x, float y, float z, uint32_t seed)
+{
+    int ix = (int)floorf(x), iy = (int)floorf(y), iz = (int)floorf(z), dx, dy, dz;
+    float fx = x - ix, fy = y - iy, fz = z - iz, s = 0;
+    fx = fx * fx * (3 - 2 * fx), fy = fy * fy * (3 - 2 * fy), fz = fz * fz * (3 - 2 * fz);
+    for (dz = 0; dz < 2; dz++)
+        for (dy = 0; dy < 2; dy++)
+            for (dx = 0; dx < 2; dx++) {
+                float w = (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy) * (dz ? fz : 1 - fz);
+                s += w * hashf((uint32_t)(ix + dx) * 73856093u ^ (uint32_t)(iy + dy) * 19349663u ^
+                                   (uint32_t)(iz + dz) * 83492791u, seed);
+            }
+    return s;
+}
+
+void rock_add(fmesh *m, const float *c, const float *rad, float yaw, int detail, float moss, float wet, uint32_t seed)
+{
+    static float vt[642][3];
+    static int tri[1280][3];
+    int nv = 12, nt = 20, lv, i, base = m->nv;
+    const float t = 1.618034f;
+    static const int ico[20][3] = { { 0, 11, 5 }, { 0, 5, 1 }, { 0, 1, 7 }, { 0, 7, 10 }, { 0, 10, 11 }, { 1, 5, 9 },
+                                    { 5, 11, 4 }, { 11, 10, 2 }, { 10, 7, 6 }, { 7, 1, 8 }, { 3, 9, 4 }, { 3, 4, 2 },
+                                    { 3, 2, 6 }, { 3, 6, 8 }, { 3, 8, 9 }, { 4, 9, 5 }, { 2, 4, 11 }, { 6, 2, 10 },
+                                    { 8, 6, 7 }, { 9, 8, 1 } };
+    float iv[12][3] = { { -1, t, 0 }, { 1, t, 0 }, { -1, -t, 0 }, { 1, -t, 0 }, { 0, -1, t }, { 0, 1, t },
+                        { 0, -1, -t }, { 0, 1, -t }, { t, 0, -1 }, { t, 0, 1 }, { -t, 0, -1 }, { -t, 0, 1 } };
+    for (i = 0; i < 12; i++) {
+        memcpy(vt[i], iv[i], sizeof vt[i]);
+        norm3(vt[i]);
+    }
+    memcpy(tri, ico, sizeof ico);
+    for (lv = 0; lv < detail; lv++) {           /* each triangle into four, midpoints on the sphere */
+        int nt2 = 0, k;
+        static int out[1280][3];
+        for (k = 0; k < nt; k++) {
+            int mid[3], e;
+            for (e = 0; e < 3; e++) {
+                int a = tri[k][e], b = tri[k][(e + 1) % 3], f, found = -1;
+                float m3[3];
+                for (f = 0; f < 3; f++)
+                    m3[f] = (vt[a][f] + vt[b][f]) * 0.5f;
+                norm3(m3);
+                for (f = 12; f < nv && found < 0; f++)
+                    if (fabsf(vt[f][0] - m3[0]) + fabsf(vt[f][1] - m3[1]) + fabsf(vt[f][2] - m3[2]) < 1e-5f)
+                        found = f;
+                if (found < 0) {
+                    memcpy(vt[nv], m3, sizeof m3);
+                    found = nv++;
+                }
+                mid[e] = found;
+            }
+            out[nt2][0] = tri[k][0], out[nt2][1] = mid[0], out[nt2++][2] = mid[2];
+            out[nt2][0] = tri[k][1], out[nt2][1] = mid[1], out[nt2++][2] = mid[0];
+            out[nt2][0] = tri[k][2], out[nt2][1] = mid[2], out[nt2++][2] = mid[1];
+            out[nt2][0] = mid[0], out[nt2][1] = mid[1], out[nt2++][2] = mid[2];
+        }
+        memcpy(tri, out, (size_t)nt2 * sizeof tri[0]);
+        nt = nt2;
+    }
+    {
+        float cy = cosf(yaw), sy = sinf(yaw), (*pos)[3] = (float (*)[3])malloc((size_t)nv * sizeof *pos);
+        float (*nrm)[3] = (float (*)[3])calloc((size_t)nv, sizeof *nrm);
+        for (i = 0; i < nv; i++) {
+            float d = 0.72f + 0.45f * vn3(vt[i][0] * 1.3f + 7, vt[i][1] * 1.3f, vt[i][2] * 1.3f, seed) +
+                      0.12f * vn3(vt[i][0] * 4 + 3, vt[i][1] * 4, vt[i][2] * 4, seed + 1);
+            float x = vt[i][0] * rad[0] * d, y = vt[i][1] * rad[1] * d, z = vt[i][2] * rad[2] * d;
+            if (y > rad[1] * 0.55f)             /* a flatter top */
+                y = rad[1] * 0.55f + (y - rad[1] * 0.55f) * 0.5f;
+            pos[i][0] = c[0] + x * cy - z * sy, pos[i][1] = c[1] + y, pos[i][2] = c[2] + x * sy + z * cy;
+        }
+        for (i = 0; i < nt; i++) {              /* smooth normals from the faces */
+            float e1[3], e2[3], fn[3];
+            int j;
+            for (j = 0; j < 3; j++)
+                e1[j] = pos[tri[i][1]][j] - pos[tri[i][0]][j], e2[j] = pos[tri[i][2]][j] - pos[tri[i][0]][j];
+            cross3(fn, e2, e1);
+            for (j = 0; j < 3; j++)
+                nrm[tri[i][0]][j] += fn[j], nrm[tri[i][1]][j] += fn[j], nrm[tri[i][2]][j] += fn[j];
+        }
+        for (i = 0; i < nv; i++) {
+            float ao = clampf(0.6f + 0.5f * (pos[i][1] - (c[1] - rad[1] * 0.4f)) / (rad[1] * 1.0f), 0.55f, 1.0f);
+            float tint = 0.9f + 0.2f * hashf(seed, 7);
+            int vi;
+            norm3(nrm[i]);
+            vi = fm_v(m, pos[i], nrm[i], rgba_of(tint, tint, tint * 0.97f, ao), (pos[i][0] + pos[i][2]) * 0.45f,
+                      -pos[i][1] * 0.45f + (pos[i][0] - pos[i][2]) * 0.15f);
+            fm_aux(m, vi, 0, wet, 0, moss);
+        }
+        for (i = 0; i < nt; i++)
+            fm_tri(m, base + tri[i][0], base + tri[i][2], base + tri[i][1]);
+        free(pos);
+        free(nrm);
+    }
+}
+
+/* ---- Logs ----------------------------------------------------------------------------------------------- */
+void log_add(fmesh *m, const float *a, const float *b, float r, uint32_t seed)
+{
+    float c[3], d[3];
+    int j;
+    tube_opt o = { 8, 3, 1, 0, 0, 0, 0.85f, 0.55f, 0.75f, 0.5f, 0 };
+    for (j = 0; j < 3; j++)
+        c[j] = (a[j] + b[j]) * 0.5f + (j == 1 ? 0.05f : 0), d[j] = b[j] - a[j];
+    tube(m, a, c, b, r, r * 0.8f, &o, hashf(seed, 3));
+    norm3(d);
+    {                                           /* broken ends: a cone of splinters */
+        int e;
+        for (e = 0; e < 2; e++) {
+            const float *p = e ? b : a;
+            float s1[3], s2[3], tip[3], rr = e ? r * 0.8f : r, dir = e ? 1.0f : -1.0f, n[3];
+            int k, ci, base = m->nv;
+            perp(s1, d);
+            cross3(s2, d, s1);
+            for (j = 0; j < 3; j++)
+                tip[j] = p[j] + d[j] * dir * rr * 0.6f;
+            for (j = 0; j < 3; j++)
+                n[j] = d[j] * dir;
+            ci = fm_v(m, tip, n, rgba_of(0.9f, 0.75f, 0.6f, 0.8f), 0.76f, 0.1f);
+            fm_aux(m, ci, 0, 0, 0, 0);
+            for (k = 0; k <= 8; k++) {
+                float an = (float)k / 8 * 2 * FG_PI, q[3], jag = 0.7f + 0.3f * hashf(seed + (uint32_t)e, (uint32_t)k % 8);
+                int vi;
+                for (j = 0; j < 3; j++)
+                    q[j] = p[j] + (s1[j] * cosf(an) + s2[j] * sinf(an)) * rr + d[j] * dir * rr * 0.6f * (1 - jag);
+                vi = fm_v(m, q, n, rgba_of(0.85f, 0.7f, 0.55f, 0.8f), 0.76f + 0.2f * (float)k / 8, 0.3f);
+                fm_aux(m, vi, 0, 0, 0, 0);
+            }
+            for (k = 0; k < 8; k++)
+                if (e)
+                    fm_tri(m, ci, base + 1 + k, base + 2 + k);
+                else
+                    fm_tri(m, ci, base + 2 + k, base + 1 + k);
+        }
+    }
+}
+
+/* ---- Boxes (the chapel's courses, planks) ----------------------------------------------------------------- */
+/* A box along axis ax (unit, horizontal) from s0 to s1, across (perpendicular, horizontal) from w0 to w1, height y0
+ * to y1, at origin o; faces (bit 0 -s end, 1 +s end, 2 -w side, 3 +w side, 4 top, 5 bottom). uv: planar, metres
+ * over usz (u) and vsz (v), with u offset uoff; colour col; aux wet/moss. */
+static void box(fmesh *m, const float *o, const float *ax, float s0, float s1, float w0, float w1, float y0, float y1,
+                int faces, float usz, float vsz, float uoff, uint32_t col, float moss, int along_v)
+{
+    float across[3] = { -ax[2], 0, ax[0] }, corner[8][3];
+    int k, j;
+    for (k = 0; k < 8; k++) {
+        float s = k & 1 ? s1 : s0, w = k & 2 ? w1 : w0, y = k & 4 ? y1 : y0;
+        for (j = 0; j < 3; j++)
+            corner[k][j] = o[j] + ax[j] * s + across[j] * w + (j == 1 ? y : 0);
+    }
+    {
+        /* per face: 4 corners anticlockwise from outside, the normal, and its (u, v) axes in metres */
+        static const int f[6][4] = { { 0, 2, 6, 4 }, { 3, 1, 5, 7 }, { 1, 0, 4, 5 }, { 2, 3, 7, 6 }, { 4, 6, 7, 5 },
+                                     { 0, 1, 3, 2 } };
+        for (k = 0; k < 6; k++) {
+            float n[3], e1[3], e2[3];
+            int base = m->nv, q;
+            if (!(faces >> k & 1))
+                continue;
+            for (j = 0; j < 3; j++)
+                e1[j] = corner[f[k][1]][j] - corner[f[k][0]][j], e2[j] = corner[f[k][3]][j] - corner[f[k][0]][j];
+            cross3(n, e1, e2);
+            norm3(n);
+            for (q = 0; q < 4; q++) {
+                const float *p = corner[f[k][q]];
+                float u, v, ls = dot3(p, ax), lw = dot3(p, across);
+                int vi;
+                if (k >= 4)                     /* tops and bottoms: along and across */
+                    u = ls / usz, v = lw / vsz;
+                else if (k >= 2)                /* the sides: along and up */
+                    u = ls / usz, v = -p[1] / vsz;
+                else                            /* the ends: across and up */
+                    u = lw / usz, v = -p[1] / vsz;
+                if (along_v) {
+                    float tmp = u;
+                    u = v, v = tmp;
+                }
+                vi = fm_v(m, p, n, col, u + uoff, v);
+                fm_aux(m, vi, 0, 0, 0, n[1] > 0.5f ? moss : moss * 0.3f);
+            }
+            fm_quad(m, base, base + 1, base + 2, base + 3);
+        }
+    }
+}
+
+/* ---- The ruined chapel ------------------------------------------------------------------------------------ */
+typedef struct opening { float s0, s1, sill, spring, rise; int pointed; } opening;
+
+/* the wall's top along it: s 0..1 over its length, a ruined profile */
+typedef float (*top_fn)(float s, float len);
+static float top_north(float s, float len) { return 3.9f - 2.6f * smoothstepf(0.25f, 0.42f, s / len) * (1 - smoothstepf(0.55f, 0.66f, s / len)) - 0.3f * sinf(s * 1.7f); }
+static float top_south(float s, float len) { return 3.1f + 1.0f * sinf(s / len * 3.0f + 0.5f) - 0.25f * sinf(s * 2.3f); }
+static float top_west(float s, float len)  { float u = s / len; return 2.3f + 2.4f * (1 - fabsf(u - 0.38f) * 2.2f) - 0.4f * sinf(s * 3.1f); }
+static float top_east(float s, float len)  { float u = s / len; return 3.6f + 3.9f * (1 - fabsf(u - 0.5f) * 2.0f); }
+
+static void stone_wall(fmesh *m, const float *a, const float *b, float thick, top_fn top, const opening *op, int nop,
+                       float ybase, float course)
+{
+    float ax[3] = { b[0] - a[0], 0, b[2] - a[2] }, len = norm3(ax), y;
+    int row = 0;
+    for (y = ybase; y < ybase + 8.0f; y += course, row++) {
+        float ymid = y + course * 0.5f - ybase, s, run0 = -1;
+        int any = 0;
+        const float step = 0.12f;
+        for (s = 0; s <= len + 1e-3f; s += step) {
+            int solid = top(s, len) >= ymid + course * 0.5f, k;
+            for (k = 0; k < nop && solid; k++) {
+                const opening *o = &op[k];
+                if (ymid > o->sill && s > o->s0 && s < o->s1) {
+                    float half = (o->s1 - o->s0) * 0.5f, mid = (o->s0 + o->s1) * 0.5f, hw = half;
+                    if (ymid > o->spring) {     /* the head: round or pointed */
+                        float t = (ymid - o->spring) / o->rise;
+                        if (t >= 1)
+                            hw = 0;
+                        else if (o->pointed)    /* two arcs meeting at the apex */
+                            hw = half * (sqrtf(fmaxf(0, 1 - t * t)) * 2 - 1) > 0 ? half * (sqrtf(fmaxf(0, 1 - t * t)) * 2 - 1) : 0;
+                        else
+                            hw = half * sqrtf(fmaxf(0, 1 - t * t));
+                    }
+                    if (fabsf(s - mid) < hw)
+                        solid = 0;
+                }
+            }
+            if (solid && run0 < 0)
+                run0 = s;
+            if ((!solid || s + step > len + 1e-3f) && run0 >= 0) {
+                float s1 = solid ? len : s;
+                float jag = row % 2 ? 0.07f : -0.05f;
+                if (s1 - run0 > 0.05f) {
+                    float r0 = run0 > 0.01f ? run0 + jag : run0, r1 = s1 < len - 0.01f ? s1 - jag : s1;
+                    uint32_t col = rgba_of(1, 1, 1, clampf(0.6f + 0.4f * (y - ybase) / 2.5f, 0.6f, 1.0f));
+                    box(m, a, ax, r0, r1, -thick * 0.5f, thick * 0.5f, y, y + course, 0x3F & ~32, 2.0f, 2.0f, 0, col,
+                        0.85f, 0);
+                    any = 1;
+                }
+                run0 = -1;
+            }
+        }
+        if (!any && y > ybase + 1.0f)
+            break;
+    }
+}
+
+void chapel_add(fmesh *m, float cx, float cy, float cz, float yaw, float (*ground)(float, float))
+{
+    const float L = 13.0f, W = 7.0f, T = 0.75f, course = 0.26f;
+    float ca = cosf(yaw), sa = sinf(yaw), corner[4][3];
+    int k;
+    static const float sx[4] = { -1, 1, 1, -1 }, sz[4] = { -1, -1, 1, 1 };
+    (void)ground;
+    for (k = 0; k < 4; k++) {                   /* the walls' middle lines: NW, NE, SE, SW */
+        float x = sx[k] * (L - T) * 0.5f, z = sz[k] * (W - T) * 0.5f;
+        v3(corner[k], cx + x * ca - z * sa, 0, cz + x * sa + z * ca);     /* (the courses' heights are absolute) */
+    }
+    {
+        opening door = { 2.4f, 3.8f, -1.0f, 1.9f, 0.7f, 0 };            /* the west doorway: round-headed */
+        opening east = { 2.4f, 3.6f, 1.5f, 3.2f, 1.1f, 1 };              /* the east window: pointed */
+        opening south[2] = { { 3.2f, 4.1f, 1.3f, 2.4f, 0.45f, 0 }, { 8.6f, 9.5f, 1.3f, 2.4f, 0.45f, 0 } };
+        opening north = { 9.0f, 9.9f, 1.3f, 2.4f, 0.45f, 0 };
+        stone_wall(m, corner[0], corner[1], T, top_north, &north, 1, cy - 0.3f, course);
+        stone_wall(m, corner[3], corner[2], T, top_south, south, 2, cy - 0.3f, course);
+        stone_wall(m, corner[3], corner[0], T, top_west, &door, 1, cy - 0.3f, course);
+        stone_wall(m, corner[1], corner[2], T, top_east, &east, 1, cy - 0.3f, course);
+    }
+    {                                           /* fallen blocks round the broken north wall and inside */
+        rng r = { 6001 };
+        for (k = 0; k < 26; k++) {
+            float s = rng_range(&r, -5.5f, 5.5f), w = rng_range(&r, -5.2f, 2.0f), x, z, yaw2 = rng_f(&r) * FG_PI;
+            float bl = rng_range(&r, 0.35f, 0.7f), bw = rng_range(&r, 0.25f, 0.4f), bh = rng_range(&r, 0.18f, 0.3f);
+            float o[3], ax[3] = { cosf(yaw2), 0, sinf(yaw2) };
+            if (w > -2.8f && w < 2.8f && fabsf(s) < 5.6f && rng_f(&r) < 0.6f)
+                w = w < 0 ? -4.4f : 4.0f;       /* (mostly along the walls' feet) */
+            x = s, z = w;
+            v3(o, cx + x * ca - z * sa, cy - 0.12f, cz + x * sa + z * ca);
+            box(m, o, ax, -bl / 2, bl / 2, -bw / 2, bw / 2, 0, bh, 0x1F, 2.0f, 2.0f, rng_f(&r), rgba_of(1, 1, 1, 0.7f),
+                0.9f, 0);
+        }
+    }
+}
+
+/* ---- The footbridge: two log beams, a plank deck, posts and rails ------------------------------------------ */
+void bridge_add(fmesh *m, const float *a, const float *b, float width)
+{
+    float ax[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, len, h[3], across[3];
+    int k, j, n;
+    tube_opt beam = { 7, 3, 0, 0, 0, 0, 0.3f, 0.6f, 0.6f, 0.5f, 0 };
+    len = norm3(ax);
+    v3(h, ax[0], 0, ax[2]);
+    norm3(h);
+    v3(across, -h[2], 0, h[0]);
+    for (k = -1; k <= 1; k += 2) {              /* the beams, under the deck's edges */
+        float p0[3], p1[3], c[3];
+        for (j = 0; j < 3; j++) {
+            p0[j] = a[j] - ax[j] * 0.8f + across[j] * k * width * 0.38f - (j == 1 ? 0.2f : 0);
+            p1[j] = b[j] + ax[j] * 0.8f + across[j] * k * width * 0.38f - (j == 1 ? 0.2f : 0);
+            c[j] = (p0[j] + p1[j]) * 0.5f - (j == 1 ? 0.06f : 0);
+        }
+        tube(m, p0, c, p1, 0.17f, 0.15f, &beam, 0);
+    }
+    n = (int)(len / 0.27f);
+    for (k = 0; k <= n; k++) {                  /* planks across */
+        float o[3], s = (float)k / n * len, wob = 0.03f * hashf((uint32_t)k, 9);
+        for (j = 0; j < 3; j++)
+            o[j] = a[j] + ax[j] * s;
+        box(m, o, across, -width * 0.5f - wob, width * 0.5f + wob, -0.12f, 0.12f, -0.02f, 0.05f, 0x3F & ~32, 1.6f, 0.25f,
+            0.75f + 0.0625f * (float)(k % 3) + 0.03f, rgba_of(1, 1, 1, 0.9f), 0.25f, 1);
+    }
+    for (k = -1; k <= 1; k += 2) {              /* posts and a rail each side */
+        float r0[3], r1[3], rc[3];
+        int p;
+        for (p = 0; p < 4; p++) {
+            float o[3], s = (float)p / 3 * len;
+            for (j = 0; j < 3; j++)
+                o[j] = a[j] + ax[j] * s + across[j] * k * (width * 0.5f + 0.06f);
+            box(m, o, h, -0.06f, 0.06f, -0.06f, 0.06f, -0.25f, 1.0f, 0x1F, 0.25f, 1.6f, 0.82f, rgba_of(1, 1, 1, 0.9f),
+                0.2f, 1);
+        }
+        for (j = 0; j < 3; j++) {
+            r0[j] = a[j] + across[j] * k * (width * 0.5f + 0.06f) + (j == 1 ? 0.98f : 0);
+            r1[j] = b[j] + across[j] * k * (width * 0.5f + 0.06f) + (j == 1 ? 0.98f : 0);
+            rc[j] = (r0[j] + r1[j]) * 0.5f - (j == 1 ? 0.03f : 0);
+        }
+        {
+            tube_opt rail = { 5, 2, 1, 0, 0, 0, 0, 0.9f, 1.0f, 0.5f, 0 };
+            tube(m, r0, rc, r1, 0.05f, 0.05f, &rail, 0);
+        }
+    }
+}
+
+/* ---- The dry-stone wall: a battered section with coping stones along the top --------------------------------- */
+void wall_add(fmesh *m, const float (*pts)[3], int n, float h, float (*ground)(float, float))
+{
+    int i, k;
+    rng r = { 7001 };
+    for (i = 0; i + 1 < n; i++) {
+        float ax[3] = { pts[i + 1][0] - pts[i][0], 0, pts[i + 1][2] - pts[i][2] }, len = norm3(ax), s;
+        float across[3] = { -ax[2], 0, ax[0] };
+        int segs = (int)ceilf(len / 1.0f);
+        for (k = 0; k < segs; k++) {
+            float s0 = len * k / segs, s1 = len * (k + 1) / segs, q[4][3], y0, y1;
+            int base = m->nv, side;
+            v3(q[0], pts[i][0] + ax[0] * s0, 0, pts[i][2] + ax[2] * s0);
+            v3(q[1], pts[i][0] + ax[0] * s1, 0, pts[i][2] + ax[2] * s1);
+            y0 = ground(q[0][0], q[0][2]) - 0.25f, y1 = ground(q[1][0], q[1][2]) - 0.25f;
+            for (side = -1; side <= 1; side += 2) {     /* the two battered faces */
+                float bot = 0.42f, topw = 0.26f, nn[3], e1[3], e2[3], c[4][3];
+                int vi, j;
+                for (j = 0; j < 3; j++) {
+                    c[0][j] = q[side < 0 ? 0 : 1][j] + across[j] * side * bot;
+                    c[1][j] = q[side < 0 ? 1 : 0][j] + across[j] * side * bot;
+                    c[2][j] = q[side < 0 ? 1 : 0][j] + across[j] * side * topw;
+                    c[3][j] = q[side < 0 ? 0 : 1][j] + across[j] * side * topw;
+                }
+                c[0][1] = side < 0 ? y0 : y1, c[1][1] = side < 0 ? y1 : y0;
+                c[2][1] = (side < 0 ? y1 : y0) + h + 0.25f, c[3][1] = (side < 0 ? y0 : y1) + h + 0.25f;
+                for (j = 0; j < 3; j++)
+                    e1[j] = c[1][j] - c[0][j], e2[j] = c[3][j] - c[0][j];
+                cross3(nn, e1, e2);
+                norm3(nn);
+                base = m->nv;
+                for (j = 0; j < 4; j++) {
+                    float u = (dot3(c[j], ax) + 1000) / 1.5f, v = -c[j][1] / 1.5f, ao = j < 2 ? 0.55f : 1.0f;
+                    vi = fm_v(m, c[j], nn, rgba_of(1, 1, 1, ao), u, v);
+                    fm_aux(m, vi, 0, 0, 0, 0.35f);
+                }
+                fm_quad(m, base, base + 1, base + 2, base + 3);
+            }
+            /* the top, and coping stones set on edge along it */
+            for (s = s0; s < s1 - 0.05f; s += 0.0f) {
+                float w = rng_range(&r, 0.2f, 0.38f), o[3], yy = lerpf(y0, y1, (s - s0) / (s1 - s0)) + h + 0.25f;
+                float tilt = rng_range(&r, -0.05f, 0.05f), hh = rng_range(&r, 0.2f, 0.32f);
+                if (s + w > s1)
+                    w = s1 - s;
+                v3(o, pts[i][0] + ax[0] * s, yy, pts[i][2] + ax[2] * s);
+                box(m, o, ax, 0.01f, w - 0.01f, -0.24f, 0.24f, -0.02f + tilt, hh, 0x3F & ~32, 1.5f, 1.5f, rng_f(&r),
+                    rgba_of(1, 1, 1, 1), 0.75f, 0);
+                s += w;
+            }
+        }
+    }
+}
+
+void stile_add(fmesh *m, const float *at, float yaw, float h)
+{
+    float ax[3] = { cosf(yaw), 0, sinf(yaw) }, across[3] = { -ax[2], 0, ax[0] };
+    int side, k, j;
+    for (side = -1; side <= 1; side += 2) {     /* a step ladder each side of the wall */
+        for (k = 0; k < 2; k++) {               /* the two stringers, leaning */
+            float b[3], t[3], c[3];
+            tube_opt o = { 4, 1, 3, 0, 0, 0, 0, 0.8f, 1.0f, 0.5f, 0 };
+            for (j = 0; j < 3; j++) {
+                b[j] = at[j] + across[j] * side * 1.25f + ax[j] * (k ? 0.35f : -0.35f) + (j == 1 ? -0.2f : 0);
+                t[j] = at[j] + across[j] * side * 0.32f + ax[j] * (k ? 0.35f : -0.35f) + (j == 1 ? h + 0.35f : 0);
+                c[j] = (b[j] + t[j]) * 0.5f;
+            }
+            tube(m, b, c, t, 0.045f, 0.04f, &o, 0);
+        }
+        for (k = 1; k <= 3; k++) {              /* the treads */
+            float u = (float)k / 4, o[3];
+            for (j = 0; j < 3; j++)
+                o[j] = at[j] + across[j] * side * (1.25f - 0.93f * u) + (j == 1 ? -0.2f + (h + 0.55f) * u : 0);
+            box(m, o, ax, -0.4f, 0.4f, -0.1f, 0.1f, -0.03f, 0.03f, 0x3F & ~32, 1.6f, 0.25f, 0.81f, rgba_of(1, 1, 1, 0.9f),
+                0.2f, 1);
+        }
+    }
+    {                                           /* the plank across the top */
+        float o[3];
+        for (j = 0; j < 3; j++)
+            o[j] = at[j] + (j == 1 ? h + 0.32f : 0);
+        box(m, o, across, -0.5f, 0.5f, -0.16f, 0.16f, 0, 0.05f, 0x3F & ~32, 1.6f, 0.25f, 0.87f, rgba_of(1, 1, 1, 1), 0.2f, 1);
+        for (side = -1; side <= 1; side += 2) { /* and a post to hold */
+            float p[3];
+            for (j = 0; j < 3; j++)
+                p[j] = at[j] + ax[j] * 0.48f + across[j] * side * 0.42f;
+            box(m, p, ax, -0.05f, 0.05f, -0.05f, 0.05f, -0.2f, h + 1.25f, 0x1F, 0.25f, 1.6f, 0.83f, rgba_of(1, 1, 1, 0.9f), 0.2f, 1);
+        }
+    }
+}
+
+void models_build(void)
+{
+    int lod;
+    for (lod = 0; lod < 2; lod++)               /* (the far trees are cards: forestgen.c's) */
+        spruce(lod);
+    for (lod = 0; lod < 2; lod++)
+        broad(GF_MOD_BEECH, lod);
+    for (lod = 0; lod < 2; lod++)
+        broad(GF_MOD_BIRCH, lod);
+    fern();
+    patch(GF_MOD_GRASS, 0, 8001);
+    patch(GF_MOD_MEADOW, 1, 8002);
+}
