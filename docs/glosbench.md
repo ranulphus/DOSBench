@@ -248,7 +248,7 @@ reports only at its end, past run.py's idle limit:
 `GLBENCH_ARGS="--tests GTOWN --frames 875 -fixed -test --story-shots
 75,240,330,450,560,650,760,874" LOOPA_FLAGS="--idle 1800 --timeout 3600"`.
 GCANY's likewise: `GLBENCH_LOOPA=gcany-g200 GLBENCH_ARGS="--tests GCANY
---frames 875 -fixed -test --story-shots 75,170,300,400,505,610,760,874"`, with
+--frames 875 -fixed -test --story-shots 75,170,330,400,505,610,760,874"`, with
 the same `LOOPA_FLAGS`.
 `GLBENCH_LOOPA` names the run and `LOOPA_FLAGS` passes run.py's own, after
 the target's (`--idle`, `--timeout` override them): DOS-GL's software
@@ -510,7 +510,7 @@ GLBENCH alike.
   each frame's (`GC-FRAME`: the sky, the land near and far, the ring, the
   cut-outs, the soft things, the models).
 
-Its review frames: `--story-shots 75,170,300,400,505,610,760,874`.
+Its review frames: `--story-shots 75,170,330,400,505,610,760,874`.
 
 ## The registry
 

@@ -171,7 +171,7 @@ static void sky_build(void)
             for (a = 0; a < cols; a++) {
                 int p0 = vid[e][a], p1 = vid[e][a + 1], p2 = vid[e + 1][a + 1], p3 = vid[e + 1][a];
                 if (sec == nsec && e + 1 == rows - 1)
-                    ctri(b, p0, p2, p3);
+                    ctri(b, p0, p2, p1);    /* (the top row: to the apex, p2 and p3 alike) */
                 else {
                     ctri(b, p0, p2, p1);
                     ctri(b, p0, p3, p2);

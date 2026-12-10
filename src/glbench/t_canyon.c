@@ -364,6 +364,15 @@ static void watch(float t, float s_place, float along, float left, float y, floa
         w = smooth01(1.0f - (d - 20.0f) / 160.0f) * 0.9f;
     }
     at[0] = lerpf(tgt[0], p[0], w), at[1] = lerpf(tgt[1], p[1], w), at[2] = lerpf(tgt[2], p[2], w);
+    {   /* never straight up as it passes over: at most about 55 degrees */
+        float hd = sqrtf((at[0] - eye[0]) * (at[0] - eye[0]) + (at[2] - eye[2]) * (at[2] - eye[2]));
+        if (hd < 4.0f) {
+            float fx = p[0] - eye[0], fz = p[2] - eye[2], l = sqrtf(fx * fx + fz * fz) + 1e-3f;
+            at[0] = eye[0] + fx / l * 4.0f, at[2] = eye[2] + fz / l * 4.0f, hd = 4.0f;
+        }
+        if (at[1] > eye[1] + hd * 1.4f)
+            at[1] = eye[1] + hd * 1.4f;
+    }
     *fovy = zoom;
 }
 
@@ -380,7 +389,7 @@ static void camera(float t, float *eye, float *at, float *fovy)
     else if (t < 10.6f)
         c = dive;
     else if (t < 14.6f) {               /* the arch: from the river below it, downstream */
-        watch(t, GC_S_ARCH, 46.0f, 8.0f, GC_WATER_Y + 5.0f, -70.0f, eye, at, fovy, 60.0f);
+        watch(t, GC_S_ARCH, 46.0f, 15.0f, GC_WATER_Y + 5.0f, -70.0f, eye, at, fovy, 60.0f);
         return;
     } else if (t < 17.6f)
         c = gorge;
