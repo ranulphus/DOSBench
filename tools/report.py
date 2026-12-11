@@ -764,7 +764,7 @@ def cmd_selftest(a):
             print("report selftest: glbench run %s: %d problems, want %d" % (run, found.get(run, 0), n))
             bad += 1
     gcells = {r["run"]: score_cell(r) for r in grecs if r.get("rec") == "score"}
-    if gcells.get("0000a001") != ("1955", "2/4 scenes, GHARB GFORS above the tier"):
+    if gcells.get("0000a001") != ("2408", "2/4 scenes, GHARB GFORS above the tier"):
         print("report selftest: glbench score cells %s" % gcells)
         bad += 1
     expect.update(gexpect)

@@ -141,8 +141,8 @@ its own `scorever`): 10 x the weighted *sum* of the four game tests' frame
 rates, a test above the card's tier counting 0 and listed in `zero=`, so a
 DX6 card scores on its two tiers and a DX9 card on all four, as in
 3DMark2001. Any other skip still leaves it incomplete. Its weights are
-provisional until the first cards are measured (docs/glosbench.md, "The
-score").
+Canyon 1, Toy Town 1.6, Harbour 3, Forest 20, set from the first cards
+(docs/glosbench.md, "The score").
 
 ## Output
 

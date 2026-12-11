@@ -167,9 +167,19 @@ the weighted sum of the four game tests' average frame rates, as
   line saying `forced=1`: a check of the lower tiers' paths, not a card's
   score.
 - `--frames` runs are `status=quick`; Esc gives `aborted` and no score.
-- **Weights and scale are provisional** (each test 1, scale 10) until the
-  first cards are measured: then they are set so that each tier contributes
-  comparably on a DX9 card, and `scorever` changes with any later change.
+- **The weights** (the owner, 2026-12-11): Canyon 1, Toy Town 1.6, Harbour
+  3, Forest 20; the score 10 x their weighted sum. The registry keeps them
+  whole (5, 8, 15, 100, with the scale 2), as score.c's weights are
+  integers.
+  - Toy Town's 1.6 is its cost against Canyon on the G400, the DX6 card it
+    is made for (31.1 against 49.7 fps), so a DX6 card's two scenes count
+    alike.
+  - Harbour's 3 and Forest's 20 are their costs against Canyon on the two
+    DX9 cards (the X1650 Pro and the 7600 GT, geometric means: Canyon 454,
+    Harbour 137, Forest 23 fps), so each scene gives a DX9 card about a
+    quarter of its score.
+  - With them: X1650 Pro about 22,900, 7600 GT about 18,500, G400 about
+    995 (2026-12-11 builds). `scorever` changes with any later change.
 - `tests/fixtures/score_sum.txt` (score.c's `score_sum` and
   `tools/registry.py selftest`) and `tests/fixtures/results_glbench.txt`
   (`tools/report.py selftest`: zeros must be tier skips) check the rule.

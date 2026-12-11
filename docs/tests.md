@@ -133,7 +133,7 @@ a test to skip. Neither is scored.
 ### Game tests (scored)
 
 They make the GLOS Bench score: 10 x the weighted sum of their average frame
-rates (`scorever` 1; weights provisional until the first cards are measured).
+rates (`scorever` 1; weights Canyon 1, Toy Town 1.6, Harbour 3, Forest 20).
 A game test above the card's tier is skipped and counts 0, as in 3DMark2001,
 so every card gets a score; any other skip leaves it incomplete
 (docs/glosbench.md, "The score").
