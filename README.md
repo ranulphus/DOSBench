@@ -1,10 +1,22 @@
-# DOSBench
+# GLOSBench
 
-A 3D benchmark for DOS that draws the same tests and scenes through
-**Glide 2.x** and **OpenGL 1.1**, so the two can be compared on the same PC
-and card, and Glide on a Matrox card (through MGA-Glide) against Glide on a
-Voodoo. It is also the measuring tool for MGA-Glide and DOS-GL's performance
-goals on the Pentium II bench.
+Benchmarks for DOS-era PCs and their 3D cards, in two parts (this repository
+was DOSBench until 2026-12-11):
+
+- **GLOS Bench** (`GLBENCH.EXE`, docs/glosbench.md): a 3DMark-like suite for
+  DOS-GL. Four scored game tests, one per feature tier (Canyon for every
+  card, Toy Town from DX6, Harbour from DX7, Forest from DX9-class cards),
+  feature tests for each extension, and one GLOS Bench score, a test above a
+  card's tier counting 0. GLOS's own app, `BENCH.EXE` (in GLOS's tree), runs
+  it full screen and keeps the results; it also runs alone under plain DOS.
+- **DOSBench**, the original suite (`BENCHG.EXE`, `BENCHGL.EXE`,
+  `DBMENU.EXE`): the same tests and scenes drawn through **Glide 2.x** and
+  **OpenGL 1.1**, so the two can be compared on the same PC and card, and
+  Glide on a Matrox card (through RetroGPU's Glide) against Glide on a
+  Voodoo. It is the Glide track, and its own score is the DOSBench score.
+
+Both share the timing core, the test registry (`src/core/tests.json`), the
+result records and `tools/report.py`.
 
 | Program | Built with | Draws through |
 |---|---|---|
