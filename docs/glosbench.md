@@ -954,7 +954,9 @@ stands, the far land, the camera's keys), `fgmodel.c` makes the models,
   have one (one shadow sample, fewer textures, no bump or glint). A program is
   loaded full; if `GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB` says it is past the
   card's limits, its cheaper one instead (`GB-WARN` if that is past them too).
-  `GFORS_LITE=1` takes every cheaper one (or a mask, `GFORS_LITE=0x5`). The T
+  `GFORS_LITE=1` takes every cheaper one (or a mask, `GFORS_LITE=0x5`). `GFORS_SKIP=mask` (a test switch, never in a scored run: the picture is
+  wrong) leaves passes out to measure what each costs a card: 1 the shadow map, 2 the god rays, 4 the light
+  shafts, 8 the mist banks (the T line's note says `skip=`). The T
   line's `lite` is the mask used (1 ground, 2 solid, 4 leaf, 8 water). By
   DOS-GL's own compilers (`make gfors-progcheck`, `tools/gen/gfprogcheck.c`)
   every full program fits the R300 family (the X700 and the X1650 Pro: at most

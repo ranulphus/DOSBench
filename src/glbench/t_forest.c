@@ -120,6 +120,20 @@ enum { CAT_SHADOW, CAT_RAYS, CAT_SKY, CAT_FAR, CAT_GROUND, CAT_SOLID, CAT_BARK, 
        CAT_WATER, CAT_SHAFTS, CAT_REST, CAT_N };
 static const char *const cat_names[CAT_N] = { "shadow", "rays", "sky", "far", "ground", "solid", "bark", "leaf",
                                               "cards", "plants", "water", "shafts", "rest" };
+/* GFORS_SKIP (a test switch, never in a scored run: the picture is wrong): passes left out, to measure what each
+ * costs a card: 1 the shadow map (the programs read the last one), 2 the god rays, 4 the light shafts, 8 the mist
+ * banks. The T line's note says skip=. */
+enum { GF_SKIP_SHADOW = 1, GF_SKIP_RAYS = 2, GF_SKIP_SHAFTS = 4, GF_SKIP_MIST = 8 };
+static int gf_skip(void)
+{
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("GFORS_SKIP");
+        v = e && *e ? (int)strtol(e, NULL, 0) & 15 : 0;
+    }
+    return v;
+}
+
 static void mark(forest *s, int c)          /* the work since the last mark goes to c */
 {
     static unsigned long t0, d0;
@@ -1338,9 +1352,11 @@ static void main_pass(forest *s, view *v)
     draw_static(s, v, v->pn, GF_M_FALL, 0);
     bind(s, 0, s->tex[GF_T_FOAM]);                      /* foam on the pools and round the stones */
     draw_static(s, v, v->pn, GF_M_FOAM, 0);
-    use(s, GF_VP_MIST, GF_FP_MIST);                     /* mist banks low over the stream */
-    bind(s, 0, s->tex[GF_T_CLOUD]);
-    draw_static(s, v, v->pf, GF_M_MIST, 0);
+    if (!(gf_skip() & GF_SKIP_MIST)) {
+        use(s, GF_VP_MIST, GF_FP_MIST);                 /* mist banks low over the stream */
+        bind(s, 0, s->tex[GF_T_CLOUD]);
+        draw_static(s, v, v->pf, GF_M_MIST, 0);
+    }
     r_cull(1);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);  /* (the cache's alpha blend again) */
     mark(s, CAT_WATER);
@@ -1355,11 +1371,13 @@ static void main_pass(forest *s, view *v)
         r_blend(R_BLEND_ADD);
         r_cull(0);
         draw_mesh(s, &g);
-        shafts(s, v);
-        g.v = s->slices, g.ix = s->slice_ix, g.nv = NSLICE * 4, g.ni = NSLICE * 6;
-        use(s, GF_VP_SHAFT, GF_FP_SHAFT);
-        bind(s, 0, s->shadow.tex);
-        draw_mesh(s, &g);
+        if (!(gf_skip() & GF_SKIP_SHAFTS)) {
+            shafts(s, v);
+            g.v = s->slices, g.ix = s->slice_ix, g.nv = NSLICE * 4, g.ni = NSLICE * 6;
+            use(s, GF_VP_SHAFT, GF_FP_SHAFT);
+            bind(s, 0, s->shadow.tex);
+            draw_mesh(s, &g);
+        }
         mark(s, CAT_SHAFTS);
         g.v = s->motes, g.ix = s->mote_ix, g.nv = NMOTES * 4, g.ni = NMOTES * 6;
         use(s, GF_VP_MOTE, GF_FP_MOTE);
@@ -1429,13 +1447,14 @@ static void forest_frame(tctx *t, int f)
     }
     memset(s->cat, 0, sizeof s->cat);
     mark(s, -1);
-    shadow_pass(s, &v);
+    if (!(gf_skip() & GF_SKIP_SHADOW))
+        shadow_pass(s, &v);
     mark(s, CAT_SHADOW);
-    if (v.rays > 0.02f)
+    if (v.rays > 0.02f && !(gf_skip() & GF_SKIP_RAYS))
         rays_pass(s, &v);
     mark(s, CAT_RAYS);
     main_pass(s, &v);
-    if (v.rays > 0.02f) {                       /* the god rays over the frame */
+    if (v.rays > 0.02f && !(gf_skip() & GF_SKIP_RAYS)) {   /* the god rays over the frame */
         r_rt_bind(NULL);
         r_depth(0, 0);
         r_blend(R_BLEND_ADD);
@@ -1483,9 +1502,13 @@ static void forest_frame(tctx *t, int f)
             if (tris > s->tris_max)
                 s->tris_max = tris;
             t->tris_drawn += tris;
-        } else if (gb.phase == GB_PHASE_AFTER && s->frames)
-            snprintf(t->note, sizeof t->note, "draws=%.0f draws_max=%d tris_max=%d lite=%d samples=%d",
-                     s->draws_sum / s->frames, s->draws_max, s->tris_max, s->lite, s->samples);
+        } else if (gb.phase == GB_PHASE_AFTER && s->frames) {
+            char sk[16] = "";
+            if (gf_skip())
+                snprintf(sk, sizeof sk, " skip=%d", gf_skip());
+            snprintf(t->note, sizeof t->note, "draws=%.0f draws_max=%d tris_max=%d lite=%d samples=%d%s",
+                     s->draws_sum / s->frames, s->draws_max, s->tris_max, s->lite, s->samples, sk);
+        }
     }
 }
 
