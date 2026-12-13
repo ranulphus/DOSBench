@@ -252,10 +252,12 @@ void c_orient(cbatch *b, int from_index)
 /* ---- Shapes --------------------------------------------------------------------------------------------- */
 void s_box(cbatch *b, const float *lo, const float *hi, int faces, float yaw, const float *alb, const float *uvr)
 {
-    static const int fc[6][4][3] = {    /* corners (0 lo, 1 hi per axis), anticlockwise from outside */
-        { { 0, 0, 1 }, { 0, 0, 0 }, { 0, 1, 0 }, { 0, 1, 1 } }, { { 1, 0, 0 }, { 1, 0, 1 }, { 1, 1, 1 }, { 1, 1, 0 } },
-        { { 0, 0, 0 }, { 0, 0, 1 }, { 1, 0, 1 }, { 1, 0, 0 } }, { { 0, 1, 1 }, { 1, 1, 1 }, { 1, 1, 0 }, { 0, 1, 0 } },
-        { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 } }, { { 1, 0, 1 }, { 0, 0, 1 }, { 0, 1, 1 }, { 1, 1, 1 } },
+    /* corners (0 lo, 1 hi per axis), anticlockwise from outside, the first its bottom left seen from outside (so the
+     * faces are front out under GL_CCW, and their pictures upright and not mirrored from outside) */
+    static const int fc[6][4][3] = {
+        { { 0, 0, 0 }, { 0, 0, 1 }, { 0, 1, 1 }, { 0, 1, 0 } }, { { 1, 0, 1 }, { 1, 0, 0 }, { 1, 1, 0 }, { 1, 1, 1 } },
+        { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 0, 1 }, { 0, 0, 1 } }, { { 0, 1, 1 }, { 1, 1, 1 }, { 1, 1, 0 }, { 0, 1, 0 } },
+        { { 1, 0, 0 }, { 0, 0, 0 }, { 0, 1, 0 }, { 1, 1, 0 } }, { { 0, 0, 1 }, { 1, 0, 1 }, { 1, 1, 1 }, { 0, 1, 1 } },
     };
     float cx = 0.5f * (lo[0] + hi[0]), cz = 0.5f * (lo[2] + hi[2]), cs = cosf(yaw), sn = sinf(yaw);
     int f, k;
@@ -357,17 +359,33 @@ void s_loft(cbatch *b, const loft_ring *rings, int nrings, const float (*prof)[2
             norm3(nm);
             cv(b, p, nm, alb, lerpf(uvr[0], uvr[2], (float)r / (nrings - 1)), lerpf(uvr[1], uvr[3], (float)i / n));
         }
-    for (r = 0; r + 1 < nrings; r++)
-        for (i = 0; i < n; i++) {
-            int a0 = base + r * (n + 1) + i, a1 = a0 + n + 1;
-            ctri(b, a0, a0 + 1, a1 + 1);
-            ctri(b, a0, a1 + 1, a1);
-        }
+    {   /* the sides' winding, out from the axis whichever way the rings run along x and the profile goes round */
+        int f0 = b->ni, out;
+        float e1[3], e2[3], n0[3], rad[3];
+        ctri(b, base, base + 1, base + n + 2);
+        for (i = 0; i < 3; i++)
+            e1[i] = b->v[base + 1].p[i] - b->v[base].p[i], e2[i] = b->v[base + n + 2].p[i] - b->v[base].p[i];
+        cross3(n0, e1, e2);
+        v3(rad, 0, prof[0][1] + prof[1][1], prof[0][0] + prof[1][0]);
+        out = dot3(n0, rad) > 0;
+        b->ni = f0;
+        for (r = 0; r + 1 < nrings; r++)
+            for (i = 0; i < n; i++) {
+                int a0 = base + r * (n + 1) + i, a1 = a0 + n + 1;
+                if (out) {
+                    ctri(b, a0, a0 + 1, a1 + 1);
+                    ctri(b, a0, a1 + 1, a1);
+                } else {
+                    ctri(b, a0, a1 + 1, a0 + 1);
+                    ctri(b, a0, a1, a1 + 1);
+                }
+            }
+    }
     c_smooth(b, base);
     for (r = 0; r < 2; r++) {
-        const loft_ring *rg = &rings[r ? nrings - 1 : 0];
-        float nm[3] = { r ? 1.0f : -1.0f, 0, 0 }, p[3], uc = 0.5f * (uvr[0] + uvr[2]), vc = 0.5f * (uvr[1] + uvr[3]);
-        int mid, first;
+        const loft_ring *rg = &rings[r ? nrings - 1 : 0], *nb = &rings[r ? nrings - 2 : 1];
+        float nm[3] = { rg->x >= nb->x ? 1.0f : -1.0f, 0, 0 }, p[3], uc = 0.5f * (uvr[0] + uvr[2]), vc = 0.5f * (uvr[1] + uvr[3]);
+        int mid, first, f0 = b->ni;
         if (!(caps & (1 << r)) || (rg->hh <= 0 && rg->hw <= 0))
             continue;
         v3(p, rg->x, rg->cy, rg->cz);
@@ -378,10 +396,19 @@ void s_loft(cbatch *b, const loft_ring *rings, int nrings, const float (*prof)[2
             cv(b, p, nm, alb, uc, vc);
         }
         for (i = 0; i < n; i++)
-            if (r)
-                ctri(b, mid, first + i, first + (i + 1) % n);
-            else
-                ctri(b, mid, first + (i + 1) % n, first + i);
+            ctri(b, mid, first + i, first + (i + 1) % n);
+        for (i = f0; i + 2 < b->ni; i += 3) {     /* (facing out along the axis) */
+            float e1[3], e2[3], fn[3];
+            int k;
+            for (k = 0; k < 3; k++)
+                e1[k] = b->v[b->ix[i + 1]].p[k] - b->v[b->ix[i]].p[k], e2[k] = b->v[b->ix[i + 2]].p[k] - b->v[b->ix[i]].p[k];
+            cross3(fn, e1, e2);
+            if (dot3(fn, nm) < 0) {
+                uint16_t t = b->ix[i + 1];
+                b->ix[i + 1] = b->ix[i + 2];
+                b->ix[i + 2] = t;
+            }
+        }
     }
 }
 
@@ -422,11 +449,22 @@ void s_wing(cbatch *b, float x, float y, float z0, float z1, float chord0, float
             ctri(b, a0, a0 + 1, a1 + 1);
         }
     }
-    /* the tips: flat caps */
+    /* the tips: flat caps, fans from their middles (the section is slightly hollow by its leading edge: a fan from
+     * its first point turned some triangles inward), each facing out along the span */
     for (r = 0; r < 2; r++) {
-        float zz = r ? z1 : z0, nm[3] = { 0, 0, 0 }, uc = 0.5f * (uvr[0] + uvr[2]), vc = 0.5f * (uvr[1] + uvr[3]);
-        int first = b->nv, flip = ((r == 1) == (z1 > z0)) ^ (axis != 0);
+        float zz = r ? z1 : z0, nm[3] = { 0, 0, 0 }, uc = 0.5f * (uvr[0] + uvr[2]), vc = 0.5f * (uvr[1] + uvr[3]), mid[3] = { 0, 0, 0 };
+        int first, centre, f0 = b->ni;
         nm[axis == 0 ? 2 : 1] = (zz == (z1 > z0 ? z1 : z0)) ? 1.0f : -1.0f;
+        for (i = 0; i < n; i++) {
+            float ch = r ? chord1 : chord0;
+            mid[0] += (x + prof[i][0] * ch) / n, mid[1] += prof[i][1] * thick / n;
+        }
+        if (axis == 0)
+            v3(mid, mid[0], y + mid[1], zz);
+        else
+            v3(mid, mid[0], zz, y + mid[1]);
+        centre = cv(b, mid, nm, alb, uc, vc);
+        first = b->nv;
         for (i = 0; i < n; i++) {
             float p[3], ch = r ? chord1 : chord0;
             if (axis == 0)
@@ -435,11 +473,20 @@ void s_wing(cbatch *b, float x, float y, float z0, float z1, float chord0, float
                 v3(p, x + prof[i][0] * ch, zz, y + prof[i][1] * thick);
             cv(b, p, nm, alb, uc, vc);
         }
-        for (i = 1; i + 1 < n; i++)
-            if (flip)
-                ctri(b, first, first + i + 1, first + i);
-            else
-                ctri(b, first, first + i, first + i + 1);
+        for (i = 0; i < n; i++)
+            ctri(b, centre, first + i, first + (i + 1) % n);
+        for (i = f0; i + 2 < b->ni; i += 3) {
+            float e1[3], e2[3], fn[3];
+            int k;
+            for (k = 0; k < 3; k++)
+                e1[k] = b->v[b->ix[i + 1]].p[k] - b->v[b->ix[i]].p[k], e2[k] = b->v[b->ix[i + 2]].p[k] - b->v[b->ix[i]].p[k];
+            cross3(fn, e1, e2);
+            if (dot3(fn, nm) < 0) {
+                uint16_t t = b->ix[i + 1];
+                b->ix[i + 1] = b->ix[i + 2];
+                b->ix[i + 2] = t;
+            }
+        }
     }
 }
 

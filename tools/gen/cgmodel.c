@@ -248,10 +248,10 @@ static void biplane(cbatch *b, int far_)
                 v3(a1, -1.20f, -0.18f, z * 1.08f);
                 v3(a2, -1.20f, 0.52f, z * 1.08f);
                 v3(a3, -2.05f, 0.52f, z);
-                if (k)
-                    cquad_r(b, a1, a0, a3, a2, rd, WHITE);
-                else
+                if (k)                  /* (each anticlockwise from its own side, its number upright and unmirrored) */
                     cquad_r(b, a0, a1, a2, a3, rd, WHITE);
+                else
+                    cquad_r(b, a1, a0, a3, a2, rd, WHITE);
             }
         }
     }
@@ -280,10 +280,10 @@ static void wheel_disc(cbatch *b, float x, float y, float z, float r, int outwar
     float uv[4], p[4][3];
     craft_uv(CR_WHEEL, uv);
     v3(p[0], x - r, y - r, z), v3(p[1], x + r, y - r, z), v3(p[2], x + r, y + r, z), v3(p[3], x - r, y + r, z);
-    if (outward > 0)
-        cquad_r(b, p[1], p[0], p[3], p[2], uv, WHITE);
-    else
+    if (outward > 0)                    /* (+z: anticlockwise seen from +z) */
         cquad_r(b, p[0], p[1], p[2], p[3], uv, WHITE);
+    else
+        cquad_r(b, p[1], p[0], p[3], p[2], uv, WHITE);
 }
 
 static void loco(cbatch *b)
@@ -312,13 +312,13 @@ static void loco(cbatch *b)
     v3(lo, -2.5f, 0.95f, -1.2f), v3(hi, 3.3f, 1.35f, 1.2f);
     s_box(b, lo, hi, 0x3F ^ 4, 0, WHITE, uv);       /* the frame */
     craft_uv(CR_RED_STRIPE, uv);
-    {   /* the cowcatcher: a red wedge */
-        float a[3], bb[3], cc[3], d[3], e[3], f[3];
+    {   /* the cowcatcher: a red wedge, its sloping face and its sides (each anticlockwise from outside) */
+        float a[3], bb[3], cc[3], d[3], e[3];
         v3(a, 3.3f, 1.35f, -1.1f), v3(bb, 3.3f, 1.35f, 1.1f), v3(cc, 4.1f, 0.45f, 0);
         v3(d, 3.3f, 0.45f, -1.1f), v3(e, 3.3f, 0.45f, 1.1f);
-        cquad_r(b, d, cc, cc, a, uv, WHITE);
-        cquad_r(b, cc, e, bb, cc, uv, WHITE);
-        (void)f;
+        cquad_r(b, a, cc, cc, d, uv, WHITE);
+        cquad_r(b, cc, bb, e, cc, uv, WHITE);
+        cquad_r(b, a, bb, cc, cc, uv, WHITE);
     }
     craft_uv(CR_WHITE, uv);
     v3(lo, 2.9f, 2.95f, -0.22f), v3(hi, 3.3f, 3.35f, 0.22f);
@@ -356,11 +356,11 @@ static void car(cbatch *b)
     {   /* a curved roof: three faces */
         float a[3], bb[3], cc[3], d[3];
         v3(a, -3.8f, 3.1f, -1.3f), v3(bb, 3.8f, 3.1f, -1.3f), v3(cc, 3.8f, 3.45f, -0.6f), v3(d, -3.8f, 3.45f, -0.6f);
-        cquad_r(b, a, bb, cc, d, uv, WHITE);
+        cquad_r(b, bb, a, d, cc, uv, WHITE);
         v3(a, -3.8f, 3.45f, -0.6f), v3(bb, 3.8f, 3.45f, -0.6f), v3(cc, 3.8f, 3.45f, 0.6f), v3(d, -3.8f, 3.45f, 0.6f);
-        cquad_r(b, a, bb, cc, d, uv, WHITE);
+        cquad_r(b, bb, a, d, cc, uv, WHITE);
         v3(a, -3.8f, 3.45f, 0.6f), v3(bb, 3.8f, 3.45f, 0.6f), v3(cc, 3.8f, 3.1f, 1.3f), v3(d, -3.8f, 3.1f, 1.3f);
-        cquad_r(b, a, bb, cc, d, uv, WHITE);
+        cquad_r(b, bb, a, d, cc, uv, WHITE);
     }
     v3(lo, -3.4f, 0.7f, -1.0f), v3(hi, 3.4f, 1.0f, 1.0f);
     s_box(b, lo, hi, 0x3F ^ 4 ^ 8, 0, WHITE, uv);
@@ -926,13 +926,15 @@ void trestle_build(float (*tr)[3], int n)
                 v3(p[m * 4 + q * 2 + 1], e[0] + s[0] * sg * 1.7f, e[1] - 1.75f, e[2] + s[2] * sg * 1.7f);
             }
         }
-        /* sides (outer faces), the underside */
+        /* sides (outer faces), the underside, the top (its planks under the ties: either side of them the deck was
+         * open, the river showing through from above) */
         {
             int from = b->ni, j2;
             cquad_r(b, p[1], p[5], p[4], p[0], dk, WHITE);      /* left */
             cquad_r(b, p[7], p[3], p[2], p[6], dk, WHITE);      /* right */
             cquad_r(b, p[3], p[7], p[5], p[1], dk, WHITE);      /* under */
-            /* outward: the sides away from the track's middle, the underside down */
+            cquad_r(b, p[0], p[4], p[6], p[2], dk, WHITE);      /* top */
+            /* outward: the sides away from the track's middle, the underside down, the top up */
             for (j2 = from; j2 < b->ni; j2 += 3) {
                 cvert *v0 = &b->v[b->ix[j2]], *v1 = &b->v[b->ix[j2 + 1]], *v2 = &b->v[b->ix[j2 + 2]];
                 float e1[3], e2[3], nn[3], mid[3], out[3];
@@ -966,7 +968,7 @@ static void house(float x, float z, float yaw, float w, float d, float h, int wa
 {
     cbatch *b = cb_get_part(canyon_cell(x, z), GC_M_WOOD, GC_LOD_ALL, GC_BF_SOUTH | GC_BF_NORTH);
     float y = height_at(x, z) - 0.3f, lo[3], hi[3], uv[4], rf[4], cs = cosf(yaw), sn = sinf(yaw);
-    int from = b->ni;
+    int from = b->ni, us0, us1;
     occ_begin();
     wood_uv(wall, uv);
     v3(lo, x - w / 2, y, z - d / 2), v3(hi, x + w / 2, y + h, z + d / 2);
@@ -982,6 +984,26 @@ static void house(float x, float z, float yaw, float w, float d, float h, int wa
             v3(p[k], x + L[k][0] * cs - L[k][2] * sn, y + L[k][1], z + L[k][0] * sn + L[k][2] * cs);
         cquad_r(b, p[0], p[1], p[2], p[3], rf, WHITE);
         cquad_r(b, p[4], p[5], p[3], p[2], rf, WHITE);
+        us0 = b->ni;                    /* its underside (the eaves seen from below), facing down */
+        cquad_r(b, p[0], p[1], p[2], p[3], rf, WHITE);
+        cquad_r(b, p[4], p[5], p[3], p[2], rf, WHITE);
+        for (k = us0; k + 2 < b->ni; k += 3) {
+            float e1[3], e2[3], nn[3];
+            int j;
+            for (j = 0; j < 3; j++)
+                e1[j] = b->v[b->ix[k + 1]].p[j] - b->v[b->ix[k]].p[j], e2[j] = b->v[b->ix[k + 2]].p[j] - b->v[b->ix[k]].p[j];
+            cross3(nn, e1, e2);
+            if (nn[1] > 0) {
+                uint16_t t = b->ix[k + 1];
+                b->ix[k + 1] = b->ix[k + 2];
+                b->ix[k + 2] = t;
+                nn[0] = -nn[0], nn[1] = -nn[1], nn[2] = -nn[2];
+            }
+            norm3(nn);
+            for (j = 0; j < 3; j++)
+                memcpy(b->v[b->ix[k + j]].n, nn, 12);
+        }
+        us1 = b->ni;
         /* the gables' triangles */
         {
             float g[3][3], gu[3][2] = { { uv[0], uv[3] }, { uv[2], uv[3] }, { 0.5f * (uv[0] + uv[2]), uv[1] } };
@@ -1000,6 +1022,30 @@ static void house(float x, float z, float yaw, float w, float d, float h, int wa
             }
         }
     }
+    {   /* the walls, roof and gables: each triangle out from the building's middle, its normal its own */
+        float mid[3];
+        int j2;
+        v3(mid, x, y + h * 0.5f, z);
+        for (j2 = from; j2 < b->ni; j2 += 3) {
+            cvert *v0 = &b->v[b->ix[j2]], *v1 = &b->v[b->ix[j2 + 1]], *v2 = &b->v[b->ix[j2 + 2]];
+            float e1[3], e2[3], nn[3], c[3];
+            int z2;
+            if (j2 >= us0 && j2 < us1)
+                continue;
+            for (z2 = 0; z2 < 3; z2++)
+                e1[z2] = v1->p[z2] - v0->p[z2], e2[z2] = v2->p[z2] - v0->p[z2],
+                c[z2] = (v0->p[z2] + v1->p[z2] + v2->p[z2]) / 3 - mid[z2];
+            cross3(nn, e1, e2);
+            if (dot3(nn, c) < 0) {
+                uint16_t t = b->ix[j2 + 1];
+                b->ix[j2 + 1] = b->ix[j2 + 2];
+                b->ix[j2 + 2] = t;
+                nn[0] = -nn[0], nn[1] = -nn[1], nn[2] = -nn[2];
+            }
+            norm3(nn);
+            memcpy(v0->n, nn, 12), memcpy(v1->n, nn, 12), memcpy(v2->n, nn, 12);
+        }
+    }
     if (front >= 0) {                   /* a false front over the +x end (the street side) */
         float fw = d + 0.6f, fh = h + d * 0.32f + 1.6f, fu[4], p[4][3], L[4][3];
         int k;
@@ -1010,20 +1056,6 @@ static void house(float x, float z, float yaw, float w, float d, float h, int wa
             v3(p[k], x + L[k][0] * cs - L[k][2] * sn, y + L[k][1], z + L[k][0] * sn + L[k][2] * cs);
         cquad_r(b, p[0], p[1], p[2], p[3], fu, WHITE);
         cquad_r(b, p[1], p[0], p[3], p[2], fu, WHITE);
-    }
-    /* normals and windings: outward from the building's middle */
-    {
-        int j2;
-        for (j2 = from; j2 < b->ni; j2 += 3) {
-            cvert *v0 = &b->v[b->ix[j2]], *v1 = &b->v[b->ix[j2 + 1]], *v2 = &b->v[b->ix[j2 + 2]];
-            float e1[3], e2[3], nn[3];
-            int z2;
-            for (z2 = 0; z2 < 3; z2++)
-                e1[z2] = v1->p[z2] - v0->p[z2], e2[z2] = v2->p[z2] - v0->p[z2];
-            cross3(nn, e1, e2);
-            norm3(nn);
-            memcpy(v0->n, nn, 12), memcpy(v1->n, nn, 12), memcpy(v2->n, nn, 12);
-        }
     }
     occ_end();
 }
@@ -1064,9 +1096,9 @@ static void tank(float x, float z)
     int k, from = b->ni;
     occ_begin();
     wood_uv(WD_TANK, uv);
-    s_frustum(b, c, 2.3f, 2.3f, y + 3.2f, y + 6.6f, 8, 0, WHITE, uv);
+    s_frustum(b, c, 2.3f, 2.3f, y + 3.2f, y + 6.6f, 8, 1, WHITE, uv);     /* (its floor: it stands on legs) */
     wood_uv(WD_ROOF, mt);
-    s_frustum(b, c, 2.5f, 0.2f, y + 6.6f, y + 7.8f, 8, 0, WHITE, mt);
+    s_frustum(b, c, 2.5f, 0.2f, y + 6.6f, y + 7.8f, 8, 3, WHITE, mt);     /* (the roof's underside past the wall, its top) */
     wood_uv(WD_PLANK_GREY, uv);
     for (k = 0; k < 4; k++) {
         float a = k * CG_PI / 2 + CG_PI / 4, p0[3], p1[3];

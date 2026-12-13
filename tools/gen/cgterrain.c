@@ -1104,6 +1104,8 @@ static void chunks_from(int lod)
 #define STRIP_D 260                     /* samples either side of the line (1 m each) */
 #define STRIP_W 256                     /* the strip's half width */
 #define MAXK 96
+#define PLATEAU_TOL 3.0f                /* the plateau past the rims: its height to 3 m, at both levels */
+#define PLATEAU_KL 1.0f
 typedef struct knot { float d, p[3], n[3], key; int id; } knot;
 typedef struct column { float c[2], n[2]; int nk, nseg; int segid[MAXK]; knot k[MAXK]; } column;
 static uint8_t *smask;
@@ -1256,7 +1258,8 @@ static void column_make(column *col, float s, float tol, float kl)
                 int b = a + 1;
                 while (b < hi && !keep2[b])
                     b++;
-                dp(d, h, l, a, b, (id[a] == 1 || id[a] == 2) && tol < 5.0f ? 2.0f : tol, kl, keep2);
+                dp(d, h, l, a, b, id[a] == 1 || id[a] == 2 ? PLATEAU_TOL : tol, id[a] == 1 || id[a] == 2 ? PLATEAU_KL : kl,
+                   keep2);
                 a = b;
             }
             for (i = 0; i < nbed; i++) {
@@ -1275,12 +1278,12 @@ static void column_make(column *col, float s, float tol, float kl)
             }
         }
     }
-    /* inside each piece (the plateau's past the rims finer: its washes) */
+    /* inside each piece (the plateau's past the rims finer, the same at both levels: its washes) */
     for (a = lo; a < hi;) {
         int b = a + 1;
         while (b < hi && !keep[b])
             b++;
-        dp(d, h, l, a, b, (id[a] == 1 || id[a] == 2) && tol < 5.0f ? 2.0f : tol, kl, keep);
+        dp(d, h, l, a, b, id[a] == 1 || id[a] == 2 ? PLATEAU_TOL : tol, id[a] == 1 || id[a] == 2 ? PLATEAU_KL : kl, keep);
         a = b;
     }
     col->nk = 0;
@@ -1385,10 +1388,13 @@ static void strip_tri(int cell, int lod, const knot *ka, int ia, int ca, const k
         mat = GC_M_GROUND;
     cls = mat == GC_M_ROCK ? (fabsf(n[0]) > fabsf(n[2]) ? 1 : 0) : 2;
     part = 0;
-    {   /* the interior below the rims by side (the plateau past them, and the mesas' rays, part 0) */
-        if (cell >= STRIP0 && cell < STRIP0 + NSTRIP && lod == GC_LOD_FAR && !((ka->id == 1 || ka->id == 2) && (kb->id == 1 || kb->id == 2) &&
-                                                          (kc->id == 1 || kc->id == 2)))
+    {   /* the interior below the rims by side (the plateau past them, and the mesas' rays, part 0); a triangle from the
+         * plateau's last knot to the rim is the plateau's too (hidden with the interior, the ground by the rim would
+         * be missing seen from outside the canyon, its plants standing on nothing) */
+#define PLATEAU_ID(k) ((k)->id == 1 || (k)->id == 2)
+        if (cell >= STRIP0 && cell < STRIP0 + NSTRIP && lod == GC_LOD_FAR && !PLATEAU_ID(ka) && !PLATEAU_ID(kb) && !PLATEAU_ID(kc))
             part = ka->d + kb->d + kc->d > 0 ? GC_BF_NORTH : GC_BF_SOUTH;
+#undef PLATEAU_ID
         b = cb_get_part(cell, mat, lod, part);
     }
     for (k = 0; k < 3; k++)
@@ -1405,17 +1411,25 @@ static void strip_tri(int cell, int lod, const knot *ka, int ia, int ca, const k
     ctri(b, v[0], v[1], v[2]);
 }
 
-/* stitch two columns (knots sorted by d) into triangles */
-static void stitch(int cell, int lod, const column *A, int ca, const column *B, int cb_, int *map)
+/* stitch two columns (knots sorted by d) into triangles: A's knots a0..a1 with B's b0..b1 (their own indices kept) */
+static void stitch_range(int cell, int lod, const column *A, int a0, int a1, int ca, const column *B, int b0, int b1, int cb_,
+                         int *map)
 {
-    int i = 0, j = 0, same = A->nseg > 0 && B->nseg > 0;   /* (the strip's columns: by rank; the mesas' rays: by d) */
-    while (i < A->nk - 1 || j < B->nk - 1) {
+    int i = a0, j = b0, same = A->nseg > 0 && B->nseg > 0;     /* (the strip's columns: by rank; the mesas' rays: by d) */
+    while (i < a1 || j < b1) {
         int adv_a;
-        if (i >= A->nk - 1)
+        if (i >= a1)
             adv_a = 0;
-        else if (j >= B->nk - 1)
+        else if (j >= b1)
             adv_a = 1;
-        else if (same)
+        else if (same && (int)A->k[i + 1].key == (int)B->k[j + 1].key) {
+            /* (within a piece: the shorter diagonal; where one column has a knot its neighbour lacks, the key's
+             * order alone ran a slope from one column's foot of a cliff to the other's top, a fin out of the wall) */
+            const float *a1 = A->k[i + 1].p, *b0 = B->k[j].p, *a0 = A->k[i].p, *b1 = B->k[j + 1].p;
+            float da = (a1[0] - b0[0]) * (a1[0] - b0[0]) + (a1[1] - b0[1]) * (a1[1] - b0[1]) + (a1[2] - b0[2]) * (a1[2] - b0[2]);
+            float db = (a0[0] - b1[0]) * (a0[0] - b1[0]) + (a0[1] - b1[1]) * (a0[1] - b1[1]) + (a0[2] - b1[2]) * (a0[2] - b1[2]);
+            adv_a = da <= db;
+        } else if (same)
             adv_a = A->k[i + 1].key <= B->k[j + 1].key;
         else
             adv_a = A->k[i + 1].d <= B->k[j + 1].d;
@@ -1427,6 +1441,11 @@ static void stitch(int cell, int lod, const column *A, int ca, const column *B, 
             j++;
         }
     }
+}
+
+static void stitch(int cell, int lod, const column *A, int ca, const column *B, int cb_, int *map)
+{
+    stitch_range(cell, lod, A, 0, A->nk - 1, ca, B, 0, B->nk - 1, cb_, map);
 }
 
 static void strip_span(void)
@@ -1462,11 +1481,57 @@ int canyon_cell(float x, float z)
     return STRIP0 + seg;
 }
 
+/* A column's plateau past each rim, to the canyon's first knot (the rim, where its profile starts down): the south
+ * one knots 0..*ps, the north one *pn..nk-1, those rims the edges the plateau and the canyon share */
+static void plateau_runs(const column *c, int *ps, int *pn)
+{
+    int i = 0, j = c->nk - 1;
+    while (i + 1 < c->nk - 1 && (c->k[i].id == 1 || c->k[i].id == 2))
+        i++;
+    while (j - 1 > i && (c->k[j].id == 1 || c->k[j].id == 2))
+        j--;
+    *ps = i, *pn = j;
+}
+
+/* A skirt of rock hanging from the plateau's edge by the canyon (knots e0, e1 of two of the near level's columns),
+ * facing the canyon (in: the way, level), in the far level: where the far level's canyon ends short of the plateau's
+ * edge (its rim a chord of the near level's) it fills what would show the sky through the rim */
+static void plateau_skirt(int cell, const float *e0, const float *e1, const float *in)
+{
+    cbatch *b = cb_get_part(cell, GC_M_ROCK, GC_LOD_FAR, 0);
+    float q[4][3], n[3], f1[3], f2[3], fn[3], alb[3];
+    int k, v0, cls = fabsf(in[0]) > fabsf(in[2]) ? 1 : 0;
+    for (k = 0; k < 3; k++) {   /* (its top the plateau's edge itself, its foot leaning back: never a wall's plane) */
+        q[0][k] = e0[k], q[1][k] = e1[k];
+        q[2][k] = e1[k] - in[k] * 2.0f, q[3][k] = e0[k] - in[k] * 2.0f;
+    }
+    q[2][1] -= 28.0f, q[3][1] -= 28.0f;
+    v3(n, in[0], 0, in[2]);
+    norm3(n);
+    v0 = b->nv;
+    for (k = 0; k < 4; k++) {
+        rock_albedo(q[k][1], q[k][0], q[k][2], alb);
+        cv(b, q[k], n, alb, (cls ? q[k][2] : q[k][0]) / ROCK_P, -q[k][1] / ROCK_P);
+    }
+    for (k = 0; k < 3; k++)
+        f1[k] = q[1][k] - q[0][k], f2[k] = q[2][k] - q[0][k];
+    cross3(fn, f1, f2);
+    if (dot3(fn, n) > 0) {
+        ctri(b, v0, v0 + 1, v0 + 2);
+        ctri(b, v0, v0 + 2, v0 + 3);
+    } else {
+        ctri(b, v0, v0 + 2, v0 + 1);
+        ctri(b, v0, v0 + 3, v0 + 2);
+    }
+}
+
 static void strip_build(void)
 {
     int k, seg, lod, nseg;
     (void)k;
-    int *map = (int *)malloc((size_t)16 * MAXK * 9 * sizeof *map);
+    int *maps[3], m0;
+    for (m0 = 0; m0 < 3; m0++)
+        maps[m0] = (int *)malloc((size_t)16 * MAXK * 9 * sizeof *maps[m0]);
     nseg = (int)ceilf((strip_s1 - strip_s0) / SEG_LEN);
     if (nseg > NSTRIP)
         nseg = NSTRIP;
@@ -1475,17 +1540,43 @@ static void strip_build(void)
         int ncol_seg = (int)(SEG_LEN / step + 0.5f), ntri0 = 0;
         static column cols[16];
         for (seg = 0; seg < nseg; seg++) {
-            int c;
-            for (k = 0; k < 16 * MAXK * 9; k++)
-                map[k] = -1;
+            int c, m;
+            for (m = 0; m < 3; m++)
+                for (k = 0; k < 16 * MAXK * 9; k++)
+                    maps[m][k] = -1;
             for (c = 0; c <= ncol_seg; c++) {
                 float s = strip_s0 + seg * SEG_LEN + c * SEG_LEN / ncol_seg;
                 /* the segment's end columns the same at both levels (the far level's): they meet without cracks */
                 int edge = c == 0 || c == ncol_seg;
                 column_make(&cols[c], s, edge ? 8.0f : tol, edge ? 1.0f : kl);
             }
-            for (c = 0; c < ncol_seg; c++)
-                stitch(STRIP0 + seg, lod, &cols[c], c, &cols[c + 1], c + 1, map);
+            /* The plateau past the rims is the same at both levels (the near level's columns, its washes to 3 m: seen
+             * from the plateau it is near long before the canyon is, and drawn coarse there its washes and swells would
+             * come and go as the level changed); the canyon between near or far. They meet at the rims: the far
+             * level's a chord of the near's, a skirt of rock under the plateau's edge fills what would show */
+            for (c = 0; c < ncol_seg; c++) {
+                int qs[2], qn[2], e;
+                for (e = 0; e < 2; e++)
+                    plateau_runs(&cols[c + e], &qs[e], &qn[e]);
+                if (lod == GC_LOD_NEAR) {   /* (in each level's own batches: no draws more) */
+                    int lv;
+                    for (lv = GC_LOD_NEAR; lv <= GC_LOD_FAR; lv++) {
+                        stitch_range(STRIP0 + seg, lv, &cols[c], 0, qs[0], c, &cols[c + 1], 0, qs[1], c + 1,
+                                     maps[lv == GC_LOD_NEAR ? 1 : 0]);
+                        stitch_range(STRIP0 + seg, lv, &cols[c], qn[0], cols[c].nk - 1, c, &cols[c + 1], qn[1],
+                                     cols[c + 1].nk - 1, c + 1, maps[lv == GC_LOD_NEAR ? 1 : 2]);
+                    }
+                    {   /* the skirts, under the near level's edges, in the far level */
+                        float in_s[3], in_n[3];
+                        v3(in_s, cols[c].n[0], 0, cols[c].n[1]);    /* (the south plateau's way into the canyon: north) */
+                        v3(in_n, -cols[c].n[0], 0, -cols[c].n[1]);
+                        plateau_skirt(STRIP0 + seg, cols[c].k[qs[0]].p, cols[c + 1].k[qs[1]].p, in_s);
+                        plateau_skirt(STRIP0 + seg, cols[c].k[qn[0]].p, cols[c + 1].k[qn[1]].p, in_n);
+                    }
+                }
+                stitch_range(STRIP0 + seg, lod, &cols[c], qs[0], qn[0], c, &cols[c + 1], qs[1], qn[1], c + 1,
+                             maps[lod == GC_LOD_NEAR ? 1 : 0]);
+            }
             if (lod == GC_LOD_NEAR) {   /* the rims at the segment's ends: each side's first knot of the plateau */
                 int e, sd;
                 for (e = 0; e < 2; e++) {
@@ -1506,7 +1597,8 @@ static void strip_build(void)
         printf("canyongen: the canyon's strip, %s: %d segments, %d triangles\n", lod == GC_LOD_NEAR ? "near" : "far", nseg,
                ntri0);
     }
-    free(map);
+    for (m0 = 0; m0 < 3; m0++)
+        free(maps[m0]);
     /* the mask the land's mesh is cut by: well inside the strip's edge (1), and round that edge (2: small triangles,
      * so none kept reaches far in) */
     smask = (uint8_t *)calloc((size_t)G * G, 1);

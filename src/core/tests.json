@@ -3,7 +3,7 @@
  "version": 2,
  "score": {"title": "DOSBench score", "scale": 100, "mean": "geometric", "metric": "fps", "scorever": 1,
            "_why": "100 x the geometric mean of the scored tests' average frame rates: no reference machine, and one slow scene cannot dominate it"},
- "glbench_score": {"title": "GLOS Bench score", "scale": 2, "mean": "sum", "metric": "fps", "scorever": 2,
+ "glbench_score": {"title": "GLOS Bench score", "scale": 2, "mean": "sum", "metric": "fps", "scorever": 3,
                    "_why": "10 x the weighted sum of the game tests' average frame rates, a game test above the card's tier counting 0 (as 3DMark2001's): every card gets a number, and a card that runs more tiers scores more. The weights (the owner, 2026-12-11) are Canyon 1, Toy Town 1.6, Harbour 3, Forest 20, kept whole as 5, 8, 15 and 100 with the scale 2: Toy Town by its cost against Canyon on the G400 (31.1 against 49.7 fps), so a DX6 card's two scenes count alike; Harbour and Forest by theirs against Canyon on the two DX9 cards (the X1650 Pro, the 7600 GT; geometric means), so each scene gives a DX9 card about a quarter of its score"},
  "groups": [
   {"id": "basic", "title": "Basic check"},

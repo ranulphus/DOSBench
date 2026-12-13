@@ -150,7 +150,7 @@ what a run found (Mesa's llvmpipe on the host: `dx9`; `caps` adds `shad` for
 
 ## The score
 
-The GLOS Bench score (`scorever` 2, the registry's `glbench_score`) is 10 x
+The GLOS Bench score (`scorever` 3, the registry's `glbench_score`) is 10 x
 the weighted sum of the four game tests' average frame rates, as
 3DMark2001's was:
 
@@ -184,6 +184,12 @@ the weighted sum of the four game tests' average frame rates, as
     truss span where the craft crosses the trestle, the track level and meeting the banks; +1.7% triangles on
     average), so Canyon's rates and every score changed. Scores from `scorever` 1 aren't comparable; the
     7600 GT's reference is re-measured under 2.
+  - `scorever` 3 (2026-12-13 evening, the owner's word; every change to a scored scene gets a new version):
+    Canyon's far plateau drawn with its ground and plants (the plateau by the rims at one level of detail,
+    no longer missing or changing shape as the canyon's level changes), its models closed and facing out
+    (the engine, the cars and the buildings had faces wound inward, culled), and no slivers of ground left
+    standing out of the walls by the benches (+5.2% triangles on average against 2). Scores from 2 aren't
+    comparable.
 - `tests/fixtures/score_sum.txt` (score.c's `score_sum` and
   `tools/registry.py selftest`) and `tests/fixtures/results_glbench.txt`
   (`tools/report.py selftest`: zeros must be tier skips) check the rule.
@@ -743,7 +749,7 @@ GLBENCH alike.
 - **The craft**: a biplane (a lofted fuselage, two wings, struts, a tailplane
   and fin, a cowling and spinner, landing gear, the pilot in his helmet and
   goggles, a number on its sides, a two-bladed propeller turning and its faint
-  blur), 366 triangles near, 83 far; banked into its turns.
+  blur), 382 triangles near, 99 far; banked into its turns.
 - **The meshes**: the land outside the canyon is a right-triangle network
   (after Martini's) over a 2 m heightfield, its error the height's and the
   baked light's (so shadows' edges get vertices), in 128 m chunks at two levels
@@ -754,8 +760,12 @@ GLBENCH alike.
   which both levels share), each a knot where the profile's pieces meet and
   more where its height or light bends (and either side of the railway's bed
   where the simplified profile would leave it), and stitched by the pieces' rank across
-  the canyon; a segment's level goes by its distance to the canyon itself, not
-  to the plateau either side. The mesas are rays out from their middles the
+  the canyon (within a piece, by the shorter diagonal); a segment's level goes by its distance to the canyon itself, not
+  to the plateau either side. The plateau past the rims (to the canyon's first
+  knot each side, its washes to 3 m) is the near level's at both levels, so
+  from the desert it neither goes missing nor changes shape as the canyon's
+  level does; where the far level's rim (a chord of the near level's) falls
+  short of it, a skirt of rock under its edge fills the gap. The mesas are rays out from their middles the
   same way, in cells of their own with a third, very coarse level past 650 m.
   The ring is a coarse network and simple mesas.
 - **Textures** (square, at most 256 x 256, mipmapped, bilinear): banded strata
@@ -823,9 +833,9 @@ GLBENCH alike.
   down past the craft: the sunlit wall, the river far below, the mesas (27-35
   s). Frame 505 (the trestle) is the fixed frame.
 - **Budget** (a Pentium II 266 with a G200: DOS-GL about 120,000 triangles a
-  second): about 3,080 triangles and 40 draws a frame over the story (the
-  desert about 2,950, the canyon 3,030, the climb 2,850), at most about 4,800
-  and 59 draws (crossing the rim and diving, frames 160-260 average 3,800: the
+  second): about 3,250 triangles and 41 draws a frame over the story (the
+  desert about 3,220, the canyon 3,200, the climb 3,020), at most about 4,990
+  and 60 draws (crossing the rim and diving, frames 160-260 average 3,930: the
   canyon and the plateau to the horizon in view at once). The T line's
   `tris_frame` is the average, its note `draws`, `draws_max`, `tris_max` and
   `passes` (always 1). `GCANY_LOG=1` logs each frame's (`GC-FRAME`: the sky,

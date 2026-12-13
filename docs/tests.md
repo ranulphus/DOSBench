@@ -133,7 +133,7 @@ a test to skip. Neither is scored.
 ### Game tests (scored)
 
 They make the GLOS Bench score: 10 x the weighted sum of their average frame
-rates (`scorever` 2; weights Canyon 1, Toy Town 1.6, Harbour 3, Forest 20).
+rates (`scorever` 3; weights Canyon 1, Toy Town 1.6, Harbour 3, Forest 20).
 A game test above the card's tier is skipped and counts 0, as in 3DMark2001,
 so every card gets a score; any other skip leaves it incomplete
 (docs/glosbench.md, "The score").
@@ -158,8 +158,8 @@ lattice most of it. docs/glosbench.md describes it; its review frames are
 `--story-shots 100,250,420,500,600,650,800,949`.
 
 GCANY is the base tier's: it runs on every card, the lowest ones (G100, G200,
-ViRGE) included, and is drawn the DX5 way (docs/glosbench.md). About 3,080
-triangles and 40 draw calls a frame (at most about 4,800 and 59, crossing the
+ViRGE) included, and is drawn the DX5 way (docs/glosbench.md). About 3,250
+triangles and 41 draw calls a frame (at most about 4,990 and 60, crossing the
 rim), within a Pentium II 266 and G200's budget for DOS-GL; its review frames
 are `--story-shots 75,188,330,400,505,610,760,874`.
 
