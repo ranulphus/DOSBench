@@ -150,7 +150,7 @@ what a run found (Mesa's llvmpipe on the host: `dx9`; `caps` adds `shad` for
 
 ## The score
 
-The GLOS Bench score (`scorever` 1, the registry's `glbench_score`) is 10 x
+The GLOS Bench score (`scorever` 2, the registry's `glbench_score`) is 10 x
 the weighted sum of the four game tests' average frame rates, as
 3DMark2001's was:
 
@@ -179,7 +179,11 @@ the weighted sum of the four game tests' average frame rates, as
     Harbour 137, Forest 23 fps), so each scene gives a DX9 card about a
     quarter of its score.
   - With them: X1650 Pro about 22,900, 7600 GT about 18,500, G400 about
-    995 (2026-12-11 builds). `scorever` changes with any later change.
+    995 (2026-12-11 builds, `scorever` 1). `scorever` changes with any later change.
+  - `scorever` 2 (2026-12-13, the owner's word): Canyon's content fixed (the flight's loop before the arch, a
+    truss span where the craft crosses the trestle, the track level and meeting the banks; +1.7% triangles on
+    average), so Canyon's rates and every score changed. Scores from `scorever` 1 aren't comparable; the
+    7600 GT's reference is re-measured under 2.
 - `tests/fixtures/score_sum.txt` (score.c's `score_sum` and
   `tools/registry.py selftest`) and `tests/fixtures/results_glbench.txt`
   (`tools/report.py selftest`: zeros must be tier skips) check the rule.
