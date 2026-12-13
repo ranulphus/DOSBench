@@ -1227,6 +1227,54 @@ static void column_make(column *col, float s, float tol, float kl)
     for (k = lo + 1; k <= hi; k++)
         if (id[k] != id[k - 1] && k - 1 > lo)
             keep[k] = 1;
+    /* the railway's bed where the track crosses the column: a knot each side of its flat where the simplified profile
+     * would leave it (the bed's few metres of cut or fill are under the simplifier's tolerance: the ties were buried in
+     * the bench or stood off it), so the strip keeps it level under the track */
+    {
+        static uint8_t keep2[2 * STRIP_D + 1];
+        int bed[8][2], nbed = 0, i;
+        for (k = 0; k + 1 < ntrack && nbed < 8; k++) {
+            float ex = track[k + 1][0] - track[k][0], ez = track[k + 1][2] - track[k][2], px = track[k][0] - col->c[0];
+            float pz = track[k][2] - col->c[1], det = ex * col->n[1] - ez * col->n[0], dt, u, el, sn, half;
+            int q0, q1;
+            if (fabsf(det) < 1e-6f)
+                continue;
+            dt = (ex * pz - ez * px) / det;
+            u = (col->n[0] * pz - col->n[1] * px) / det;
+            if (u < 0 || u >= 1 || fabsf(dt) > STRIP_W - 4)
+                continue;
+            el = sqrtf(ex * ex + ez * ez);
+            sn = fabsf(col->n[0] * ez - col->n[1] * ex) / el;     /* the sine of the track's angle to the column */
+            half = 3.0f / maxf_(sn, 0.15f);
+            q0 = (int)floorf(dt - half + 0.5f) + STRIP_D, q1 = (int)floorf(dt + half + 0.5f) + STRIP_D;
+            if (q0 > lo && q1 < hi && fabsf(h[q0] - (GC_BENCH_Y + 0.4f)) < 0.3f && fabsf(h[q1] - (GC_BENCH_Y + 0.4f)) < 0.3f)
+                bed[nbed][0] = q0, bed[nbed][1] = q1, nbed++;
+        }
+        if (nbed) {     /* the profile simplified without them: does it keep the bed within 0.3 m? */
+            memcpy(keep2, keep, sizeof keep2);
+            for (a = lo; a < hi;) {
+                int b = a + 1;
+                while (b < hi && !keep2[b])
+                    b++;
+                dp(d, h, l, a, b, (id[a] == 1 || id[a] == 2) && tol < 5.0f ? 2.0f : tol, kl, keep2);
+                a = b;
+            }
+            for (i = 0; i < nbed; i++) {
+                float worst = 0;
+                int q;
+                for (q = bed[i][0]; q <= bed[i][1]; q++) {
+                    int qa = q, qb = q;
+                    while (qa > lo && !keep2[qa])
+                        qa--;
+                    while (qb < hi && !keep2[qb])
+                        qb++;
+                    worst = fmaxf(worst, fabsf((qb > qa ? lerpf(h[qa], h[qb], (float)(q - qa) / (qb - qa)) : h[qa]) - h[q]));
+                }
+                if (worst > 0.3f)
+                    keep[bed[i][0]] = keep[bed[i][1]] = 1;
+            }
+        }
+    }
     /* inside each piece (the plateau's past the rims finer: its washes) */
     for (a = lo; a < hi;) {
         int b = a + 1;

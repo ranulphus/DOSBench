@@ -269,7 +269,9 @@ GCANY's is `build/data/GCANY.PAK` (3.6 MB), made the same way by
 and put beside it too (the Loop A target passes both); without it GCANY fails
 with `why=no_GCANY.PAK`. `canyongen OUT.PAK MAP.PPM` also draws a map of the
 land, the river, the flight and the plants, and its log the flight's clearance
-over the land a second at a time.
+over the land a second at a time and the craft's least clearance from what
+stands in the canyon (the arch, the hoodoos, the trestle's deck and lattices,
+the buildings).
 
 The host test (`tools/glbench_test.py`, in the dev container) runs every
 GLBENCH test headless with `-fixed` and 6 frames (`GLBENCH_FAKE_TNL=1`):
@@ -316,7 +318,7 @@ reports only at its end, past run.py's idle limit:
 `GLBENCH_ARGS="--tests GTOWN --frames 875 -fixed -test --story-shots
 75,240,330,450,560,650,760,874" LOOPA_FLAGS="--idle 1800 --timeout 3600"`.
 GCANY's likewise: `GLBENCH_LOOPA=gcany-g200 GLBENCH_ARGS="--tests GCANY
---frames 875 -fixed -test --story-shots 75,170,330,400,505,610,760,874"`, with
+--frames 875 -fixed -test --story-shots 75,188,330,400,505,610,760,874"`, with
 the same `LOOPA_FLAGS`.
 `GLBENCH_LOOPA` names the run and `LOOPA_FLAGS` passes run.py's own, after
 the target's (`--idle`, `--timeout` override them): DOS-GL's software
@@ -722,8 +724,11 @@ GLBENCH alike.
   the river in five columns across (lighter shallows, a dark channel, riffles at
   the bends and white water in patches, the sky's colour at grazing angles from
   the CPU each frame), low domed sandbars with wet rims at the bends; a railway
-  along the benches, over
-  the gorge on a timber trestle (a lattice of bents and braces, a deck) where a
+  along the benches (its ties and rails on a level bed the canyon's mesh keeps,
+  a bank of fill where the bench falls away at the trestle's ends), over
+  the gorge on a timber trestle (a lattice of bents and braces, a deck; over the
+  river's channel, where the craft flies under it, a 32 m span with no bents, a
+  Howe truss under the deck) where a
   little train (a green engine with brass, a red cab, a green tender, yellow
   cars, smoke) crosses as the
   craft passes under; a ranch on a floodplain (false fronts with their signs, a
@@ -743,7 +748,8 @@ GLBENCH alike.
   network spends thousands of slivers on, is its own strip of cross-sections
   along its line (every 24 m near; a segment of 96 m far is its two end columns,
   which both levels share), each a knot where the profile's pieces meet and
-  more where its height or light bends, and stitched by the pieces' rank across
+  more where its height or light bends (and either side of the railway's bed
+  where the simplified profile would leave it), and stitched by the pieces' rank across
   the canyon; a segment's level goes by its distance to the canyon itself, not
   to the plateau either side. The mesas are rays out from their middles the
   same way, in cells of their own with a third, very coarse level past 650 m.
@@ -803,8 +809,9 @@ GLBENCH alike.
   copied into the shared windows of 256 vertices with the hazed ones (fewer
   draws).
 - **The story** (875 frames, 35 s, the craft at 46 m/s on a Catmull-Rom path by
-  arc length): low over the desert among the cacti, its shadow raising dust
-  (0-6 s); over the rim and down into the canyon (6-11 s); under the natural
+  arc length, its stations along the river in order and its bank eased from
+  one turn into the next): low over the desert among the cacti, its shadow
+  raising dust (0-7 s); over the rim and down into the canyon (7-11 s); under the natural
   bridge, watched from the river beyond it (11-15 s); between the hoodoos
   (15-18 s); under the trestle as the train crosses, watched from the bank
   (18-22 s); past the ranch (22-26 s); a climb out over the north rim and a turn
@@ -812,16 +819,16 @@ GLBENCH alike.
   down past the craft: the sunlit wall, the river far below, the mesas (27-35
   s). Frame 505 (the trestle) is the fixed frame.
 - **Budget** (a Pentium II 266 with a G200: DOS-GL about 120,000 triangles a
-  second): about 3,030 triangles and 40 draws a frame over the story (the
-  desert about 3,000, the canyon 2,950, the climb 2,750), at most about 4,850
-  and 57 draws (crossing the rim and diving, frames 160-260 average 3,800: the
+  second): about 3,080 triangles and 40 draws a frame over the story (the
+  desert about 2,950, the canyon 3,030, the climb 2,850), at most about 4,800
+  and 59 draws (crossing the rim and diving, frames 160-260 average 3,800: the
   canyon and the plateau to the horizon in view at once). The T line's
   `tris_frame` is the average, its note `draws`, `draws_max`, `tris_max` and
   `passes` (always 1). `GCANY_LOG=1` logs each frame's (`GC-FRAME`: the sky,
   the land near and far, the ring, the plateau, the canyon and the mesas, the
   cut-outs, the soft things, the models).
 
-Its review frames: `--story-shots 75,170,330,400,505,610,760,874`.
+Its review frames: `--story-shots 75,188,330,400,505,610,760,874`.
 
 ### GFORS, Forest (DX9)
 

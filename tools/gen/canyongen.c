@@ -273,6 +273,39 @@ static void check_flight(void)
             printf("canyongen: flight t=%4.1f (%7.1f %6.1f %7.1f) river s=%6.0f d=%5.0f clear %5.1f m\n", t, p[0], p[1], p[2], s, d, g);
     }
     printf("canyongen: the flight's least clearance: %.1f m at t=%.2f%s\n", worst, wt, worst < 4 ? " (TOO CLOSE)" : "");
+    /* and from what stands in the canyon: the craft's nose, tail, fin, wing tips and wheels to the casters (the
+     * arch, the hoodoos, the trestle's deck, the buildings) and the cut-outs (the trestle's lattices, fences) */
+    {
+        static const float pts[9][3] = { { 0, 0, 0 }, { 2.8f, 0, 0 }, { -4.0f, 0.3f, 0 }, { -3.9f, 1.4f, 0 }, { 0.3f, 1.2f, -4.7f },
+                                         { 0.3f, 1.2f, 4.7f }, { 0.05f, -0.4f, -4.4f }, { 0.05f, -0.4f, 4.4f }, { 0.6f, -1.3f, 0 } };
+        float least = 1e9f, lt = 0;
+        int what = 0;
+        for (t = 0; t <= GC_FRAMES / GC_FPS; t += 0.04f) {
+            float p[3], f[3], u[3], r[3];
+            int k, j, m;
+            gc_plane_at(t, p, f, u, &sp);
+            cross3(r, f, u);
+            norm3(r);
+            for (k = 0; k < 9; k++) {
+                float q[3], d;
+                for (m = 0; m < 3; m++)
+                    q[m] = p[m] + f[m] * pts[k][0] + u[m] * pts[k][1] + r[m] * pts[k][2];
+                d = casters_dist(q, 40.0f);
+                if (d < least)
+                    least = d, lt = t, what = 0;
+                for (j = 0; j < nquads; j++) {
+                    const gc_quad *g = &quads[j];
+                    if (fabsf(g->p[0][0] - q[0]) > 60 || fabsf(g->p[0][2] - q[2]) > 60)
+                        continue;
+                    d = fminf(tri_dist(q, g->p[0], g->p[1], g->p[2]), tri_dist(q, g->p[0], g->p[2], g->p[3]));
+                    if (d < least)
+                        least = d, lt = t, what = 1;
+                }
+            }
+        }
+        printf("canyongen: the craft's least clearance from the props: %.1f m at t=%.2f (%s)%s\n", least, lt,
+               what ? "a cut-out" : "a caster", least < 3 ? " (TOO CLOSE)" : "");
+    }
 }
 
 /* ---- A map, to look at the layout ---------------------------------------------------------------------------- */
@@ -568,7 +601,6 @@ int main(int argc, char **argv)
     /* the props first: they cast shadows on the land */
     arch_build();
     hoodoos_build();
-    track_build();
     trestle_build(track, ntrack);
     ranch_build();
     occluders_ready();
@@ -578,6 +610,7 @@ int main(int argc, char **argv)
     terrain_meshes(light);
     river_ribbon();
     sandbars();
+    track_build();                      /* (on the meshes: after them) */
     plants_place();
     {   /* the cut-outs' colours: the light where they stand */
         int k, j;

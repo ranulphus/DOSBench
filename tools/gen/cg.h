@@ -138,6 +138,8 @@ void  bake_point(const float *p, const float *n, float *out);  /* the light at a
 int   sun_blocked(const float *p);      /* the heightfield or a caster hides the sun from p */
 float sky_seen(const float *p, const float *n);
 void  occluders_ready(void);            /* index the casters (after the props are built) */
+float tri_dist(const float *p, const float *a, const float *b, const float *c);    /* p to a triangle */
+float casters_dist(const float *p, float maxd);    /* p to the nearest caster (the arch, hoodoos, deck, buildings) */
 extern float *grid_light;               /* bake_grid's, kept for the props near the ground */
 
 /* ---- Textures (cgpaint.c) -------------------------------------------------------------------------------- */
@@ -176,6 +178,6 @@ gc_inst *inst_add(int kind, float x, float y, float z, float size);
 /* the railway */
 extern float (*track)[3];
 extern int ntrack;
-void track_build(void);                 /* its line along the benches and over the gorge; its ties and rails */
+void track_build(void);                 /* its ties and rails, on the meshes (after terrain_meshes) */
 
 #endif

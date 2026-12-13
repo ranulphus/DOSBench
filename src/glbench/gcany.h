@@ -101,8 +101,8 @@ float gc_plane_len(void);
 #define GC_S_RANCH      1880.0f         /* the ranch on its floodplain */
 #define GC_S_CLIMB      2010.0f         /* the craft climbs out */
 /* Story times the test's shots key on (s): over the rim, through the arch, under the trestle */
-#define GC_T_RIM        6.4f
-#define GC_T_ARCH       12.2f
+#define GC_T_RIM        7.1f
+#define GC_T_ARCH       13.0f
 #define GC_T_TRESTLE    20.0f
 #define GC_T_TRAIN      20.2f           /* the train's middle is over the gorge then */
 /* The two fixed cameras by the river (t_canyon.c's watch: along the river from the place, left of its middle);

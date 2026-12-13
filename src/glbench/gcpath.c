@@ -142,15 +142,15 @@ float gc_river_nearest(float x, float z, float *signed_d)
 
 /* ---- The flight ---------------------------------------------------------------------------------------- */
 /* Over the canyon the flight is given as stations along the river: (river arc length, distance left of its middle
- * line, height). Before them the approach over the desert from the south-south-west, after them the climb out
+ * line, height), their arc lengths increasing (a station behind the one before it would turn the craft round and
+ * back in a second). Before them the approach over the desert from the south-south-west, after them the climb out
  * to the north over the mesas. */
 static const float stations[][3] = {
     { GC_S_DIVE - 20, -150, 14 },       /* the south rim (the canyon's walls are about 120 m from its middle) */
     { GC_S_DIVE + 40, -112, 13 },       /* over the edge */
     { GC_S_DIVE + 100, -74, -24 },      /* diving over the bench */
     { GC_S_DIVE + 160, -24, -63 },
-    { GC_S_DIVE + 215, -8, -77 },       /* into the gorge */
-    { GC_S_ARCH - 50, -2, -81 },
+    { GC_S_DIVE + 208, -6, -78 },       /* into the gorge (half way between the last and the arch) */
     { GC_S_ARCH, 0, -82 },              /* under the natural bridge */
     { GC_S_ARCH + 60, 2, -81 },
     { GC_S_HOODOO - 50, -4, -80 },
@@ -182,14 +182,15 @@ static void plane_init(void)
     int n = 0, i;
     if (plane_m)
         return;
-    /* the approach: from 300 m before the rim, low over the sand, weaving a little */
+    /* the approach: from 334 m before the rim, low over the sand, weaving a little (its first leg long enough that the
+     * craft is under the arch at 13 s and under the trestle as the train crosses it, at GC_T_TRAIN) */
     gc_river_at(stations[0][0], &x, &z, &dx, &dz);
     x += dz * stations[0][1], z += -dx * stations[0][1];
     hx = 0.45f * dx + 0.89f * dz, hz = 0.45f * dz - 0.89f * dx;    /* mostly north (left of the river's way), a little east */
     l = sqrtf(hx * hx + hz * hz);
     hx /= l, hz /= l;
     {
-        static const float ap[][3] = { { 300, 0, 12 }, { 220, 4, 11 }, { 140, -3, 12 }, { 70, 2, 12 } };
+        static const float ap[][3] = { { 334, 0, 12 }, { 220, 4, 11 }, { 140, -3, 12 }, { 70, 2, 12 } };
         for (i = 0; i < 4; i++) {
             float back = ap[i][0], side = ap[i][1];
             keys[n][0] = x - hx * back + hz * side;
@@ -242,13 +243,32 @@ static void plane_pos(float s, float *p)
         p[k] = plane_pts[i][k] + (plane_pts[i + 1][k] - plane_pts[i][k]) * f;
 }
 
+/* the bank the turn at arc length s asks for (radians, > 0 to the right) */
+static float plane_bank(float s)
+{
+    float p[3], c[3], d[3], turn, acc, bank;
+    plane_pos(s, p);
+    /* the turn from the heading's change over 30 m either side */
+    plane_pos(s - 30, c);
+    plane_pos(s + 30, d);
+    {
+        float h0x = p[0] - c[0], h0z = p[2] - c[2], h1x = d[0] - p[0], h1z = d[2] - p[2];
+        float l0 = sqrtf(h0x * h0x + h0z * h0z), l1 = sqrtf(h1x * h1x + h1z * h1z);
+        float cross = (h0x * h1z - h0z * h1x) / (l0 * l1 + 1e-6f);   /* > 0: turning right (z south, x east) */
+        turn = asinf(cross < -1 ? -1 : cross > 1 ? 1 : cross) / ((l0 + l1) * 0.5f + 1e-6f);   /* radians a metre */
+    }
+    acc = PLANE_V * PLANE_V * turn;     /* the centripetal acceleration: bank so the lift turns it */
+    bank = 0.6f * atanf(acc / 9.81f);  /* (a pilot's, not the physics': a turn's bank held under 40 degrees) */
+    return bank > 0.7f ? 0.7f : bank < -0.7f ? -0.7f : bank;
+}
+
 void gc_plane_at(float t, float *pos, float *fwd, float *up, float *speed)
 {
-    float s = gc_plane_s(t), a[3], b[3], c[3], d[3], l, side[3], turn, bank, acc;
+    float s = gc_plane_s(t), a[3], b[3], l, side[3], bank = 0;
     int k;
     plane_init();
     plane_pos(s, pos);
-    /* forward: over 6 m either side; the turn from the heading's change over 30 m either side */
+    /* forward: over 6 m either side */
     plane_pos(s - 6, a);
     plane_pos(s + 6, b);
     for (k = 0; k < 3; k++)
@@ -256,17 +276,11 @@ void gc_plane_at(float t, float *pos, float *fwd, float *up, float *speed)
     l = sqrtf(fwd[0] * fwd[0] + fwd[1] * fwd[1] + fwd[2] * fwd[2]);
     for (k = 0; k < 3; k++)
         fwd[k] /= l;
-    plane_pos(s - 30, c);
-    plane_pos(s + 30, d);
-    {
-        float h0x = pos[0] - c[0], h0z = pos[2] - c[2], h1x = d[0] - pos[0], h1z = d[2] - pos[2];
-        float l0 = sqrtf(h0x * h0x + h0z * h0z), l1 = sqrtf(h1x * h1x + h1z * h1z);
-        float cross = (h0x * h1z - h0z * h1x) / (l0 * l1 + 1e-6f);   /* > 0: turning right (z south, x east) */
-        turn = asinf(cross < -1 ? -1 : cross > 1 ? 1 : cross) / ((l0 + l1) * 0.5f + 1e-6f);   /* radians a metre */
-    }
-    acc = PLANE_V * PLANE_V * turn;     /* the centripetal acceleration: bank so the lift turns it */
-    bank = 0.6f * atanf(acc / 9.81f);  /* (a pilot's, not the physics': a turn's bank held under 40 degrees) */
-    bank = bank > 0.7f ? 0.7f : bank < -0.7f ? -0.7f : bank;
+    /* the bank: what the turns ask for over 24 m (half a second) either side, so the craft rolls from one turn
+     * into the next at about 115 degrees a second at most instead of flicking over where they meet */
+    for (k = -4; k <= 4; k++)
+        bank += (float)(5 - (k < 0 ? -k : k)) * plane_bank(s + 6.0f * k);
+    bank /= 25.0f;
     /* up: the world's up made square to forward, then rolled by the bank about forward */
     side[0] = -fwd[2], side[1] = 0, side[2] = fwd[0];   /* to the right of forward, level */
     l = sqrtf(side[0] * side[0] + side[2] * side[2]);

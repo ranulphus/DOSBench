@@ -63,6 +63,60 @@ void occluders_ready(void)
     printf("canyongen: %d casters, %d triangles\n", nobjs, notri);
 }
 
+/* the distance from p to the triangle a b c (its nearest point: a vertex, an edge or the face) */
+float tri_dist(const float *p, const float *a, const float *b, const float *c)
+{
+    float ab[3], ac[3], ap[3], bp[3], cp[3], q[3], d1, d2, d3, d4, d5, d6, va, vb, vc, v, w, den;
+    int k;
+    for (k = 0; k < 3; k++)
+        ab[k] = b[k] - a[k], ac[k] = c[k] - a[k], ap[k] = p[k] - a[k], bp[k] = p[k] - b[k], cp[k] = p[k] - c[k];
+    d1 = dot3(ab, ap), d2 = dot3(ac, ap), d3 = dot3(ab, bp), d4 = dot3(ac, bp), d5 = dot3(ab, cp), d6 = dot3(ac, cp);
+    vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+    if (d1 <= 0 && d2 <= 0)
+        memcpy(q, a, 12);
+    else if (d3 >= 0 && d4 <= d3)
+        memcpy(q, b, 12);
+    else if (d6 >= 0 && d5 <= d6)
+        memcpy(q, c, 12);
+    else if (vc <= 0 && d1 >= 0 && d3 <= 0)
+        for (v = d1 / (d1 - d3), k = 0; k < 3; k++)
+            q[k] = a[k] + ab[k] * v;
+    else if (vb <= 0 && d2 >= 0 && d6 <= 0)
+        for (w = d2 / (d2 - d6), k = 0; k < 3; k++)
+            q[k] = a[k] + ac[k] * w;
+    else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0)
+        for (w = (d4 - d3) / ((d4 - d3) + (d5 - d6)), k = 0; k < 3; k++)
+            q[k] = b[k] + (c[k] - b[k]) * w;
+    else
+        for (den = 1.0f / (va + vb + vc), v = vb * den, w = vc * den, k = 0; k < 3; k++)
+            q[k] = a[k] + ab[k] * v + ac[k] * w;
+    for (k = 0; k < 3; k++)
+        q[k] -= p[k];
+    return sqrtf(dot3(q, q));
+}
+
+/* the distance from p to the nearest caster (at most maxd) */
+float casters_dist(const float *p, float maxd)
+{
+    float best = maxd;
+    int k, j, m;
+    for (k = 0; k < nobjs; k++) {
+        float e = 0;
+        for (m = 0; m < 3; m++) {
+            float o = p[m] < objs[k].lo[m] ? objs[k].lo[m] - p[m] : p[m] > objs[k].hi[m] ? p[m] - objs[k].hi[m] : 0;
+            e += o * o;
+        }
+        if (e >= best * best)
+            continue;
+        for (j = objs[k].first; j < objs[k].first + objs[k].n; j++) {
+            float d = tri_dist(p, otri[j], otri[j] + 3, otri[j] + 6);
+            if (d < best)
+                best = d;
+        }
+    }
+    return best;
+}
+
 static int ray_box(const float *o, const float *d, float maxd, const float *lo, const float *hi)
 {
     float t0 = 0, t1 = maxd;

@@ -671,66 +671,180 @@ void hoodoos_build(void)
 /* ---- The railway: its track along the benches, the trestle over the gorge ------------------------------------ */
 static float ground_under(const float *p) { return height_at(p[0], p[2]); }
 
+/* the track's way at its point i: from its neighbours, level */
+static void track_side(int i, float *side)
+{
+    int i0 = i > 0 ? i - 1 : 0, i1 = i + 1 < ntrack ? i + 1 : ntrack - 1;
+    float d[3];
+    v3(d, track[i1][0] - track[i0][0], 0, track[i1][2] - track[i0][2]);
+    norm3(d);
+    v3(side, -d[2], 0, d[0]);
+}
+
+/* The land's mesh at a level of detail under (x, z): its highest triangle there (the canyon's strip and the core's
+ * chunks), else the heightfield */
+static float lod_ground(int lod, float x, float z)
+{
+    float best = -1e9f;
+    int i, t;
+    for (i = 0; i < nbatches; i++) {
+        const cbatch *b = &batches[i];
+        if (b->cell >= RING0 || (b->mat != GC_M_GROUND && b->mat != GC_M_ROCK) || (b->lod != lod && b->lod != GC_LOD_ALL))
+            continue;
+        for (t = 0; t + 2 < b->ni; t += 3) {
+            const float *p0 = b->v[b->ix[t]].p, *p1 = b->v[b->ix[t + 1]].p, *p2 = b->v[b->ix[t + 2]].p;
+            float d, u, w, y;
+            if ((x < p0[0] && x < p1[0] && x < p2[0]) || (x > p0[0] && x > p1[0] && x > p2[0]) ||
+                (z < p0[2] && z < p1[2] && z < p2[2]) || (z > p0[2] && z > p1[2] && z > p2[2]))
+                continue;
+            d = (p1[2] - p2[2]) * (p0[0] - p2[0]) + (p2[0] - p1[0]) * (p0[2] - p2[2]);
+            if (fabsf(d) < 1e-9f)
+                continue;
+            u = ((p1[2] - p2[2]) * (x - p2[0]) + (p2[0] - p1[0]) * (z - p2[2])) / d;
+            w = ((p2[2] - p0[2]) * (x - p2[0]) + (p0[0] - p2[0]) * (z - p2[2])) / d;
+            if (u < -1e-4f || w < -1e-4f || u + w > 1 + 1e-4f)
+                continue;
+            y = u * p0[1] + w * p1[1] + (1 - u - w) * p2[1];
+            best = fmaxf(best, y);
+        }
+    }
+    return best > -1e8f ? best : height_at(x, z);
+}
+
+static int trestle_first = -1, trestle_last = -1;  /* the track's points the trestle's deck carries (trestle_build) */
+
+/* The ties and rails: a ribbon over the bed, a quad every 8 m near (the texture's six ties), every 32 m far (the
+ * same picture drawn out: the rails and the ballast's line), so the track is there wherever the bench is and the
+ * train never runs on bare ground. Each level's ribbon lies on that level's mesh (never under it), with a bank of
+ * the bench's ground down each side where the mesh falls away from the bed (the trestle's ends, so its deck meets
+ * the ground); none on the trestle's deck. Built after the meshes. */
 void track_build(void)
 {
     float uv[4];
-    int k;
+    int k, lod;
     wood_uv(WD_TIES, uv);
-    for (k = 0; k + 2 < ntrack; k += 2) {
-        float *a = track[k], *c = track[k + 2], d[3], side[3], p[4][3], up[3] = { 0, 1, 0 };
-        cbatch *b = cb_get(canyon_cell(0.5f * (a[0] + c[0]), 0.5f * (a[2] + c[2])), GC_M_WOOD, GC_LOD_NEAR);
-        float da[3], sa[3];
-        int j, v0;
-        v3(d, c[0] - a[0], 0, c[2] - a[2]);
-        norm3(d);
-        v3(side, -d[2], 0, d[0]);
-        /* each end's own side (from its neighbours) so the ribbon bends without gaps */
-        {
-            int k0 = k > 0 ? k - 1 : 0;
-            v3(da, track[k + 1][0] - track[k0][0], 0, track[k + 1][2] - track[k0][2]);
-            norm3(da);
-            v3(sa, -da[2], 0, da[0]);
-        }
-        {
-            int k1 = k + 3 < ntrack ? k + 3 : ntrack - 1;
-            float dc[3], sc[3];
-            v3(dc, track[k1][0] - track[k + 1][0], 0, track[k1][2] - track[k + 1][2]);
-            norm3(dc);
-            v3(sc, -dc[2], 0, dc[0]);
+    for (lod = GC_LOD_NEAR; lod <= GC_LOD_FAR; lod++) {
+        int step = lod == GC_LOD_NEAR ? 2 : 8;
+        for (k = 0; k + step < ntrack; k += step) {
+            float *a = track[k], *c = track[k + step], p[4][3], up[3] = { 0, 1, 0 }, sa[3], sc[3];
+            cbatch *b = cb_get(canyon_cell(0.5f * (a[0] + c[0]), 0.5f * (a[2] + c[2])), GC_M_WOOD, lod);
+            int j, v0, mid = k + step / 2, deck = mid >= trestle_first && mid <= trestle_last;
+            /* each end's own side (from its neighbours) so the ribbon bends without gaps */
+            track_side(k, sa);
+            track_side(k + step, sc);
             for (j = 0; j < 3; j++) {
                 p[0][j] = a[j] - sa[j] * 1.35f, p[1][j] = a[j] + sa[j] * 1.35f;
                 p[2][j] = c[j] + sc[j] * 1.35f, p[3][j] = c[j] - sc[j] * 1.35f;
             }
-        }
-        for (j = 0; j < 4; j++)
-            p[j][1] += 0.18f;
-        v0 = cv(b, p[0], up, WHITE, uv[0], uv[1]);
-        cv(b, p[1], up, WHITE, uv[2], uv[1]);
-        cv(b, p[2], up, WHITE, uv[2], uv[3]);
-        cv(b, p[3], up, WHITE, uv[0], uv[3]);
-        {
-            float e1[3], e2[3], n[3];
-            int m;
-            for (m = 0; m < 3; m++)
-                e1[m] = p[1][m] - p[0][m], e2[m] = p[2][m] - p[0][m];
-            cross3(n, e1, e2);
-            if (n[1] > 0) {
-                ctri(b, v0, v0 + 1, v0 + 2);
-                ctri(b, v0, v0 + 2, v0 + 3);
-            } else {
-                ctri(b, v0, v0 + 2, v0 + 1);
-                ctri(b, v0, v0 + 3, v0 + 2);
+            for (j = 0; j < 4; j++) {
+                p[j][1] += 0.18f;
+                if (!deck)
+                    p[j][1] = fmaxf(p[j][1], lod_ground(lod, p[j][0], p[j][2]) + 0.12f);
+            }
+            v0 = cv(b, p[0], up, WHITE, uv[0], uv[1]);
+            cv(b, p[1], up, WHITE, uv[2], uv[1]);
+            cv(b, p[2], up, WHITE, uv[2], uv[3]);
+            cv(b, p[3], up, WHITE, uv[0], uv[3]);
+            {
+                float e1[3], e2[3], n[3];
+                int m;
+                for (m = 0; m < 3; m++)
+                    e1[m] = p[1][m] - p[0][m], e2[m] = p[2][m] - p[0][m];
+                cross3(n, e1, e2);
+                if (n[1] > 0) {
+                    ctri(b, v0, v0 + 1, v0 + 2);
+                    ctri(b, v0, v0 + 2, v0 + 3);
+                } else {
+                    ctri(b, v0, v0 + 2, v0 + 1);
+                    ctri(b, v0, v0 + 3, v0 + 2);
+                }
+            }
+            if (deck)
+                continue;
+            for (j = 0; j < 2; j++) {   /* a bank of fill each side where the mesh falls away: left (p3 p0), right (p1 p2) */
+                const float *e0 = p[j ? 1 : 0], *e1 = p[j ? 2 : 3];
+                float sg = j ? 1.0f : -1.0f, f0[3], f1[3], q[4][3], n[3], d1[3], d2[3], deep = 0, alb[3];
+                int m, w0, gi, gj;
+                const float *ends[2] = { e0, e1 }, *sides[2] = { sa, sc };
+                float *feet[2] = { f0, f1 };
+                cbatch *gb;
+                for (m = 0; m < 2; m++) {   /* (1 in 1 down to under the mesh) */
+                    float g = lod_ground(lod, ends[m][0] + sides[m][0] * sg * 0.8f, ends[m][2] + sides[m][2] * sg * 0.8f);
+                    float drop = clampf(ends[m][1] - g + 0.3f, 0.6f, 4.0f);
+                    deep = fmaxf(deep, drop);
+                    v3(feet[m], ends[m][0] + sides[m][0] * sg * drop, ends[m][1] - drop, ends[m][2] + sides[m][2] * sg * drop);
+                }
+                if (deep < 1.2f)            /* (on the level: the ribbon on the bench is all there is) */
+                    continue;
+                gb = cb_get(canyon_cell(0.5f * (a[0] + c[0]), 0.5f * (a[2] + c[2])), GC_M_GROUND, lod);
+                memcpy(q[0], f0, 12), memcpy(q[1], f1, 12), memcpy(q[2], e1, 12), memcpy(q[3], e0, 12);
+                for (m = 0; m < 3; m++)
+                    d1[m] = q[1][m] - q[0][m], d2[m] = q[3][m] - q[0][m];
+                cross3(n, d1, d2);
+                norm3(n);
+                if (n[0] * sa[0] * sg + n[2] * sa[2] * sg < 0)
+                    n[0] = -n[0], n[1] = -n[1], n[2] = -n[2];
+                gi = (int)((e0[0] + GC_HALF) / GC_STEP + 0.5f), gj = (int)((e0[2] + GC_HALF) / GC_STEP + 0.5f);
+                gi = gi < 0 ? 0 : gi >= GC_GRID ? GC_GRID - 1 : gi;
+                gj = gj < 0 ? 0 : gj >= GC_GRID ? GC_GRID - 1 : gj;
+                ground_albedo(gi, gj, alb);     /* (the bench's own ground: the bank is of it) */
+                w0 = cv(gb, q[0], n, alb, q[0][0] / 24.0f, q[0][2] / 24.0f);
+                for (m = 1; m < 4; m++)
+                    cv(gb, q[m], n, alb, q[m][0] / 24.0f, q[m][2] / 24.0f);
+                {
+                    float e[3], f[3], fn[3];
+                    for (m = 0; m < 3; m++)
+                        e[m] = q[1][m] - q[0][m], f[m] = q[2][m] - q[0][m];
+                    cross3(fn, e, f);
+                    if (dot3(fn, n) > 0) {
+                        ctri(gb, w0, w0 + 1, w0 + 2);
+                        ctri(gb, w0, w0 + 2, w0 + 3);
+                    } else {
+                        ctri(gb, w0, w0 + 2, w0 + 1);
+                        ctri(gb, w0, w0 + 3, w0 + 2);
+                    }
+                }
             }
         }
-        (void)side;
     }
 }
 
+/* Where the flight crosses under the track between its points first and last: a fractional track index, or -1 */
+static float flight_crossing(float (*tr)[3], int first, int last)
+{
+    float t, prev[3] = { 0, 0, 0 }, at = -1, sp;
+    int have = 0, k;
+    for (t = 0; t <= GC_FRAMES / GC_FPS; t += 0.02f) {
+        float p[3], f[3], u[3];
+        gc_plane_at(t, p, f, u, &sp);
+        for (k = first; have && k < last; k++) {
+            float rx = p[0] - prev[0], rz = p[2] - prev[2], sx = tr[k + 1][0] - tr[k][0], sz = tr[k + 1][2] - tr[k][2];
+            float qx = tr[k][0] - prev[0], qz = tr[k][2] - prev[2], den = rx * sz - rz * sx, ta, tb;
+            if (fabsf(den) < 1e-9f)
+                continue;
+            ta = (qx * sz - qz * sx) / den;
+            tb = (qx * rz - qz * rx) / den;
+            if (ta >= 0 && ta < 1 && tb >= 0 && tb < 1 && lerpf(prev[1], p[1], ta) < tr[k][1])
+                at = (float)k + tb;
+        }
+        memcpy(prev, p, 12);
+        have = 1;
+    }
+    return at;
+}
+
+/* The trestle: bents every 8 m with lattices between them, a deck of stringers; over the river's channel, where
+ * the flight crosses under it, a span with no bents (a Howe truss under the deck between the bents either side),
+ * the craft flying through the gap: a bent there would stand in its way. */
+#define TRESTLE_OPEN 13.0f              /* no bent nearer the flight's crossing than this, along the track (m) */
+#define TRUSS_DEPTH 4.4f                /* the truss under the deck's stringers (m) */
+
 void trestle_build(float (*tr)[3], int n)
 {
-    int k, first = -1, last = -1, nb = 0, j;
+    int k, first = -1, last = -1, nb = 0, j, nopen = 0;
     float bents[40][2][2][3];           /* [bent][left/right][bottom/top] */
-    float lat[4], dk[4];
+    uint8_t open_[40];                  /* 1: no bent here (in the truss's span) */
+    float lat[4], dk[4], cross;
     wood_uv(WD_DECK, dk);
     /* the span: where the ground falls away under the track */
     for (k = 0; k < n; k++)
@@ -745,10 +859,14 @@ void trestle_build(float (*tr)[3], int n)
     }
     first = first > 1 ? first - 1 : 0;
     last = last + 1 < n ? last + 1 : n - 1;
+    trestle_first = first, trestle_last = last;
+    cross = flight_crossing(tr, first, last);
     /* a bent every 2 track steps (8 m), its legs splayed */
     for (k = first; k <= last && nb < 40; k += 2) {
         float *t = tr[k], d[3], s[3], gl, gr, top = t[1] - 1.7f;
         int k0 = k > 0 ? k - 1 : k, k1 = k + 1 < n ? k + 1 : k;
+        open_[nb] = cross >= 0 && fabsf((float)k - cross) * GC_TRACK_STEP < TRESTLE_OPEN && k > first && k < last;
+        nopen += open_[nb];
         v3(d, tr[k1][0] - tr[k0][0], 0, tr[k1][2] - tr[k0][2]);
         norm3(d);
         v3(s, -d[2], 0, d[0]);
@@ -769,7 +887,7 @@ void trestle_build(float (*tr)[3], int n)
     for (k = 0; k < nb; k++) {
         float uv[4] = { 0, 0, 1, 1 }, *bl = bents[k][0][0], *br = bents[k][1][0], *tr_ = bents[k][1][1], *tl = bents[k][0][1];
         gc_quad *q;
-        if (tl[1] - fmaxf(bl[1], br[1]) < 1.0f)
+        if (open_[k] || tl[1] - fmaxf(bl[1], br[1]) < 1.0f)
             continue;
         q = quad_add(bl, br, tr_, tl, uv, GC_T_LATTICE, WHITE);
         q->uv[0][1] = -bl[1] / 6.0f, q->uv[1][1] = -br[1] / 6.0f, q->uv[2][1] = -tr_[1] / 6.0f, q->uv[3][1] = -tl[1] / 6.0f;
@@ -778,7 +896,15 @@ void trestle_build(float (*tr)[3], int n)
     for (k = 0; k + 1 < nb; k++)
         for (j = 0; j < 2; j++) {
             float uv[4] = { 0, 0, 1, 1 }, *b0 = bents[k][j][0], *b1 = bents[k + 1][j][0], *t1 = bents[k + 1][j][1], *t0 = bents[k][j][1];
-            gc_quad *q = quad_add(b0, b1, t1, t0, uv, GC_T_LATTICE, WHITE);
+            gc_quad *q;
+            if (open_[k] || open_[k + 1]) {     /* the truss's side over this bay: its panels 4 m, chords top and bottom */
+                float u2[4] = { 0, 0, 2, 1.07f }, c0[3], c1[3];
+                v3(c0, t0[0], t0[1] - TRUSS_DEPTH, t0[2]);
+                v3(c1, t1[0], t1[1] - TRUSS_DEPTH, t1[2]);
+                quad_add(c0, c1, t1, t0, u2, GC_T_LATTICE, WHITE);
+                continue;
+            }
+            q = quad_add(b0, b1, t1, t0, uv, GC_T_LATTICE, WHITE);
             q->uv[0][1] = -b0[1] / 6.0f, q->uv[1][1] = -b1[1] / 6.0f, q->uv[2][1] = -t1[1] / 6.0f, q->uv[3][1] = -t0[1] / 6.0f;
         }
     (void)lat;
@@ -831,7 +957,8 @@ void trestle_build(float (*tr)[3], int n)
         }
     }
     occ_end();
-    printf("canyongen: the trestle: %d bents, %d m\n", nb, (last - first) * (int)GC_TRACK_STEP);
+    printf("canyongen: the trestle: %d bents, %d m; the flight crosses under it at track point %.1f, a truss over %d m "
+           "there (%d bents left out)\n", nb - nopen, (last - first) * (int)GC_TRACK_STEP, cross, (nopen + 1) * 8, nopen);
 }
 
 /* ---- The ranch on the floodplain ---------------------------------------------------------------------------------- */
