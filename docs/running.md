@@ -234,6 +234,7 @@ The matrix, one per PC and card:
           {"test": "quake2", "res": ["640x480", "1024x768"]},
           {"test": "fw1", "res": ["640x480", "1024x768"]},
           {"test": "fw1h", "res": ["640x480", "1024x768"], "bpp": [16, 32]},
+          {"test": "fw3h", "res": "640x480"},
           {"test": "prboom", "res": ["640x480", "1024x768"]},
           {"test": "duke", "res": ["640x480", "1024x768"], "demos": [1]}]}
 ```
@@ -260,6 +261,7 @@ The matrix, one per PC and card:
 | `glquake` | GLQuake `+timedemo demo1` from `<games>\QUAKE` (`-tdresult`, `-dosbench Q1D1`) | `res`, `bpp` |
 | `quake2` | Quake 2 demo1 from `<games>\QUAKE2` after DOSLFN, GAMEX86.DXE copied into BASEQ2 (`td_dbtest Q2D1`) | `res`: a size of its `gl_mode` table, `bpp` |
 | `fw1`, `fw1h` | Fifth Wheel's FW1 (FW1H: `-detail high -zoom 2`) from `TEST` | `res`, `bpp` (`-colour`) |
+| `fw3`, `fw3h` | Fifth Wheel's FW3, the mission's highlights (`-job 6:0:0 -autojob -highlights`; FW3H: `-detail high`) from `TEST`: three records each (`FW3-couple`, `FW3-town`, `FW3-dock`), the job ok when all three come | `res`, `bpp` (`-colour`) |
 | `prboom` | PrBoom-plus `-timedemo demo1` on DOOM2.WAD from `<games>\DOOM2` (`-dosbench PBD1`) | `res`, `bpp` |
 | `duke` | `bench.sh PC DEMO` with `VIDMODE=gl` (records DK1, DK2, DK3) | `res`, `bpp` (`BPP`), `demos` ([1]), `label` |
 
@@ -267,6 +269,9 @@ The matrix, one per PC and card:
 once per resolution and colour depth (16 by default); BENCHGL runs once per
 colour depth with all its modes. `bpp` 32 sets `DGL_COLOR_BITS=32`, or the
 game's own switch where it has one (Fifth Wheel's `-colour`, Duke's `BPP`).
+Fifth Wheel's jobs also set `SDL_AUDIO_DRIVER=dummy` and `DGK_SERIAL=1`
+(dgk's log on serial too: its FW-BENCH and FW-STAT lines in the job's log;
+the timings measured the same with it), unless `env` says otherwise.
 Any job also takes `extra` (more arguments for the program), `env`,
 `timeout` and `idle` (seconds: run.py's own). Commands too long for DOS's
 126 characters go in response files (`@FILE`) sent with the job. The

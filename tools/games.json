@@ -30,7 +30,7 @@
            "exe": "FWHEEL.EXE", "args": "-nosound -novsync -fixed -autopilot -frames 3000 -detail low -dbtest FW1L"},
  "FW1H":  {"game": "fifthwheel", "what": "FW1 at the HIGH detail preset, the camera pulled right back (zoom far)",
            "exe": "FWHEEL.EXE", "args": "-nosound -novsync -fixed -autopilot -frames 3000 -detail high -zoom 2 -dbtest FW1H"},
- "FW3":   {"game": "fifthwheel", "what": "Fifth Wheel's mission, highlights: a job's coupling, town crossing and docking by the job autopilot (depot 6 to depot 0 bay 0), the drive between fast-forwarded, three T lines FW3-couple, FW3-town and FW3-dock (875, 1,539 and 1,442 timed frames)",
+ "FW3":   {"game": "fifthwheel", "what": "Fifth Wheel's mission, highlights: a job's coupling, town crossing and docking by the job autopilot (depot 6 to depot 0 bay 0), the drive between fast-forwarded, three T lines FW3-couple, FW3-town and FW3-dock (875, 1,303 and 1,442 timed frames)",
            "exe": "FWHEEL.EXE", "args": "-nosound -novsync -fixed -job 6:0:0 -autojob -highlights -dbtest FW3"},
  "FW3L":  {"game": "fifthwheel", "what": "FW3 at the LOW detail preset (T lines FW3L-couple, -town, -dock)",
            "exe": "FWHEEL.EXE", "args": "-nosound -novsync -fixed -job 6:0:0 -autojob -highlights -detail low -dbtest FW3L"},

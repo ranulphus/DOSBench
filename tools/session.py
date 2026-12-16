@@ -37,10 +37,15 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import report  # noqa: E402
 
-KINDS = ("cpurate", "benchgl", "glquake", "quake2", "fw1", "fw1h", "prboom", "duke")
-TIDS = {"glquake": "Q1D1", "quake2": "Q2D1", "fw1": "FW1", "fw1h": "FW1H", "prboom": "PBD1"}
+KINDS = ("cpurate", "benchgl", "glquake", "quake2", "fw1", "fw1h", "fw3", "fw3h", "prboom", "duke")
+TIDS = {"glquake": "Q1D1", "quake2": "Q2D1", "fw1": "FW1", "fw1h": "FW1H", "fw3": "FW3", "fw3h": "FW3H",
+        "prboom": "PBD1"}
 MAIN = {"cpurate": "CPURATE.EXE", "benchgl": "BENCHGL.EXE", "glquake": "QDOSDGL.EXE", "quake2": "Q2DGL.EXE",
-        "fw1": "FWHEEL.EXE", "fw1h": "FWHEEL.EXE", "prboom": "PRBOOMP.EXE", "duke": "DUKEDGL.EXE"}
+        "fw1": "FWHEEL.EXE", "fw1h": "FWHEEL.EXE", "fw3": "FWHEEL.EXE", "fw3h": "FWHEEL.EXE", "prboom": "PRBOOMP.EXE",
+        "duke": "DUKEDGL.EXE"}
+# Fifth Wheel's FW3 and FW3H write three T lines each, the mission's highlights (games.json): FW3-couple, FW3-town and
+# FW3-dock; the job is judged ok when all three have come
+PIECES = {"fw3": ("couple", "town", "dock"), "fw3h": ("couple", "town", "dock")}
 DEFAULT_ENV = {"DGL_STATS": "1", "DGL_VSYNC": "0"}      # a DGL-STAT line a second; vsync off, as every measurement
 TIMEOUT = {"cpurate": 300, "benchgl": 3600}             # seconds; the games 1200, Duke bench.sh's own
 STOP = ("CRASH", "NO-JOB", "NOT-PICKED-UP", "HANG", "TIMEOUT")
@@ -206,11 +211,18 @@ def plan(job, m, pc, pcname, session, stage):
             w, h, out, " " + extra if extra else "")
         env.setdefault("LFN", "n")                 # (8.3 names, as DOSBench's Loop A runs; PRBOOM.WAD beside the EXE)
         files, cmds = ["PRBOOMP.EXE", "PRBOOM.WAD"], list(game_dir(pc, "DOOM2"))
-    else:                                           # fw1, fw1h: everything in TEST, results through HX_OUT
+    else:                                           # Fifth Wheel's: everything in TEST, results through HX_OUT
         tid = TIDS[kind]
-        rsp[tid + ".RSP"] = "-nosound -novsync -fixed -autopilot -frames 3000 -mode %s -colour %d%s -dbtest %s%s" % (
-            mode, bpp, " -detail high -zoom 2" if kind == "fw1h" else "", tid, " " + extra if extra else "")
+        if kind in PIECES:                          # (the mission's highlights, as games.json's FW3 and FW3H)
+            what = "-job 6:0:0 -autojob -highlights"
+        else:
+            what = "-autopilot -frames 3000"
+        rsp[tid + ".RSP"] = "-nosound -novsync -fixed %s -mode %s -colour %d%s -dbtest %s%s" % (
+            what, mode, bpp, {"fw1h": " -detail high -zoom 2", "fw3h": " -detail high"}.get(kind, ""), tid,
+            " " + extra if extra else "")
         env.setdefault("SDL_AUDIO_DRIVER", "dummy")
+        env.setdefault("DGK_SERIAL", "1")          # (dgk's log on serial too: FW-BENCH and FW-STAT in the job's log;
+                                                   # the timings measured the same with it)
         files = ["FWHEEL.EXE", "WORLD.PAK", "WORLDHI.PAK", "BUDGET.CFG"]
     if kind in TIDS:
         tid, exe = TIDS[kind], MAIN[kind]
@@ -384,6 +396,10 @@ def judge(job, jd, recs, sig):
     status = json.load(open(res)).get("status", "?") if os.path.exists(res) else "NO-JOB"
     if job["test"] == "benchgl":
         ok = status == "PASS" and bool(recs)
+    elif job["test"] in PIECES:
+        tid = TIDS[job["test"]]
+        ok = all(any(r.get("test") == "%s-%s" % (tid, piece) and r.get("status") == "ok" for r in recs)
+                 for piece in PIECES[job["test"]])
     else:
         want = "CPURATE" if job["test"] == "cpurate" else "DK%d" % job["demo"] if job["test"] == "duke" \
             else TIDS[job["test"]]
@@ -645,6 +661,30 @@ def selftest():
         "--set DGL_STATS=1" in l and "--set DGL_VSYNC=0" in l and "--set MY_VAR=2" in l for l in runs))
     check("16-bit games say DGL_COLOR_BITS=16", "--set DGL_COLOR_BITS=16" in lines[lines.index(
         next(l for l in lines if l.startswith("[ 4/12]"))) + 1])
+    fw_runs = [l for l in runs if "FWHEEL.EXE" in l]
+    check("Fifth Wheel's jobs set DGK_SERIAL=1 (dgk's log on serial), the others don't",
+          len(fw_runs) == 2 and all("--set DGK_SERIAL=1" in l for l in fw_runs) and
+          not any("DGK_SERIAL" in l for l in runs if l not in fw_runs))
+    # Fifth Wheel's FW3 and FW3H, the mission's highlights: their response files, environment and verdict
+    fwm = {"jobs": [{"test": "fw3"}, {"test": "fw3h", "res": "800x600", "bpp": 32}]}
+    fwj = expand(fwm)
+    check("FW3 expansion", [(j["n"], j["test"], j["mode"], j["bpp"]) for j in fwj] ==
+          [(1, "fw3", "640x480", 16), (2, "fw3h", "800x600", 32)], "%s" % fwj)
+    with tempfile.TemporaryDirectory() as stage:
+        fwp = [plan(j, fwm, pc, "testpc", "S1", stage) for j in fwj]
+        fwt = "\n".join(show(fwj, fwp, binaries("/x/CPURATE.EXE"), len(fwj)))
+    for frag in ("FW3.RSP: -nosound -novsync -fixed -job 6:0:0 -autojob -highlights -mode 640x480 -colour 16 "
+                 "-dbtest FW3", "FW3H.RSP: -nosound -novsync -fixed -job 6:0:0 -autojob -highlights -mode 800x600 "
+                 "-colour 32 -detail high -dbtest FW3H", "--cmd 'SERSAY HX-START FW3H'",
+                 "--cmd 'C:\\TEST\\FWHEEL.EXE @C:\\TEST\\FW3H.RSP'", "=WORLDHI.PAK"):
+        check("FW3 dry run has %r" % frag, frag in fwt)
+    check("FW3 and FW3H set DGK_SERIAL=1 and SDL_AUDIO_DRIVER=dummy",
+          all(q["env"].get("DGK_SERIAL") == "1" and q["env"].get("SDL_AUDIO_DRIVER") == "dummy" for q in fwp))
+    three = [{"test": "FW3H-" + k, "status": "ok"} for k in ("couple", "town", "dock")]
+    check("FW3H judged ok on its three pieces", judge(fwj[1], None, three, {"fault": False})[1] == "ok")
+    check("FW3H not ok without its dock", judge(fwj[1], None, three[:2], {"fault": False})[1] == "FAIL")
+    check("FW3H not ok on FW3's pieces", judge(fwj[1], None, [dict(r, test=r["test"].replace("FW3H", "FW3"))
+                                                              for r in three], {"fault": False})[1] == "FAIL")
     try:
         expand({"jobs": [{"test": "quake2", "res": "1280x1024"}]})
         check("Quake 2 refuses a size it has no gl_mode for", False)
@@ -713,7 +753,7 @@ def add_parsers(sub):
     p = sub.add_parser("session", help="a profiling session: a matrix of jobs for one bench PC (tools/session.py)")
     p.add_argument("matrix")
     p.add_argument("--dry-run", action="store_true", help="print each job's command; run nothing")
-    p.add_argument("--only", help="only these tests (cpurate,benchgl,glquake,quake2,fw1,fw1h,prboom,duke)")
+    p.add_argument("--only", help="only these tests (%s)" % ",".join(KINDS))
     p.add_argument("--from", dest="start", type=int, default=1, help="start at this job (the dry run's numbers)")
     p.add_argument("--session", help="the session id (default: now); give a stopped session's to go on with it")
     p.add_argument("--results", help="the results directory (default results/)")
