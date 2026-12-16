@@ -626,7 +626,16 @@ bakes the reflections, `hbmodel.c` builds the boats and machines; and
     directional, the sky's fill `GL_LIGHT1`, colour material, a specular
     glint), the atlas's alpha cutting out the rails and the names, the paint
     glossy: unit 1 the reflection by `GL_INTERPOLATE` with the colour's
-    alpha (the gloss: a hull's about 28%);
+    alpha (the gloss: a hull's about 28%), where the card draws that
+    exactly: DOS-GL's `GL_DGL_texture_env_exact` is asked once at the
+    test's start with the boats' state set, and a card answering 0 draws
+    the paint without the reflection (the T line's `boats=plain`), the
+    simpler look it draws exactly, rather than its own approximation of the
+    mix (the G400's combiner would multiply the reflection in). Every DX7
+    card DOS-GL draws answers 1 (the R100 and RV200 Radeons, the Quadro2,
+    the R300 and NV30 families, the software renderer), and so does a GL
+    without the extension (Mesa): no card's Harbour changed, `scorever`
+    stays 3;
   - the water: a grid laid over the screen each frame (28 columns across the
     view, 21 rows up to the horizon, each vertex where its ray meets the sea,
     at most 3 km out), its normals waving with long swells and a light chop

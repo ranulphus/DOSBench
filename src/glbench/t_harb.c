@@ -14,7 +14,8 @@
  *   boats      the ferry, the tug, the fishing and sailing boats, the ship, the cranes' trolleys, the straddle
  *              carriers, the buoys: their own matrices (a far model past a distance), lit by GL's lights (the sun
  *              GL_LIGHT0, the sky's fill GL_LIGHT1, colour material), the paint glossy: a cube-map reflection on
- *              unit 1 (GL_REFLECTION_MAP) mixed in by the colour's alpha
+ *              unit 1 (GL_REFLECTION_MAP) mixed in by the colour's alpha, where DOS-GL says the card draws that mix
+ *              exactly (boats_reflect; else the paint alone)
  *   water      a grid over the screen each frame (build_water): the ripples' normal map DOT3 a vector carrying the
  *              Fresnel term, mixing the sea's colour and the reflection per pixel; then the sparkle added (the
  *              sun's glitter, a low eye's glints of the sky); then the bands: the water darker where the walls and
@@ -84,6 +85,7 @@ typedef struct harb {
     hb_shore *shore;                    /* the walls the water meets */
     int nshore;
     int units3;                         /* a third unit: the bumped surfaces in one pass */
+    int boats_refl;                     /* the paint's reflection drawn (boats_reflect) */
     int s3tc;                           /* the blocks sent as they are */
     float fog_start, fog_end;
     mat4 view_inv;                      /* the view's rotation, inverted: eye space to the world's (the cube) */
@@ -597,6 +599,7 @@ static int sphere_visible(const float pl[6][4], const float *c, float r)
 /* ---- Setup ------------------------------------------------------------------------------------------------ */
 static void water_tables(void);
 static void clearance(harb *s);
+static int boats_reflect(harb *s);
 static int harb_setup(tctx *t)
 {
     harb *s;
@@ -632,10 +635,11 @@ static int harb_setup(tctx *t)
                                               &cam_put[2], &cam_put[3], &cam_put[4], &cam_put[5]) == 6;
     s->fog_start = s->head.fog_start;
     s->fog_end = s->head.fog_end;
+    s->boats_refl = boats_reflect(s);
     t->frames = HB_FRAMES;
     t->capture_frame = CAPTURE;
-    snprintf(t->note, sizeof t->note, "passes=%d refl=%s s3tc=%d tnl=%d", s->units3 ? 1 : 2, s->cube ? "cube" : "sphere",
-             s->s3tc, caps.hw_tnl);
+    snprintf(t->note, sizeof t->note, "passes=%d refl=%s s3tc=%d tnl=%d%s", s->units3 ? 1 : 2,
+             s->cube ? "cube" : "sphere", s->s3tc, caps.hw_tnl, s->boats_refl ? "" : " boats=plain");
     return 0;
 }
 
@@ -766,6 +770,47 @@ static void reflection_off(harb *s, int unit)
         glMatrixMode(GL_MODELVIEW);
     }
     r_tex(unit, 0);
+}
+
+/* The boats' state (draw_models): unit 0 the props atlas over the lit colour, its alpha the atlas's; unit 1 (refl) the
+ * reflection mixed in by the paint's gloss, the vertex's alpha */
+static void boats_units(harb *s, int refl)
+{
+    r_tex(0, s->tex[HB_T_PROPS]);
+    combine(0, GL_MODULATE, GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
+            GL_SRC_COLOR, 1.0f);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA_ARB, GL_TEXTURE);
+    if (refl) {
+        reflection_on(s, 1);
+        combine(1, GL_INTERPOLATE_ARB, GL_TEXTURE, GL_SRC_COLOR, GL_PREVIOUS_ARB, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
+                GL_SRC_ALPHA, 1.0f);
+    }
+}
+
+/* Whether the paint's reflection is drawn: where DOS-GL says the card draws unit 1's INTERPOLATE by the vertex's
+ * alpha exactly (GL_DGL_texture_env_exact, asked once with the boats' state set), or doesn't say (Mesa; a DOS-GL
+ * without the extension). Every DX7-tier card DOS-GL draws does (the R100 and RV200 Radeons, the Quadro2, the R300
+ * and NV30 families, the software renderer: GL's combine everywhere it is offered at this tier). A card that answers
+ * 0 draws the paint without its reflection, the T line's boats=plain: a simpler picture it draws exactly, rather than
+ * the different one it would make of the mix (the G400's combiner has no blend by the vertex's alpha, and draws such
+ * an environment as GL_MODULATE: the reflection multiplied in). */
+static int boats_reflect(harb *s)
+{
+#ifdef GL_DGL_TEXTURE_ENV_EXACT
+    GLint exact = 1;
+    if (!caps_ext("GL_DGL_texture_env_exact"))
+        return 1;
+    boats_units(s, 1);
+    glGetTexEnviv(GL_TEXTURE_ENV, GL_DGL_TEXTURE_ENV_EXACT, &exact);      /* (unit 1 active) */
+    reflection_off(s, 1);
+    plain(1);
+    plain(0);
+    r_tex(0, 0);
+    return exact != 0;
+#else
+    (void)s;
+    return 1;
+#endif
 }
 
 static GLuint base_tex(const harb *s, int mat)
@@ -1079,14 +1124,8 @@ static void draw_models(harb *s, const r_cam *cam, const float pl[6][4])
     glEnable(GL_LIGHTING);
     fog(s, 1, 0);
     /* unit 0 the props atlas over the lit colour, its alpha the atlas's (the rails cut out); unit 1 the reflection
-       mixed in by the paint's gloss (the vertex's alpha) */
-    r_tex(0, s->tex[HB_T_PROPS]);
-    combine(0, GL_MODULATE, GL_TEXTURE, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
-            GL_SRC_COLOR, 1.0f);
-    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA_ARB, GL_TEXTURE);
-    reflection_on(s, 1);
-    combine(1, GL_INTERPOLATE_ARB, GL_TEXTURE, GL_SRC_COLOR, GL_PREVIOUS_ARB, GL_SRC_COLOR, GL_PRIMARY_COLOR_ARB,
-            GL_SRC_ALPHA, 1.0f);
+       mixed in by the paint's gloss (the vertex's alpha), where the card draws that exactly (boats_reflect) */
+    boats_units(s, s->boats_refl);
     glEnable(GL_ALPHA_TEST);
     glAlphaFunc(GL_GEQUAL, 0.5f);
     for (k = 0; k < s->ninst; k++) {
@@ -1100,7 +1139,8 @@ static void draw_models(harb *s, const r_cam *cam, const float pl[6][4])
         r_mesh_draw_map(&m->mesh, 0, -1, 1, 1);
     }
     glDisable(GL_ALPHA_TEST);
-    reflection_off(s, 1);
+    if (s->boats_refl)
+        reflection_off(s, 1);
     plain(1);
     plain(0);
     glDisable(GL_LIGHTING);
