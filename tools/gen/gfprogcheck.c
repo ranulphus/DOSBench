@@ -5,8 +5,8 @@
  * one). 0 when every program fits. */
 #include "radeon/r300fp.h"
 #include "radeon/r500vs.h"
-#include "tnt2/nv40vp.h"
-#include "tnt2/nvfp.h"
+#include "nvidia/nv40vp.h"
+#include "nvidia/nvfp.h"
 #include "progparse.h"
 #include "gfprog.h"
 #include <stdio.h>
@@ -79,6 +79,9 @@ static void fp(int i, int lite)
 }
 
 int dgl_ff_unit(void) { return 1; }
+/* (DOS-GL's log, which texq.c and fogcoord.c call: not linked here) */
+void dgl_logf(const char *fmt, ...) { (void)fmt; }
+void dgl_stub_hit(const char *name, int *seen) { (void)name, (void)seen; }
 
 int main(void)
 {
