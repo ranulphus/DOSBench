@@ -1,0 +1,231 @@
+{
+ "pc": "tualatin",
+ "card": "SiS 6326",
+ "spec": "SiS 6326",
+ "class": "sis",
+ "note": "fleet 2026-12: SiS 6326 (13 of 19)",
+ "game_dirs": {
+  "QUAKE": "C:\\TEST\\QUAKE"
+ },
+ "visit": {
+  "order": 13,
+  "key": "sis6326",
+  "bus": "PCI",
+  "bits32": false,
+  "family": "sis",
+  "hazards": [
+   "A stuck engine: SISRESET reads and recovers it; the P3's records are the CPU-scaling comparison"
+  ],
+  "owed": [
+   "the P3-to-Tualatin comparison (CPU scaling)"
+  ],
+  "watch": [
+   "the flip and cursor tests: SISFLIP.EXE, SISCURS.EXE",
+   "a live Glide game: Screamer Rally from the PC's games folder",
+   "a DOS-GL game: GLQuake's demo1 at 640x480 with vsync on",
+   "GLOS's desktop where the card has one (glos shot, or the screen)"
+  ]
+ },
+ "jobs": [
+  {
+   "test": "glos",
+   "cmds": [
+    "glos ver",
+    "glos pci"
+   ],
+   "step": 1
+  },
+  {
+   "test": "probe",
+   "exe": "ROMDUMP.EXE",
+   "sysvm": true,
+   "step": 1,
+   "keep": "VIDEOROM.BIN"
+  },
+  {
+   "test": "probe",
+   "exe": "VBELIST.EXE",
+   "sysvm": true,
+   "step": 1,
+   "optional": true
+  },
+  {
+   "test": "probe",
+   "exe": "SISPROBE.EXE",
+   "sysvm": true,
+   "step": 2
+  },
+  {
+   "test": "probe",
+   "exe": "SISTWOD.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "SISTRI0.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "RGDEV.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "SISWC.EXE",
+   "sysvm": true,
+   "step": 4,
+   "label": "uc"
+  },
+  {
+   "test": "probe",
+   "exe": "SISWC.EXE",
+   "sysvm": true,
+   "step": 4,
+   "label": "wc",
+   "mtrr": "lfb"
+  },
+  {
+   "test": "gl-conform",
+   "bpp": [
+    16
+   ],
+   "step": 5
+  },
+  {
+   "test": "glide-conform",
+   "step": 5
+  },
+  {
+   "test": "replay",
+   "games": [
+    "gta",
+    "sr"
+   ],
+   "step": 5
+  },
+  {
+   "test": "glbench",
+   "preset": [
+    "default"
+   ],
+   "step": 6,
+   "timeout": 7200
+  },
+  {
+   "test": "glquake",
+   "res": [
+    "320x240",
+    "640x480",
+    "1024x768"
+   ],
+   "step": 6
+  },
+  {
+   "test": "quake2",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "fw1",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "fw1h",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "duke",
+   "res": "640x480",
+   "demos": [
+    1
+   ],
+   "step": 6
+  },
+  {
+   "test": "echb",
+   "presets": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "step": 6
+  },
+  {
+   "test": "prboom",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "halflife",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "replay",
+   "games": [
+    "gta",
+    "sr"
+   ],
+   "speed": true,
+   "step": 6
+  },
+  {
+   "test": "glquake",
+   "res": "640x480",
+   "label": "prof",
+   "bins": {
+    "QDOSDGL.EXE": "$FLEET_PROF/QDOSDGL.EXE"
+   },
+   "optional": true,
+   "step": 6
+  },
+  {
+   "test": "probe",
+   "exe": "SISFLIP.EXE",
+   "sysvm": true,
+   "step": 8
+  },
+  {
+   "test": "probe",
+   "exe": "SISCURS.EXE",
+   "sysvm": true,
+   "step": 8
+  },
+  {
+   "test": "glide-game",
+   "game": "sr",
+   "exit_after": 3000,
+   "step": 8,
+   "timeout": 900
+  },
+  {
+   "test": "glquake",
+   "res": "640x480",
+   "env": {
+    "DGL_VSYNC": "1"
+   },
+   "label": "watched",
+   "step": 8
+  },
+  {
+   "test": "probe",
+   "exe": "SISPROBE.EXE",
+   "sysvm": true,
+   "step": 9,
+   "label": "settle"
+  },
+  {
+   "test": "probe",
+   "exe": "SISTWOD.EXE",
+   "sysvm": true,
+   "step": 9,
+   "label": "settle"
+  }
+ ]
+}

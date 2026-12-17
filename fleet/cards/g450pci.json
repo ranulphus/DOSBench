@@ -1,0 +1,205 @@
+{
+ "pc": "tualatin",
+ "card": "Matrox G450 (PCI)",
+ "spec": "Matrox G450",
+ "class": "g450pci",
+ "note": "fleet 2026-12: Matrox G450 (PCI) (14 of 19)",
+ "game_dirs": {
+  "QUAKE": "C:\\TEST\\QUAKE"
+ },
+ "visit": {
+  "order": 14,
+  "key": "g450pci",
+  "bus": "PCI",
+  "bits32": true,
+  "family": "mga",
+  "hazards": [
+   "A G450's soft reset kills its memory: no RSTTEST/RSTMEM on it"
+  ],
+  "owed": [
+   "conformance from t14 on (the whole suite)"
+  ],
+  "watch": [
+   "the flip and cursor tests: none for this family",
+   "a live Glide game: Screamer Rally from the PC's games folder",
+   "a DOS-GL game: GLQuake's demo1 at 640x480 with vsync on",
+   "GLOS's desktop where the card has one (glos shot, or the screen)"
+  ]
+ },
+ "jobs": [
+  {
+   "test": "glos",
+   "cmds": [
+    "glos ver",
+    "glos pci"
+   ],
+   "step": 1
+  },
+  {
+   "test": "probe",
+   "exe": "ROMDUMP.EXE",
+   "sysvm": true,
+   "step": 1,
+   "keep": "VIDEOROM.BIN"
+  },
+  {
+   "test": "probe",
+   "exe": "VBELIST.EXE",
+   "sysvm": true,
+   "step": 1,
+   "optional": true
+  },
+  {
+   "test": "probe",
+   "exe": "CLKINFO.EXE",
+   "sysvm": true,
+   "step": 2
+  },
+  {
+   "test": "probe",
+   "exe": "TWODTEST.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "WARPTRI.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "RGDEV.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "gl-conform",
+   "bpp": [
+    16,
+    32
+   ],
+   "step": 5
+  },
+  {
+   "test": "glide-conform",
+   "step": 5
+  },
+  {
+   "test": "replay",
+   "games": [
+    "gta",
+    "sr"
+   ],
+   "step": 5
+  },
+  {
+   "test": "glbench",
+   "preset": [
+    "default",
+    "high"
+   ],
+   "step": 6
+  },
+  {
+   "test": "glquake",
+   "res": [
+    "320x240",
+    "640x480",
+    "1024x768"
+   ],
+   "step": 6
+  },
+  {
+   "test": "quake2",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "fw1",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "fw1h",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "duke",
+   "res": "640x480",
+   "demos": [
+    1
+   ],
+   "step": 6
+  },
+  {
+   "test": "echb",
+   "presets": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "step": 6
+  },
+  {
+   "test": "prboom",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "halflife",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "replay",
+   "games": [
+    "gta",
+    "sr"
+   ],
+   "speed": true,
+   "step": 6
+  },
+  {
+   "test": "glquake",
+   "res": "640x480",
+   "label": "prof",
+   "bins": {
+    "QDOSDGL.EXE": "$FLEET_PROF/QDOSDGL.EXE"
+   },
+   "optional": true,
+   "step": 6
+  },
+  {
+   "test": "glide-game",
+   "game": "sr",
+   "exit_after": 3000,
+   "step": 8,
+   "timeout": 900
+  },
+  {
+   "test": "glquake",
+   "res": "640x480",
+   "env": {
+    "DGL_VSYNC": "1"
+   },
+   "label": "watched",
+   "step": 8
+  },
+  {
+   "test": "probe",
+   "exe": "CLKINFO.EXE",
+   "sysvm": true,
+   "step": 9,
+   "label": "settle"
+  },
+  {
+   "test": "probe",
+   "exe": "TWODTEST.EXE",
+   "sysvm": true,
+   "step": 9,
+   "label": "settle"
+  }
+ ]
+}

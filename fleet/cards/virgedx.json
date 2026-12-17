@@ -1,0 +1,228 @@
+{
+ "pc": "tualatin",
+ "card": "ViRGE/DX",
+ "spec": "ViRGE/DX",
+ "class": "s3",
+ "note": "fleet 2026-12: ViRGE/DX (15 of 19)",
+ "game_dirs": {
+  "QUAKE": "C:\\TEST\\QUAKE"
+ },
+ "visit": {
+  "order": 15,
+  "key": "virgedx",
+  "bus": "PCI",
+  "bits32": false,
+  "family": "s3",
+  "hazards": [
+   "From the 486 once V4 is built; the 486 keeps its own VR3. Its flips wait for the latch (V4)"
+  ],
+  "owed": [
+   "V5's owed runs: VFLIP, Glide conformance, replays, live GTA and SR",
+   "V4's VR3 on a fast CPU"
+  ],
+  "watch": [
+   "the flip and cursor tests: VFLIP.EXE",
+   "a live Glide game: Screamer Rally from the PC's games folder",
+   "a DOS-GL game: GLQuake's demo1 at 640x480 with vsync on",
+   "GLOS's desktop where the card has one (glos shot, or the screen)"
+  ]
+ },
+ "jobs": [
+  {
+   "test": "glos",
+   "cmds": [
+    "glos ver",
+    "glos pci"
+   ],
+   "step": 1
+  },
+  {
+   "test": "probe",
+   "exe": "ROMDUMP.EXE",
+   "sysvm": true,
+   "step": 1,
+   "keep": "VIDEOROM.BIN"
+  },
+  {
+   "test": "probe",
+   "exe": "VBELIST.EXE",
+   "sysvm": true,
+   "step": 1,
+   "optional": true
+  },
+  {
+   "test": "probe",
+   "exe": "VPROBE.EXE",
+   "sysvm": true,
+   "step": 2,
+   "args": "--list-only"
+  },
+  {
+   "test": "probe",
+   "exe": "VTWOD.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "VTRI.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "RGDEV.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "VWC.EXE",
+   "sysvm": true,
+   "step": 4,
+   "label": "uc"
+  },
+  {
+   "test": "probe",
+   "exe": "VWC.EXE",
+   "sysvm": true,
+   "step": 4,
+   "label": "wc",
+   "mtrr": "lfb"
+  },
+  {
+   "test": "gl-conform",
+   "bpp": [
+    16
+   ],
+   "step": 5
+  },
+  {
+   "test": "glide-conform",
+   "step": 5
+  },
+  {
+   "test": "replay",
+   "games": [
+    "gta",
+    "sr"
+   ],
+   "step": 5
+  },
+  {
+   "test": "glbench",
+   "preset": [
+    "default"
+   ],
+   "step": 6,
+   "timeout": 7200
+  },
+  {
+   "test": "glquake",
+   "res": [
+    "320x240",
+    "640x480",
+    "1024x768"
+   ],
+   "step": 6
+  },
+  {
+   "test": "quake2",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "fw1",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "fw1h",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "duke",
+   "res": "640x480",
+   "demos": [
+    1
+   ],
+   "step": 6
+  },
+  {
+   "test": "echb",
+   "presets": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "step": 6
+  },
+  {
+   "test": "prboom",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "halflife",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "replay",
+   "games": [
+    "gta",
+    "sr"
+   ],
+   "speed": true,
+   "step": 6
+  },
+  {
+   "test": "glquake",
+   "res": "640x480",
+   "label": "prof",
+   "bins": {
+    "QDOSDGL.EXE": "$FLEET_PROF/QDOSDGL.EXE"
+   },
+   "optional": true,
+   "step": 6
+  },
+  {
+   "test": "probe",
+   "exe": "VFLIP.EXE",
+   "sysvm": true,
+   "step": 8
+  },
+  {
+   "test": "glide-game",
+   "game": "sr",
+   "exit_after": 3000,
+   "step": 8,
+   "timeout": 900
+  },
+  {
+   "test": "glquake",
+   "res": "640x480",
+   "env": {
+    "DGL_VSYNC": "1"
+   },
+   "label": "watched",
+   "step": 8
+  },
+  {
+   "test": "probe",
+   "exe": "VPROBE.EXE",
+   "sysvm": true,
+   "step": 9,
+   "args": "--list-only",
+   "label": "settle"
+  },
+  {
+   "test": "probe",
+   "exe": "VTWOD.EXE",
+   "sysvm": true,
+   "step": 9,
+   "label": "settle"
+  }
+ ]
+}

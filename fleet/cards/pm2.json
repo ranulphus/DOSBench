@@ -1,0 +1,263 @@
+{
+ "pc": "tualatin",
+ "card": "Permedia 2",
+ "spec": "Permedia 2",
+ "class": "3dlabs",
+ "note": "fleet 2026-12: Permedia 2 (1 of 19)",
+ "game_dirs": {
+  "QUAKE": "C:\\TEST\\QUAKE"
+ },
+ "visit": {
+  "order": 1,
+  "key": "pm2",
+  "bus": "PCI",
+  "bits32": true,
+  "family": "3dlabs",
+  "hazards": [
+   "A killed mode set can leave ChipConfig's VGA bit off: a BIOS call then hangs the PC (bench E, 2026-12-11). GLOS's guard settles it (pm2-settle); never INT 10h with the VGA off",
+   "MClk: the chip powers up at 50.11 MHz; DOS-GL raises it to 75 MHz (83 only by DGL_PM2_MCLK): recorded, not changed in the session"
+  ],
+  "owed": [
+   "after its merge: the SR slowness (2.8 fps replay against GTA's 28: being profiled)",
+   "the batch on main"
+  ],
+  "watch": [
+   "the flip and cursor tests: PM2FLIP.EXE, PM2CURS.EXE",
+   "a live Glide game: Screamer Rally from the PC's games folder",
+   "a DOS-GL game: GLQuake's demo1 at 640x480 with vsync on",
+   "GLOS's desktop where the card has one (glos shot, or the screen)"
+  ]
+ },
+ "jobs": [
+  {
+   "test": "glos",
+   "cmds": [
+    "glos ver",
+    "glos pci"
+   ],
+   "step": 1
+  },
+  {
+   "test": "probe",
+   "exe": "ROMDUMP.EXE",
+   "sysvm": true,
+   "step": 1,
+   "keep": "VIDEOROM.BIN"
+  },
+  {
+   "test": "probe",
+   "exe": "VBELIST.EXE",
+   "sysvm": true,
+   "step": 1,
+   "optional": true
+  },
+  {
+   "test": "probe",
+   "exe": "PM2PROBE.EXE",
+   "sysvm": true,
+   "step": 2
+  },
+  {
+   "test": "probe",
+   "exe": "PM2TWOD.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "PM2TRI0.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "RGDEV.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "PM2FILL.EXE",
+   "sysvm": true,
+   "step": 4,
+   "label": "uc"
+  },
+  {
+   "test": "probe",
+   "exe": "PM2FILL.EXE",
+   "sysvm": true,
+   "step": 4,
+   "label": "wc",
+   "mtrr": "lfb"
+  },
+  {
+   "test": "gl-conform",
+   "bpp": [
+    16,
+    32
+   ],
+   "step": 5
+  },
+  {
+   "test": "glide-conform",
+   "step": 5
+  },
+  {
+   "test": "replay",
+   "games": [
+    "gta",
+    "sr"
+   ],
+   "step": 5
+  },
+  {
+   "test": "cpurate",
+   "step": 6
+  },
+  {
+   "test": "prboom",
+   "vidmode": 8,
+   "label": "soft",
+   "step": 6
+  },
+  {
+   "test": "glbench",
+   "preset": [
+    "default",
+    "high"
+   ],
+   "step": 6,
+   "timeout": 7200
+  },
+  {
+   "test": "glquake",
+   "res": [
+    "320x240",
+    "640x480",
+    "1024x768"
+   ],
+   "step": 6
+  },
+  {
+   "test": "quake2",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "fw1",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "fw1h",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "duke",
+   "res": "640x480",
+   "demos": [
+    1
+   ],
+   "step": 6
+  },
+  {
+   "test": "echb",
+   "presets": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "step": 6
+  },
+  {
+   "test": "prboom",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "halflife",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "replay",
+   "games": [
+    "gta",
+    "sr"
+   ],
+   "speed": true,
+   "step": 6
+  },
+  {
+   "test": "glquake",
+   "res": "640x480",
+   "label": "prof",
+   "bins": {
+    "QDOSDGL.EXE": "$FLEET_PROF/QDOSDGL.EXE"
+   },
+   "optional": true,
+   "step": 6
+  },
+  {
+   "test": "replay",
+   "game": "sr",
+   "speed": true,
+   "ovl": "prof",
+   "label": "prof",
+   "optional": true,
+   "step": 7
+  },
+  {
+   "test": "replay",
+   "game": "gta",
+   "speed": true,
+   "ovl": "prof",
+   "label": "prof",
+   "optional": true,
+   "step": 7
+  },
+  {
+   "test": "probe",
+   "exe": "PM2FLIP.EXE",
+   "sysvm": true,
+   "step": 8
+  },
+  {
+   "test": "probe",
+   "exe": "PM2CURS.EXE",
+   "sysvm": true,
+   "step": 8
+  },
+  {
+   "test": "glide-game",
+   "game": "sr",
+   "exit_after": 3000,
+   "step": 8,
+   "timeout": 900
+  },
+  {
+   "test": "glquake",
+   "res": "640x480",
+   "env": {
+    "DGL_VSYNC": "1"
+   },
+   "label": "watched",
+   "step": 8
+  },
+  {
+   "test": "probe",
+   "exe": "PM2PROBE.EXE",
+   "sysvm": true,
+   "step": 9,
+   "label": "settle"
+  },
+  {
+   "test": "probe",
+   "exe": "PM2TWOD.EXE",
+   "sysvm": true,
+   "step": 9,
+   "label": "settle"
+  }
+ ]
+}

@@ -150,6 +150,7 @@ tests-host: $(UNIT_TESTS:%=build/host/test_%) build/host/selftest.dbs build/host
 	$(Q)$(PYTHON) tools/registry.py selftest
 	$(Q)$(PYTHON) tools/report.py selftest
 	$(Q)$(PYTHON) tools/session.py selftest
+	$(Q)$(PYTHON) fleet/cards.py --check
 	$(Q)$(MAKE) -s glbench-test
 
 # ---- GLBENCH.EXE: DOS-GL's feature tiers on dgk (docs/glosbench.md) --------

@@ -1,0 +1,257 @@
+{
+ "pc": "tualatin",
+ "card": "Radeon 7500 LE",
+ "spec": "Radeon 7500",
+ "class": "radeon",
+ "note": "fleet 2026-12: Radeon 7500 LE (5 of 19)",
+ "game_dirs": {
+  "QUAKE": "C:\\TEST\\QUAKE"
+ },
+ "visit": {
+  "order": 5,
+  "key": "radeon7500le",
+  "bus": "AGP",
+  "bits32": true,
+  "family": "radeon",
+  "hazards": [
+   "Nothing run on it since D6-D10 and the dead-card marker: a first run's surprises"
+  ],
+  "owed": [
+   "nothing run since D6-D10 and the dead-card marker",
+   "T&L with and without WC"
+  ],
+  "watch": [
+   "the flip and cursor tests: DFLIP.EXE, DCURSOR.EXE",
+   "a live Glide game: Screamer Rally from the PC's games folder",
+   "a DOS-GL game: GLQuake's demo1 at 640x480 with vsync on",
+   "GLOS's desktop where the card has one (glos shot, or the screen)"
+  ]
+ },
+ "jobs": [
+  {
+   "test": "glos",
+   "cmds": [
+    "glos ver",
+    "glos pci"
+   ],
+   "step": 1
+  },
+  {
+   "test": "probe",
+   "exe": "ROMDUMP.EXE",
+   "sysvm": true,
+   "step": 1,
+   "keep": "VIDEOROM.BIN"
+  },
+  {
+   "test": "probe",
+   "exe": "VBELIST.EXE",
+   "sysvm": true,
+   "step": 1,
+   "optional": true
+  },
+  {
+   "test": "probe",
+   "exe": "DPROBE.EXE",
+   "sysvm": true,
+   "step": 2
+  },
+  {
+   "test": "probe",
+   "exe": "DTWOD.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "DTRI0.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "RGDEV.EXE",
+   "sysvm": true,
+   "step": 3
+  },
+  {
+   "test": "probe",
+   "exe": "DWC.EXE",
+   "sysvm": true,
+   "step": 4,
+   "label": "uc"
+  },
+  {
+   "test": "probe",
+   "exe": "DWC.EXE",
+   "sysvm": true,
+   "step": 4,
+   "label": "wc",
+   "mtrr": "lfb"
+  },
+  {
+   "test": "gl-conform",
+   "bpp": [
+    16,
+    32
+   ],
+   "step": 5
+  },
+  {
+   "test": "glide-conform",
+   "step": 5
+  },
+  {
+   "test": "replay",
+   "games": [
+    "gta",
+    "sr"
+   ],
+   "step": 5
+  },
+  {
+   "test": "glbench",
+   "preset": [
+    "default",
+    "high"
+   ],
+   "step": 6
+  },
+  {
+   "test": "glquake",
+   "res": [
+    "320x240",
+    "640x480",
+    "1024x768"
+   ],
+   "step": 6
+  },
+  {
+   "test": "quake2",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "fw1",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "fw1h",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "duke",
+   "res": "640x480",
+   "demos": [
+    1
+   ],
+   "step": 6
+  },
+  {
+   "test": "echb",
+   "presets": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "step": 6
+  },
+  {
+   "test": "prboom",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "halflife",
+   "res": "640x480",
+   "step": 6
+  },
+  {
+   "test": "replay",
+   "games": [
+    "gta",
+    "sr"
+   ],
+   "speed": true,
+   "step": 6
+  },
+  {
+   "test": "glquake",
+   "res": "640x480",
+   "label": "prof",
+   "bins": {
+    "QDOSDGL.EXE": "$FLEET_PROF/QDOSDGL.EXE"
+   },
+   "optional": true,
+   "step": 6
+  },
+  {
+   "test": "fw1",
+   "env": {
+    "DGL_TNL": "0"
+   },
+   "label": "notnl",
+   "step": 7
+  },
+  {
+   "test": "fw1",
+   "env": {
+    "DGL_WC": "0"
+   },
+   "label": "nowc",
+   "step": 7
+  },
+  {
+   "test": "glquake",
+   "env": {
+    "DGL_WC": "0"
+   },
+   "label": "nowc",
+   "step": 7
+  },
+  {
+   "test": "probe",
+   "exe": "DFLIP.EXE",
+   "sysvm": true,
+   "step": 8
+  },
+  {
+   "test": "probe",
+   "exe": "DCURSOR.EXE",
+   "sysvm": true,
+   "step": 8
+  },
+  {
+   "test": "glide-game",
+   "game": "sr",
+   "exit_after": 3000,
+   "step": 8,
+   "timeout": 900
+  },
+  {
+   "test": "glquake",
+   "res": "640x480",
+   "env": {
+    "DGL_VSYNC": "1"
+   },
+   "label": "watched",
+   "step": 8
+  },
+  {
+   "test": "probe",
+   "exe": "DPROBE.EXE",
+   "sysvm": true,
+   "step": 9,
+   "label": "settle"
+  },
+  {
+   "test": "probe",
+   "exe": "DTWOD.EXE",
+   "sysvm": true,
+   "step": 9,
+   "label": "settle"
+  }
+ ]
+}
