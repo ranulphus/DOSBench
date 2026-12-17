@@ -1,0 +1,3 @@
+{"t01": {"run": "PASS", "ok": true, "frames": {"t01_a.png": {"ok": true, "frac": 0.0, "gate": true}}, "tests": []},
+ "t07": {"run": "PASS", "ok": false, "frames": {"t07_a.png": {"ok": false, "frac": 0.069, "gate": true}}, "tests": []},
+ "t22": {"run": "PASS", "ok": false, "frames": {"t22_a.png": {"ok": false, "reason": "missing"}}, "tests": []}}

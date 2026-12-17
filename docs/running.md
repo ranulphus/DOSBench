@@ -221,7 +221,13 @@ python3 tools/run.py session p4cuda-7600gt.json --dry-run
 python3 tools/run.py session p4cuda-7600gt.json
 python3 tools/run.py session p4cuda-7600gt.json --from 7 --session 20261210-091500   # go on after a stop
 python3 tools/run.py session p4cuda-7600gt.json --only glquake,duke
+python3 tools/run.py session fleet/cards/savage4.json --step 1-7     # only the jobs of the matrix's steps 1-7
+python3 tools/run.py provision --pc tualatin --matrix fleet/cards/savage4.json --check   # only that matrix's games
 ```
+
+The fleet session (every PCI/AGP card in the Tualatin in turn) has a matrix
+per card, `fleet/cards/<card>.json`, and a script per visit,
+`fleet/visit.sh` (docs/fleet.md).
 
 The matrix, one per PC and card:
 
@@ -252,6 +258,14 @@ The matrix, one per PC and card:
 - `data` (optional): BENCHGL's scenes on the PC. The default is
   `C:\DOSBENCH\DATA` where `TEST` and `OUT` are C:'s own, else
   `<TEST>\DBDATA`; give it where `C:\DOSBENCH` isn't ours (the P3).
+- `game_dirs` (optional): a game's folder where it isn't in the PC's games
+  folder, by the folder's name (`{"QUAKE": "C:\\TEST\\QUAKE"}`: the Tualatin's
+  Quake). The PC's own can be in RetroGPU's `bench.local.toml` as a table,
+  `[pc.tualatin.game_dirs]`; the matrix's go first.
+- `spec`, `class` (optional): the card's entry in `tools/specs.json`, and
+  the conformance class RetroGPU's runners must find for the PC (its
+  `bench.local.toml` card): a conformance job is refused (SETUP, the session
+  stops) when the PC says another.
 - `jobs`, each a `test` and its settings:
 
 | test | runs | settings (defaults) |
@@ -264,6 +278,16 @@ The matrix, one per PC and card:
 | `fw3`, `fw3h` | Fifth Wheel's FW3, the mission's highlights (`-job 6:0:0 -autojob -highlights`; FW3H: `-detail high`) from `TEST`: three records each (`FW3-couple`, `FW3-town`, `FW3-dock`), the job ok when all three come | `res`, `bpp` (`-colour`) |
 | `prboom` | PrBoom-plus `-timedemo demo1` on DOOM2.WAD from `<games>\DOOM2` (`-dosbench PBD1`) | `res`, `bpp` |
 | `duke` | `bench.sh PC DEMO` with `VIDMODE=gl` (records DK1, DK2, DK3) | `res`, `bpp` (`BPP`), `demos` ([1]), `label` |
+| `prboom` with `vidmode` 8 | the same demo on the software renderer (`-vidmode 8`, record `PBD1S`): the CPU-only control | `res` |
+| `glbench` | GLOS Bench, `GLBENCH.EXE @GLB.RSP` from `TEST` with its content (GTOWN, GHARB, GCANY and, where built, GFORS) beside it, `-test` (its HX lines): records as BENCHGL's | `preset` (default; or a list: default, high), `tests` (all), `secs`, `res` (the preset's otherwise) |
+| `halflife` | Half-Life `+timedemo DEMO` from `<games>\HL` (`XASH3D_BASEDIR` there), after DOSLFN, EXTRAS.PK3 and the demo copied into `VALVE` (`td_dbtest HLD1`, HLD2) | `res`, `bpp`, `demos` (hlbench1) |
+| `echb` | Echoes of the Void's official benchmark: its three scenes (`-bench space|fly|walk`, `-fixed -rows 12`) at a preset, one job (records `ECHB-SPACE-L` ...) | `presets` (low, medium, high; ultra), `scenes`, `res`, `bpp` |
+| `replay` | RetroGPU's GLPLAY with a Glide trace (GTA's, Screamer Rally's) through `GLIDE2X.OVL`: the frames named checked against the emulated Voodoo's (RetroGPU's `out/replay/regress-GAME-CARD/ref`, 40 levels and 5%), record `RPL-GTA`; with `speed`, no frames, `--novsync`, the whole trace timed (`RPL-GTA-T`, fps) | `games` (gta, sr), `frames`, `speed`, `ovl` (`prof`: the MGL-PROF runtime), `refs` |
+| `glide-game` | a retail Glide game from the PC's games folder (run.py `--game`, the job's OVL swapped in and put back): for someone watching | `game` (sr), `exit_after` (frames) |
+| `glide-conform` | RetroGPU's `glide/tools/conform/run.py check --bench PC`: one record (`GLIDE-CONFORM`: tests, passed, failed, worst fraction), its summary kept | `tests`, `opts` (MGA_OPTS) |
+| `gl-conform` | RetroGPU's `gl/tools/conform/run.py --bench PC` (its references made in the dev container first); at 32 bits `--pre "SET CT_BPP=32"`, and t33 and t45 must have run: one record (`GL-CONFORM`, `GL-CONFORM-32`) | `bpp` (16; a list), `tests`, `env` (each a `--pre SET`), `sysvm` |
+| `probe` | a RetroGPU (or GLOS) DOS program through run.py `--exe`: its HX-TEST verdicts, the clock readers' lines (DPROBE-CLK ... in MHz: `core_mhz`, `mem_mhz`, `pixel_mhz`, the rest under `clk`), VBELIST's counts (`vbe`), its own lines; `keep` files archived (ROMDUMP's `VIDEOROM.BIN`: below) | `exe` (or `exes`), `args`, `sysvm`, `direct`, `mtrr` (`lfb`: between `glos mtrr lfb on` and `off`), `keep`, `label` |
+| `glos` | one of GLOS's read-only commands over SSH (`glos ver`, `glos pci`, `glos mtrr`, `glos temp`, ...): its output kept beside the job's log, record `GLOS-PCI` ... (`glos ver`'s: `kernel`) | `cmd` (or `cmds`) |
 
 `res` (or `modes`) and `bpp` take one value or a list, and each game runs
 once per resolution and colour depth (16 by default); BENCHGL runs once per
@@ -273,7 +297,14 @@ Fifth Wheel's jobs also set `SDL_AUDIO_DRIVER=dummy` and `DGK_SERIAL=1`
 (dgk's log on serial too: its FW-BENCH and FW-STAT lines in the job's log;
 the timings measured the same with it), unless `env` says otherwise.
 Any job also takes `extra` (more arguments for the program), `env`,
-`timeout` and `idle` (seconds: run.py's own). Commands too long for DOS's
+`timeout` and `idle` (seconds: run.py's own), `step` (a number: `--step`
+runs only some steps' jobs), `label` (a name for a variant: in the job's
+name and record), `optional` (skipped, not refused, when a file it needs
+isn't built) and `bins` (a file's other build: `{"QDOSDGL.EXE":
+"$FLEET_PROF/QDOSDGL.EXE"}`, a PROF=1 build). Probes, glos commands and the
+conformance runs get the job's `env` alone (not the defaults or the
+matrix's); a live Glide game's idle limit is its time-out (it logs nothing a
+frame). Commands too long for DOS's
 126 characters go in response files (`@FILE`) sent with the job. The
 programs come from DOSBench's `build/dos`, DOS-GL's `gl/build` (`quake/`,
 `doom/`, `duke3d/` or `DUKE_BUILD`), Fifth Wheel's `build/` and, for
@@ -283,7 +314,9 @@ nothing.
 
 A session stops at the first job whose status is CRASH, NOT-PICKED-UP (or
 NO-JOB), HANG or TIMEOUT, or whose log says `DGL-FAULT`, `why=fault` or
-`GLOS-NDOS fault`, and says how to go on (`--from N --session ID`). A game's
+`GLOS-NDOS fault`, at a job refused before it ran (SETUP), at a conformance
+run one of whose tests did, and at a glos command nothing answered; it says
+how to go on (`--from N --session ID`). A game's
 commands end with `SERSAY HX-DONE 0`, so a game is judged by its result
 having arrived; BENCHGL by its own HX-DONE.
 
@@ -297,7 +330,19 @@ none; else its fps goes on that record as `td_fps`), Duke's `DUKE-TIMED`
 two seconds left out; for BENCHGL each mode's own), `env`, `build` (the
 binary's sha256, 12 digits; the program's own build id stays as
 `prog_build`), `session` and `job` (the job's directory under RetroGPU's
-`out/bench`, which is not copied). They are appended to
+`out/bench`, which is not copied); `placement`, where GLOS ran the program
+(`system`: its system VM, from GLOS-SESSION or GLOS-DPMI lines; `machine`:
+an NDOS machine, from GLOS-NDOS start or port lines; `direct`; `?` when the
+log says neither), `kernel` (`glos ver` just before the job), `rgpu` and
+`glosbench` (the two checkouts' commits, `-dirty` when they differ), and the
+matrix's `spec` and `class` and the job's `step` and `label`. Glide's
+`MGL-WC` line counts as DOS-GL's DGL-WC. A probe's `keep` file is copied to
+`$FLEET_ROMS` (default `~/bench-archive/fleet-roms`) as
+`<card>-<sha256's first 8>.bin` with a `.json` beside it (the card, PC,
+session, sha256, size and the BIOS's own words), named in the record
+(`rom_sha256`, `rom_file`, `rom_strings`). Files run.py copies into a job's
+directory that are big and the session's own (GLBENCH's content, a replay's
+trace) are deleted from it after the job (the root disk is shared). They are appended to
 `results/<pc>.jsonl` (`--results DIR` elsewhere), with `report.py ingest`'s
 duplicate check. An emulated PC's (`vbench-*`) go to
 `results/loopa-<pc>.jsonl`, never beside real cards'. Each job's log and
@@ -305,8 +350,10 @@ the session's `session.json` (the matrix, each job's status and directory)
 are in `out/sessions/<pc>-<session>/`.
 
 `provision` lists, with a DIR job, the files the game tests read from the
-PC's games folder: `QUAKE\ID1\PAK0.PAK`, `QUAKE2\BASEQ2\PAK0.PAK`,
-`DOOM2\DOOM2.WAD`, `DUKE3D\DUKE3D.GRP`. They are commercial data: no job
+PC's games folder (or the folder `game_dirs` names): `QUAKE\ID1\PAK0.PAK`,
+`QUAKE2\BASEQ2\PAK0.PAK`, `DOOM2\DOOM2.WAD`, `DUKE3D\DUKE3D.GRP`,
+`HL\VALVE\PAK0.PAK`, and for the live Glide games `GTA\GTADOS\COMPFX.EXE`
+and `SR\STRT3FX.EXE`; with `--matrix`, only the games that matrix runs. They are commercial data: no job
 copies them; what is missing is printed for the owner to put there. Without
 `--check` it also copies DOSBench's scenes (free) to where BENCHGL reads
 them.
@@ -320,6 +367,7 @@ python3 tools/report.py table --include-loopa       # with Loop A records (emula
 python3 tools/report.py cards [--pc p4cuda]         # tests and modes against cards
 python3 tools/report.py bound [--pc p4cuda]         # CPU- or GPU-bound, per card and game
 python3 tools/report.py specs                       # measured fill against the cards' published peaks
+python3 tools/report.py clocks [--pc tualatin]      # the clock readers' figures against the cards' specs
 ```
 
 A column is a PC, the card in it, the API (and 32-bit colour where a
@@ -331,7 +379,12 @@ share of the time the CPU waited for the card at the highest resolution,
 and CPU, GPU or MIXED (docs/methodology.md). `specs` compares each card's
 best S1TEXP (textured fill) with its peak in `tools/specs.json` (published
 clocks and units, a source for each, `uncertain` where not sure) and flags
-cards more than 25% below the median ratio.
+cards more than 25% below the median ratio. `clocks` shows each card's
+newest clock-reader figures (a session's probes: the engine's, the memory's
+and the pixel clock) beside its entry's `core_mhz` and `mem_mhz_eff`, and
+flags a clock below 97% of it (the memory's against twice its clock where
+the entry's `mem_ddr` says DDR; where the entry doesn't say, only when it is
+below both, marked "SDR or DDR?").
 
 `results/<pc>.jsonl` holds the bench records (committed); Loop A records
 (`results/loopa-*.jsonl`) are not committed, and are marked `(emulator)`

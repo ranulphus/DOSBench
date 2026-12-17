@@ -1,0 +1,6 @@
+GLOS-SESSION begin n=9 prog=GLPLAY.EXE parent=2038 mode=03 direct=1
+HX-START glplay
+MGL-WC on e0000000 65536 KB (the PAT)
+HX-STAT glplay calls=181234 frames=295 unknown=0
+HX-STAT glplay-time frames=294 ms=6649 fps=44.2
+HX-DONE 0

@@ -1,0 +1,2 @@
+{"t01": {"run": "PASS", "ok": true, "frames": {}, "tests": []},
+ "t02": {"run": "HANG", "ok": false, "frames": {}, "tests": []}}

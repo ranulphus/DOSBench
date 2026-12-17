@@ -21,9 +21,13 @@
   report.py specs [FILES...] [--include-loopa]
       Each measured card's textured fill (S1TEXP Mpix/s) against its peak in
       tools/specs.json; cards more than 25% below the median ratio flagged.
+  report.py clocks [FILES...] [--pc NAME] [--include-loopa]
+      Each card's clocks as a session's probes read them (the engine, the
+      memory, the pixel clock: RetroGPU's clock readers) against its entry in
+      tools/specs.json; a clock below 97% of the spec flagged (the fleet).
   report.py selftest
-      Score lines against tests/fixtures/results.txt, the cards, bound and
-      specs views on synthetic records (part of make tests-host).
+      Score lines against tests/fixtures/results.txt, the cards, bound, specs
+      and clocks views on synthetic records (part of make tests-host).
   report.py html [FILES...] [--out out/report.html] [--include-loopa]
       A self-contained page: the score card, per-group tables, bar charts comparing targets,
       runs over time, and derived figures (state-change cost). Publish it as
@@ -510,7 +514,7 @@ def specs_rows(recs, specs):
             best[r.get("card")] = r
     rows = []
     for card, r in sorted(best.items(), key=lambda x: str(x[0])):
-        key = spec_of(card, specs)
+        key = r.get("spec") if r.get("spec") in specs else spec_of(card, specs)   # (a session's matrix may name it)
         peak = specs[key].get("peak_mpix") if key else None
         rows.append({"card": card, "spec": key, "peak": peak, "mpix": r["mpix_s"], "mode": r.get("mode"),
                      "ratio": r["mpix_s"] / peak if peak else None, "flag": ""})
@@ -537,6 +541,48 @@ def specs_text(rows, med):
     return out
 
 
+def clocks_rows(recs, specs, pc=None):
+    """Per card (and PC), its clock readers' newest figures (a session's probe records: the engine's, the memory's
+    and the pixel clock in MHz, RetroGPU's DPROBE-CLK, RPROBE-CLK, VPROBE-CLK, SPROBE-CLK, NPROBE-CLK, SISPROBE-CLK,
+    PM2PROBE-MCLK) against its specs.json entry (the record's spec, else spec_of): the engine below 97% of core_mhz
+    flagged; the memory below 97% of mem_mhz_eff (twice the clock where the entry's mem_ddr says DDR; where the entry
+    doesn't say, flagged only when the clock is below both readings, and marked "SDR or DDR?")."""
+    probes = [r for r in recs if r.get("group") == "probe" and (pc is None or r.get("pc") == pc)
+              and any(isinstance(r.get(k), (int, float)) for k in ("core_mhz", "mem_mhz", "pixel_mhz"))]
+    best = newest(probes, lambda r: (r.get("pc"), r.get("card")))
+    rows = []
+    for (where, card), r in sorted(best.items(), key=lambda x: (str(x[0][0]), str(x[0][1]))):
+        key = r.get("spec") if r.get("spec") in specs else spec_of(card, specs)
+        s, flags = specs.get(key, {}), []
+        core, mem = r.get("core_mhz"), r.get("mem_mhz")
+        if not key:
+            flags.append("no entry in tools/specs.json")
+        if isinstance(core, (int, float)) and s.get("core_mhz") and core < 0.97 * s["core_mhz"]:
+            flags.append("ENGINE %.0f%% of spec" % (100 * core / s["core_mhz"]))
+        eff = s.get("mem_mhz_eff")
+        if isinstance(mem, (int, float)) and eff:
+            ddr = s.get("mem_ddr")
+            got = mem * (2 if ddr else 1)
+            if ddr is None and mem < 0.97 * eff and 2 * mem < 0.97 * eff:
+                flags.append("MEMORY %.0f%% of spec (SDR or DDR?)" % (100 * mem / eff))
+            elif ddr is not None and got < 0.97 * eff:
+                flags.append("MEMORY %.0f%% of spec" % (100 * got / eff))
+        rows.append({"pc": where, "card": card, "spec": key, "core": core, "mem": mem, "pixel": r.get("pixel_mhz"),
+                     "spec_core": s.get("core_mhz"), "spec_mem_eff": eff, "probe": r.get("prog"),
+                     "flag": "; ".join(flags) + ("; spec uncertain" if s.get("uncertain") and flags else "")})
+    return rows
+
+
+def clocks_text(rows):
+    out = ["  %-10s %-26s %-8s %8s %8s %8s %8s %8s  %s" % ("pc", "card", "probe", "engine", "spec", "memory", "spec eff",
+                                                            "pixel", "")]
+    for x in rows:
+        out.append("  %-10s %-26s %-8s %8s %8s %8s %8s %8s  %s" % (
+            x["pc"], str(x["card"]).replace("_", " ")[:26], x["probe"] or "-", fmt(x["core"]), fmt(x["spec_core"]),
+            fmt(x["mem"]), fmt(x["spec_mem_eff"]), fmt(x["pixel"]), x["flag"]))
+    return out
+
+
 def picked(a):
     """Test records with status ok from the files given (or results/*.jsonl), Loop A's only when asked."""
     recs = select(load(a.files or default_files()), argparse.Namespace(include_loopa=a.include_loopa, mode=None))
@@ -555,6 +601,13 @@ def cmd_cards(a):
 def cmd_bound(a):
     recs = picked(a)
     for line in bound_text(bound_rows(recs, a.pc)) if recs else []:
+        print(line)
+    return 0 if recs else 1
+
+
+def cmd_clocks(a):
+    recs = picked(a)
+    for line in clocks_text(clocks_rows(recs, load_specs(), a.pc)) if recs else []:
         print(line)
     return 0 if recs else 1
 
@@ -823,7 +876,8 @@ def selftest_views():
              "MGA-G400/G450_rev133_32MB": "Matrox G450", "MGA-G200_(AGP)_rev0_8MB": "Matrox G200",
              "GeForce_7600_GT_rev161_256MB": "GeForce 7600 GT", "GeForce_FX_5200_rev161_128MB": "GeForce FX 5200",
              "Radeon_X1650_Pro_(RV530)_rev0_127MB": "Radeon X1650 Pro", "ATI_Rage_128_rev0_16MB": "Rage 128 Pro",
-             "Riva_TNT2_rev21_32MB": "Riva TNT2 Pro", "Riva_TNT2_M64_rev21_32MB": None, "S3_Savage4": "Savage4",
+             "Riva_TNT2_rev21_32MB": "Riva TNT2 Pro", "Riva_TNT2_M64_rev21_32MB": "Riva TNT2 M64", "S3_Savage4": "Savage4",
+             "Permedia_2": "Permedia 2", "SiS_6326": "SiS 6326", "S3_Trio3D": "Trio3D", "S3_ViRGE/DX": "ViRGE/DX",
              "Radeon_X300_/_X550_/_X1050_(RV370)_rev0_128MB": "Radeon X550", "GeForce 7900 GTX": "GeForce 7900 GTX"}
     for card, key in names.items():
         if spec_of(card, specs) != key:
@@ -835,9 +889,22 @@ def selftest_views():
     flagged = sorted(str(x["card"]) for x in rows if x["flag"].startswith("LOW"))
     if flagged != ["GeForce_FX_5200_rev161_128MB"]:
         bad.append("specs flags %s (median %s):\n%s" % (flagged, med, "\n".join(specs_text(rows, med))))
+    probes = [rec("Permedia_2", "PROBE-PM2PROBE", "-", None, group="probe", prog="PM2PROBE", mem_mhz=50.11),
+              rec("Radeon_7000", "PROBE-DPROBE", "-", None, group="probe", prog="DPROBE", spec="Radeon 7000 VE",
+                  core_mhz=166.5, mem_mhz=166.5, pixel_mhz=28.29),
+              rec("S3_Savage4", "PROBE-SPROBE", "-", None, group="probe", prog="SPROBE", mem_mhz=124.77),
+              rec("Unknown_Card", "PROBE-VPROBE", "-", None, group="probe", prog="VPROBE", mem_mhz=50.0)]
+    crows = {x["card"]: x for x in clocks_rows(probes, specs)}
+    want = {"Permedia_2": "MEMORY 60% of spec; spec uncertain",
+            "Radeon_7000": "ENGINE 91% of spec; MEMORY 45% of spec (SDR or DDR?); spec uncertain",
+            "S3_Savage4": "", "Unknown_Card": "no entry in tools/specs.json"}
+    for card, flag in want.items():
+        if crows.get(card, {}).get("flag") != flag:
+            bad.append("clocks %s: %r, want %r\n%s" % (card, crows.get(card, {}).get("flag"), flag,
+                                                        "\n".join(clocks_text(list(crows.values())))))
     for b in bad:
         print("report selftest: %s" % b)
-    print("report selftest: cards, bound and specs views, %d failures" % len(bad))
+    print("report selftest: cards, bound, specs and clocks views, %d failures" % len(bad))
     return len(bad)
 
 
@@ -855,7 +922,7 @@ def main():
         p.add_argument("--include-loopa", action="store_true")
         if name == "html":
             p.add_argument("--out", default=os.path.join(ROOT, "out", "report.html"))
-    for name in ("cards", "bound", "specs"):
+    for name in ("cards", "bound", "specs", "clocks"):
         p = sub.add_parser(name)
         p.add_argument("files", nargs="*")
         p.add_argument("--include-loopa", action="store_true")
@@ -864,7 +931,7 @@ def main():
     sub.add_parser("selftest")
     a = ap.parse_args()
     return {"ingest": cmd_ingest, "table": cmd_table, "html": cmd_html, "selftest": cmd_selftest, "cards": cmd_cards,
-            "bound": cmd_bound, "specs": cmd_specs}[a.what](a)
+            "bound": cmd_bound, "specs": cmd_specs, "clocks": cmd_clocks}[a.what](a)
 
 
 if __name__ == "__main__":

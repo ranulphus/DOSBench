@@ -1,0 +1,15 @@
+GLOS-SESSION begin n=7 prog=DPROBE.EXE parent=2038 mode=03
+GLOS-DPMI start bits=32 psp=209b cs=0087 ds=008f ss=008f level=1 term=203802a0 parent=2038 rm=own
+HX-START dprobe
+DPROBE-CPU signature=000006b1 family=6 model=11 stepping=1 brand=""
+DPROBE-PCI bus=1 dev=0 id=1002:5159 (Radeon RV100 QY (7000/VE)) rev=00 cmd=0007 status=02b0 bar0=d8000008 bar1=0000c001 bar2=e1000000 rom=00000000 subsys=00000000 irq=11
+HX-TEST pci PASS ATI display device on PCI
+DPROBE-PLL index_was=00000000 01=00000000 02=00000000 03=0000003c 04=0007029f 05=000702f3 06=000301c0 07=000301f7 08=00000003 09=00000000 0a=014a4a0c 0b=00000000 0c=00000000 0d=00007ffa 0e=00000000 12=0a350012
+DPROBE-BIOS sig=1 ati=1 at=31 size=64 KB header=012e name="CONNECT 3D RV100 SDR"
+HX-TEST bios PASS ATI signature in the video BIOS
+DPROBE-CLK sclk_mhz=166.500 mclk_mhz=166.500 pclk_mhz=28.294 bios_sclk_mhz=166.000 bios_mclk_mhz=166.000 ref_mhz=27.00 ref_from=bios
+DPROBE-CLK-REG m_spll_ref_fb_div=014a4a0c ref_div=12 mpll_fb=74 spll_fb=74 sclk_cntl=00007ffa sclk_div=2 mclk_cntl=0a350012 mclk_div=2 ppll_ref_div=0000003c ppll_div_sel=3 ppll_div=000301f7 vclk_ecp_cntl=00000003
+DPROBE-VBE ver=2.0 mem=65536KB modes=56 oem="ATI RADEON III" vendor="" product="R100"
+DPROBE-MODE m=101 640x480x8 model=4 attr=9b pitch=640 lfb=d0000000
+HX-TEST vbe PASS VBE 2.0
+HX-DONE 0

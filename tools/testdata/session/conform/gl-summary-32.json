@@ -1,0 +1,3 @@
+[{"test": "t01", "card": "tualatin", "run": "PASS", "frames": {"t01_a": {"ok": true, "frac": 0.001}}, "ok": true},
+ {"test": "t33", "card": "tualatin", "run": "SKIPPED", "frames": {}, "ok": true, "why": "CT-SKIP no stencil"},
+ {"test": "t45", "card": "tualatin", "run": "PASS", "frames": {"t45_a": {"ok": true, "frac": 0.0}}, "ok": true}]

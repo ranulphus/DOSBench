@@ -1,0 +1,5 @@
+GLOS-NDOS start prog=VBELIST.EXE psp=0440 cs:ip=1234:0000 id=2 drives=C dir=C:\TEST
+HX-START vbelist
+VBELIST bpp24=0 bpp32=22 bpp16=34 bpp15=0 bpp8=17
+HX-DONE 0
+GLOS-NDOS end prog=VBELIST.EXE code=0 why=exit unanswered=0 lost=0 id=2 sb_irqs=0
