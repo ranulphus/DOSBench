@@ -783,7 +783,8 @@ def conform_record(job, p, summary):
     """A conformance run's record from its runner's summary: Glide's ({test: {run, ok, ...}}) or DOS-GL's ([{test,
     run, ok, ...}]); tests, passed, failed and skipped by name, the runs that didn't finish (their run.py status:
     a HANG or CRASH among them stops the session), the worst gating fraction, the class the runner judged by. At 32
-    bits DOS-GL's t33 and t45 (a 32-bit stencil) must have run, not skipped: else the depth wasn't 32."""
+    bits DOS-GL's t33 and t45 (a 32-bit stencil) must have run, not skipped: else the depth wasn't 32 (on the classes
+    their manifest entry lists: elsewhere they skip at both depths)."""
     rows = [dict(v, test=t) for t, v in summary.items()] if isinstance(summary, dict) else list(summary or [])
     failed = [r["test"] for r in rows if not r.get("ok")]
     skipped = [r["test"] for r in rows if r.get("run") == "SKIPPED"]
@@ -798,7 +799,14 @@ def conform_record(job, p, summary):
            "skipped": skipped, "unfinished": unfinished, "worst_frac": worst, "class": p.get("class")}
     if job["test"] == "gl-conform" and job.get("bpp") == 32:
         rec["ran_32"] = {t: next((r.get("run") for r in rows if r["test"] == t), None) for t in ("t33", "t45")}
-        if any(v == "SKIPPED" for v in rec["ran_32"].values()):
+        # (t33 and t45, the 8-bit stencil's, run only on the classes their manifest entry lists, "only": elsewhere
+        # they skip at both depths, as on the Permedia 2, and prove nothing about the depth; fleet visit 1, 2026-12-18)
+        try:
+            man = json.load(open(os.path.join(V()["RETROGPU"], "gl", "tests", "conform", "manifest.json")))
+        except (OSError, ValueError):
+            man = {}
+        need = [t for t in ("t33", "t45") if not man.get(t, {}).get("only") or p.get("class") in man[t]["only"]]
+        if any(rec["ran_32"].get(t) == "SKIPPED" for t in need):
             failed.append("32-bit: t33/t45 skipped")
     rec["status"] = "ok" if rows and not failed else "FAIL"
     return rec
