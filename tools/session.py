@@ -954,7 +954,8 @@ def annotate(recs, job, p, jd, sig, ctx):
             rel = os.path.relpath(jd, V()["RETROGPU"]) if not os.path.relpath(jd, V()["RETROGPU"]).startswith("..") \
                 else jd
         r.update(pc=ctx["pc"], wc=sig["wc"] or r.get("wc") or "?", env=p["env"],
-                 build=ctx["builds"].get(p.get("main") or MAIN.get(job["test"])), session=ctx["session"],
+                 build=p.get("build_sha") or ctx["builds"].get(p.get("main") or MAIN.get(job["test"])),
+                 session=ctx["session"],
                  source=ctx["source"], when=when, job=rel)
         if job["bpp"]:
             r["bpp"] = job["bpp"]
@@ -1153,6 +1154,10 @@ def cmd_session(a):
     sdir = os.path.join(ROOT, "out", "sessions", "%s-%s" % (pcname, session))
     os.makedirs(sdir, exist_ok=True)
     builds = {f: sha12(path_of(p, bins, f)) for p in plans for f in p["need"] + [p.get("main") or ""] if f}
+    for p in plans:                                 # (each job's own: a job's `bins` puts another build under the same
+        f = p.get("main") or MAIN.get(p["kind"])    # name, as the PROF GLQuake pass's QDOSDGL.EXE: by name alone
+        if f:                                       # every GLQuake record took that one's, fleet visit 1, 2026-12-18)
+            p["build_sha"] = sha12(path_of(p, bins, f))
     ctx = {"pc": pcname, "session": session, "source": source, "note": m.get("note"), "builds": builds,
            "rgpu": git_rev(V()["RETROGPU"]), "glosbench": git_rev(ROOT), "spec": m.get("spec"),
            "class": m.get("class")}
