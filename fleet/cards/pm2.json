@@ -197,6 +197,9 @@
    "bins": {
     "QDOSDGL.EXE": "$FLEET_PROF/QDOSDGL.EXE"
    },
+   "env": {
+    "DGL_STATS": "2"
+   },
    "optional": true,
    "step": 6
   },
@@ -207,6 +210,9 @@
    "ovl": "prof",
    "label": "prof",
    "optional": true,
+   "env": {
+    "MGAGLIDE": "stats=10"
+   },
    "step": 7
   },
   {
@@ -216,6 +222,9 @@
    "ovl": "prof",
    "label": "prof",
    "optional": true,
+   "env": {
+    "MGAGLIDE": "stats=10"
+   },
    "step": 7
   },
   {

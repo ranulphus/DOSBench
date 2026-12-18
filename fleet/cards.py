@@ -65,8 +65,10 @@ CARDS = [
       "MClk: the chip powers up at 50.11 MHz; DOS-GL raises it to 75 MHz (83 only by DGL_PM2_MCLK): recorded, not "
       "changed in the session"],
      ["after its merge: the SR slowness (2.8 fps replay against GTA's 28: being profiled)", "the batch on main"],
-     [{"test": "replay", "game": "sr", "speed": True, "ovl": "prof", "label": "prof", "optional": True},
-      {"test": "replay", "game": "gta", "speed": True, "ovl": "prof", "label": "prof", "optional": True}]),
+     [{"test": "replay", "game": "sr", "speed": True, "ovl": "prof", "label": "prof", "optional": True,
+       "env": {"MGAGLIDE": "stats=10"}},        # (MGL-PROF comes with MGL-STAT: none without stats=N)
+      {"test": "replay", "game": "gta", "speed": True, "ovl": "prof", "label": "prof", "optional": True,
+       "env": {"MGAGLIDE": "stats=10"}}]),
     ("savage4", "Savage4", "Savage4", "savage", "savage", "AGP", True, False,
      ["Proven in this slot; SFLIP and SCURSOR are watched (the owner)"],
      ["SFLIP and SCURSOR watched", "the 2048-byte-pitch display seen by eye"], []),
@@ -171,7 +173,7 @@ def matrix(key, card, spec, cls, fam, bus, bits32, slow, hazards, owed, owed_job
              {"test": "halflife", "res": "640x480", "step": 6},
              {"test": "replay", "games": ["gta", "sr"], "speed": True, "step": 6},
              {"test": "glquake", "res": "640x480", "label": "prof", "bins": {"QDOSDGL.EXE": "$FLEET_PROF/QDOSDGL.EXE"},
-              "optional": True, "step": 6}]
+              "env": {"DGL_STATS": "2"}, "optional": True, "step": 6}]    # (DGL_STATS=2: the PROF build's DGL-PROF lines)
     jobs += [dict(j, step=7) for j in owed_jobs]
     jobs += [probe(exe, 8) for exe in f["watch"]]
     jobs += [{"test": "glide-game", "game": "sr", "exit_after": 3000, "step": 8, "timeout": 900},

@@ -187,6 +187,9 @@
    "bins": {
     "QDOSDGL.EXE": "$FLEET_PROF/QDOSDGL.EXE"
    },
+   "env": {
+    "DGL_STATS": "2"
+   },
    "optional": true,
    "step": 6
   },
