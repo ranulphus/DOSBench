@@ -473,10 +473,14 @@ and `src/glbench/gtown.h` is the plan and the pack's layout both sides share.
   (42 m). Linear fog from 150 m (thinning as the camera rises) in the sky's
   colour at the horizon in each cell's direction, on only for cells reaching
   past its start (a fogged triangle leaves the Matrox's WARP for its fog
-  slicing). The farmland's detail texture is as big as its pages (128x128):
-  on that CPU path DOS-GL's G400 samples a second map smaller than the first
-  at the first's size (seen 2026-12-10 with 128x128 pages under a 256x256
-  detail: the fields repeated, garbage past them). The sky (a dusk gradient: gold and orange low towards the sun,
+  slicing). The farmland's detail texture is as big as its pages (128x128).
+  (Chosen 2026-12-10 after a 256x256 detail over 128x128 pages drew wrongly
+  in Loop A's G400: that was 86Box's WARP model, before RetroGPU's local
+  patch 0141 of 12-11, which kept map 0's size for map 1 after a fog slice
+  that drew no row. Not DOS-GL, and not the real G400: RetroGPU's conformance
+  t87 draws different-sized maps right on bench A's G400 by both the WARP and
+  the CPU setup, 2026-12-18. The size stays, so the scene and its scores
+  don't change.) The sky (a dusk gradient: gold and orange low towards the sun,
   rose, mauve, a deep dusk blue overhead; two ranges of far hills; clouds lit
   gold and pink from below) round the eye; the sun's glow behind the clouds;
   lamps, their pools on the ground, headlights and their pools on the road,
