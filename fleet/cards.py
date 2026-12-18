@@ -153,7 +153,7 @@ def matrix(key, card, spec, cls, fam, bus, bits32, slow, hazards, owed, owed_job
     if f["wc"]:
         exe, args = f["wc"]
         jobs += [probe(exe, 4, args, label="uc"), probe(exe, 4, args, label="wc", mtrr="lfb")]
-    jobs += [{"test": "gl-conform", "bpp": [16, 32] if bits32 else [16], "step": 5},
+    jobs += [{"test": "gl-conform", "bpp": [16, 32] if bits32 else [16], "in_machine": True, "step": 5},
              {"test": "glide-conform", "step": 5},
              {"test": "replay", "games": ["gta", "sr"], "step": 5}]
     if key in ONCE:

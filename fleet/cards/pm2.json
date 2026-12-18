@@ -96,6 +96,7 @@
     16,
     32
    ],
+   "in_machine": true,
    "step": 5
   },
   {

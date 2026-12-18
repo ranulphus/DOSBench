@@ -93,6 +93,7 @@
    "bpp": [
     16
    ],
+   "in_machine": true,
    "step": 5
   },
   {

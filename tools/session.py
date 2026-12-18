@@ -464,6 +464,7 @@ def plan(job, m, pc, pcname, session, stage):
             pre = ["SET %s=%s" % kv for kv in sorted(env.items())] + (["SET CT_BPP=32"] if bpp == 32 else [])
             tool = [sys.executable, os.path.join(rg, "gl", "tools", "conform", "run.py"), "--bench", pcname]
             tool += ["--sysvm"] if job.get("sysvm") else []
+            tool += ["--in-machine"] if job.get("in_machine") else []   # (each test in a GLOS machine: COMMAND /C)
             for line in pre:
                 tool += ["--pre", line]
             tool += tests
